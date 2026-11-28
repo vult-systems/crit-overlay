@@ -29,6 +29,8 @@ The [`exp/shape-tools`](https://github.com/vult-systems/crit-overlay/pull/32) pr
 - Editable shapes and text, with a Select tool to move, resize and restyle them.
 - libmypaint brushes: Studio Pen, Pencil, Ink, Marker and Soft Brush, hard and soft erasers, pressure-driven size and opacity, and tilt.
 - One floating toolbar with context properties, cursor-centered zoom and panning, and on-canvas brush size.
+- Capture buttons grouped on the toolbar: an area (R), the whole monitor (Shift+R) and save (F9). Shift+Delete clears all annotations (undoable), M toggles the margin and Shift+B cycles the backdrop. The eyedropper is gone; the color picker covers it.
+- A Canvas HUD under the capture for the margin (edge handles, per-side widths, any color) and the backdrop.
 
 ## Keyboard shortcuts
 

@@ -198,29 +198,6 @@ def backdrop_off_glyph(painter, color, size):
     painter.drawLine(QPointF(size - m, m), QPointF(m, size - m))
 
 
-def eyedropper_glyph(painter, color, size):
-    # A pipette: angled barrel, bulb at the top, point at the bottom, plus a
-    # small drop.
-    painter.setPen(_stroke_pen(color, size * 0.09))
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.drawLine(QPointF(size * 0.70, size * 0.20), QPointF(size * 0.38, size * 0.52))
-
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QBrush(QColor(color)))
-    bulb_d = size * 0.20
-    painter.drawEllipse(QRectF(size * 0.62 - bulb_d / 2, size * 0.12 - bulb_d / 2, bulb_d, bulb_d))
-
-    tip = QPainterPath()
-    tip.moveTo(size * 0.44, size * 0.46)
-    tip.lineTo(size * 0.56, size * 0.58)
-    tip.lineTo(size * 0.30, size * 0.84)
-    tip.lineTo(size * 0.24, size * 0.78)
-    tip.closeSubpath()
-    painter.drawPath(tip)
-
-    painter.drawEllipse(QPointF(size * 0.22, size * 0.90), size * 0.045, size * 0.045)
-
-
 def monitor_glyph(painter, color, size):
     # A display on a stand, with an arrow: "move to the next monitor".
     pen = _stroke_pen(color, size * 0.08)
@@ -339,7 +316,6 @@ _GLYPHS = {
     "hide": hide_glyph,
     "more": more_glyph,
     "backdrop_off": backdrop_off_glyph,
-    "eyedropper": eyedropper_glyph,
     "monitor": monitor_glyph,
     "region": region_glyph,
 }
@@ -353,14 +329,14 @@ LUCIDE_DIR = Path(__file__).resolve().parent / "lucide"
 LUCIDE = {
     "select": "mouse-pointer-2", "brush": "brush", "eraser": "eraser", "text": "type",
     "rect": "square", "ellipse": "circle", "line": "slash", "arrow": "move-up-right",
-    "eyedropper": "pipette", "undo": "undo-2", "redo": "redo-2", "more": "ellipsis",
+    "undo": "undo-2", "redo": "redo-2", "more": "ellipsis",
     "align_left": "align-left", "align_center": "align-center", "align_right": "align-right",
     "snapshot": "camera", "pass_through": "mouse-pointer-click", "hide_ui": "eye-off", "monitor": "monitor",
     "region": "scan", "margin": "sliders-horizontal", "folder": "folder-open", "clear": "trash-2",
     "exit": "x", "hide": "chevron-down", "settings": "settings",
     "chevron_down": "chevron-down", "chevron_right": "chevron-right",
     "fit": "minimize-2", "actual": "zoom-in", "link": "link-2", "unlink": "unlink-2",
-    "margin_band": "square-dashed", "ruler": "ruler",
+    "margin_band": "square-square", "close_capture": "image-off", "ruler": "ruler",
 }
 LUCIDE_STROKE = 1.75  # a touch lighter than Lucide's 2, for 20 px on a dark bar
 _svg_cache = {}

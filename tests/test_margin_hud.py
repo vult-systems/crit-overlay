@@ -122,7 +122,7 @@ class MarginHudTests(CaptureCase):
         o._show_margin_color_popup(o.canvas_strip.color_btn)
         popup = o._margin_color_popup
         self.addCleanup(popup.close)
-        self.assertTrue(popup.pick_btn.isHidden(), "the eyedropper stays a brush tool")
+        self.assertTrue(popup.custom_btn.isHidden(), "the system dialog stays a brush tool")
         brush = QColor(o.color)
         popup.hex.setText("#AA5500")
         popup._apply_hex()

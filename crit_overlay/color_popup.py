@@ -1,6 +1,6 @@
 """Color popup for the swatch in the floating toolbar.
 
-A large swatch of the current color with a HEX entry and the eyedropper,
+A large swatch of the current color with a HEX entry,
 a saturation/value field with a hue strip for any color,
 the crit palette, the colors you used last, and favorites you pin (click
 + to pin the current color, right-click a favorite to remove it). The native
@@ -145,8 +145,8 @@ class HueStrip(QWidget):
 
 class ColorPopup(QFrame):
     """target "brush" sets the drawing color; "margin" the capture margin's
-    color (same picker, recent colors and favorites; the eyedropper and the
-    native dialog stay brush-only)."""
+    color (same picker, recent colors and favorites; the native dialog
+    stays brush-only)."""
 
     def __init__(self, overlay, target="brush"):
         super().__init__(None)
@@ -175,14 +175,11 @@ class ColorPopup(QFrame):
         col.addWidget(self.hex)
         tools = QHBoxLayout()
         tools.setSpacing(2)
-        self.pick_btn = self._icon_button("eyedropper", "Pick from the screen (I)", self._eyedropper)
-        tools.addWidget(self.pick_btn)
         self.custom_btn = self._icon_button("more", "More colors…", self._pick_custom)
         tools.addWidget(self.custom_btn)
         tools.addStretch(1)
         col.addLayout(tools)
         if target != "brush":
-            self.pick_btn.hide()
             self.custom_btn.hide()
         top.addLayout(col)
         top.addStretch(1)
@@ -346,11 +343,6 @@ class ColorPopup(QFrame):
     def _unpin(self, color):
         self._overlay.remove_favorite_color(color)
         self.sync()
-
-    def _eyedropper(self):
-        self.close()
-        if self._overlay.mode != "eyedropper":
-            self._overlay._toggle_eyedropper()
 
     def _pick_custom(self):
         self.close()

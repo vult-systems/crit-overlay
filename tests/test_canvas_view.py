@@ -1,9 +1,8 @@
 """Canvas navigation and the targeted UI refinements: zoom, frame, actual
-pixels, panning, on-canvas size/opacity, temporary eyedropper, before/after,
+pixels, panning, on-canvas size/opacity, before/after,
 toolbar handle, toast placement, labels, color picker."""
 
 import unittest
-from unittest import mock
 
 from tests import qt_env  # noqa: F401  must come before other PySide6 imports
 
@@ -118,19 +117,16 @@ class CanvasViewTests(CaptureCase):
         self.assertIsNone(o._adjust)
         self.assertEqual(len(o.history), 0, "adjusting never draws")
 
-    def test_alt_held_turns_the_cursor_into_a_picker(self):
+    def test_alt_click_draws_now_that_the_eyedropper_is_gone(self):
         o = self.o
         o._set_mode("brush")
         self.key("press", Qt.Key.Key_Alt, ALT)
-        self.assertTrue(o._alt_pick)
-        self.assertEqual(o.cursor().shape(), Qt.CursorShape.CrossCursor)
-        with mock.patch.object(o, "_pick_color_at") as pick:
-            self.button("press", 500, 500, Qt.MouseButton.LeftButton, ALT)
-            self.button("release", 500, 500, Qt.MouseButton.LeftButton, ALT)
-        pick.assert_called_once()
-        self.assertEqual(o.mode, "brush", "the tool stays")
+        self.assertNotEqual(o.cursor().shape(), Qt.CursorShape.CrossCursor, "no picker cursor")
+        self.button("press", 500, 500, Qt.MouseButton.LeftButton, ALT)
+        self.button("release", 500, 500, Qt.MouseButton.LeftButton, ALT)
         self.key("release", Qt.Key.Key_Alt)
-        self.assertFalse(o._alt_pick)
+        self.assertEqual(o.mode, "brush")
+        self.assertFalse(hasattr(o, "eyedropper_btn"))
 
     def test_hold_h_hides_annotations_on_screen_only(self):
         o = self.o

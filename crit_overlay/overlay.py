@@ -133,7 +133,6 @@ class Overlay(QWidget):
         self._live_layer_origin = None
 
         self.mode = "brush"
-        self._pre_eyedropper_mode = "brush"
         # The shape the toolbar's shape button selects (see _set_mode).
         self._last_shape = "rect"
         self._shape_popup = None
@@ -297,7 +296,6 @@ class Overlay(QWidget):
         self._ui_hidden = False
         self._adjust = None          # Alt+right-drag size/opacity, {"anchor", "size", "opacity"}
         self._peek = False           # H held: annotations hidden (before/after)
-        self._alt_pick = False       # Alt held: Alt+click picks a color
         self._mid_pan = False        # middle-button pan in progress
         self._toolbar_positions = dict(saved.get("toolbar_positions", {}))
         self.panel = self._build_panel()
@@ -1060,15 +1058,13 @@ class Overlay(QWidget):
         self.eraser_btn = tool("eraser", "Eraser (E). Click again for hard or soft", True)
         self.shape_btn = tool(self._last_shape, "Shapes (U cycles). Click again to choose", True)
         self.text_btn = tool("text", "Text (T). Ctrl+Enter commits, Esc cancels", True)
-        self.eyedropper_btn = tool("eyedropper", "Eyedropper (I, or Alt+click while drawing)", True)
         self.select_btn.clicked.connect(lambda: self._set_mode("select"))
         self.brush_btn.clicked.connect(self._on_brush_button)
         self.eraser_btn.clicked.connect(self._on_eraser_button)
         self.shape_btn.clicked.connect(self._on_shape_button)
         self.text_btn.clicked.connect(lambda: self._set_mode("text"))
-        self.eyedropper_btn.clicked.connect(self._toggle_eyedropper)
         for btn, mode in ((self.select_btn, "select"), (self.brush_btn, "brush"), (self.eraser_btn, "eraser"),
-                          (self.text_btn, "text"), (self.eyedropper_btn, "eyedropper")):
+                          (self.text_btn, "text")):
             btn.setChecked(self.mode == mode)
         self.shape_btn.setChecked(self.mode in SHAPES)
 
@@ -1078,13 +1074,18 @@ class Overlay(QWidget):
         self.undo_btn.clicked.connect(self.undo)
         self.redo_btn.clicked.connect(self.redo)
         self._separator(panel, top)
-        self.clear_btn = tool("clear", "Clear all annotations (undo brings them back)")
+        self.clear_btn = tool("clear", "Clear all annotations (Shift+Delete; Ctrl+Z brings them back)")
         self.clear_btn.clicked.connect(self.clear)
         top.addStretch(1)
+        self._separator(panel, top)
+        # Capture group: an area, the whole monitor, then save.
         self.capture_btn = tool("region", "Capture an area to annotate (R)")
-        self.snap_btn = tool("snapshot", "Screenshot with annotations (F9)")
+        self.full_capture_btn = tool("monitor", "Capture the whole monitor (Shift+R)")
+        self.snap_btn = tool("snapshot", "Save the annotated image (F9)")
         self.capture_btn.clicked.connect(self.begin_region_selection)
+        self.full_capture_btn.clicked.connect(self.capture_full_monitor)
         self.snap_btn.clicked.connect(self.capture_annotated)
+        self._separator(panel, top)
         self.more_btn = tool("more", "More: canvas, export, app")
         self.more_btn.clicked.connect(self._show_more_menu)
 
@@ -1107,11 +1108,9 @@ class Overlay(QWidget):
         "select_shape": ("size", "rotation", "opacity", "color"),
         "select_line": ("size", "opacity", "color"),
         "select_none": ("hint",),
-        "eyedropper": ("color", "hint"),
     }
     _HINTS = {
         "select_none": "Click an annotation to select it",
-        "eyedropper": "Click anywhere to pick a color",
     }
 
     def _build_props_bar(self, parent):
@@ -1225,13 +1224,12 @@ class Overlay(QWidget):
         self.color_btn.setAutoRaise(True)
         self.color_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.color_btn.clicked.connect(self._show_color_popup)
-        self._hoverable(self.color_btn, "Color: palette, recent, favorites, HEX, eyedropper (I)")
+        self._hoverable(self.color_btn, "Color: palette, any color, HEX, recent, favorites")
         h.addWidget(self.color_btn)
 
         w, h = section("hint")
         self.props_hint = QLabel("", w)
         self.props_hint.setObjectName("Hint")
-        self.props_hint.setMinimumWidth(260)
         h.addWidget(self.props_hint)
 
         layout.addStretch(1)
@@ -1239,23 +1237,35 @@ class Overlay(QWidget):
         return bar
 
     def _fix_panel_width(self):
-        """One width for every tool: the widest properties row (or the tool
-        row), measured once, so the toolbar never shifts."""
-        widest = 0
-        for ctx, names in self._PROPS.items():
-            total = 0
-            shown = [self._props_sections[n] for n in names]
-            for w in shown:
-                total += w.sizeHint().width()
-            total += 6 * max(0, len(shown) - 1) + 4
-            widest = max(widest, total)
-        top = self.panel.layout().itemAt(0).layout().sizeHint().width()
-        self.panel.setFixedWidth(max(widest, top) + 12)
-        # And one height: the properties row is always shown with the bar.
+        """One height for every tool (the properties row is always shown
+        with the bar); the width fits the current row (_fit_panel_width)."""
         was_hidden = self.props_bar.isHidden()
         self.props_bar.setVisible(True)
         self.panel.setFixedHeight(self.panel.layout().sizeHint().height())
         self.props_bar.setVisible(not was_hidden)
+        self._fit_panel_width()
+
+    def _fit_panel_width(self):
+        """The toolbar is as wide as its tool row, or the current properties
+        row when that is wider (the text controls), and keeps its center
+        when that changes, so a docked or centered toolbar stays put."""
+        panel = getattr(self, "panel", None)
+        if panel is None or not hasattr(self, "_props_sections"):
+            return
+        top = panel.layout().itemAt(0).layout().sizeHint().width()
+        shown = [self._props_sections[n] for n in self._PROPS.get(self._props_context(), ())]
+        for w in shown:
+            w.layout().invalidate()  # a changed hint text, a hidden field
+            w.updateGeometry()       # and the bar's cached size for it
+        row = sum(w.sizeHint().width() for w in shown) + 6 * max(0, len(shown) - 1) + 4
+        width = max(top, row) + 12
+        if width == panel.width():
+            return
+        center = panel.geometry().center().x()
+        panel.setFixedWidth(width)
+        if panel.x() or panel.y():  # already placed
+            x, y = self._clamp_panel(center - width // 2, panel.y(), self._anchor_local_rect())
+            panel.move(x, y)
 
     def _return_focus(self):
         self.setFocus()
@@ -1305,6 +1315,12 @@ class Overlay(QWidget):
             self._sync_opacity_slider()
             self._sync_color_swatch()
         bar.setVisible(bool(wanted))
+        self._fit_panel_width()
+        # Lay the row out for its new sections now. The bar keeps its size
+        # when only a section's text or visibility changes, and Qt then
+        # leaves the old geometry in place (a clipped hint).
+        bar.layout().invalidate()
+        bar.layout().setGeometry(bar.rect())
         if hasattr(self, "toast_label"):
             self._place_chrome()
 
@@ -1356,17 +1372,13 @@ class Overlay(QWidget):
         item = lambda *a, **k: self._menu_item(menu, v, *a, **k)  # noqa: E731
 
         self._menu_heading(menu, v, "CANVAS", first=True)
-        self.capture_menu_btn = item("region", "Capture area", "R", "Select an area to annotate",
-                                     self.begin_region_selection)
-        self.region_btn = item("monitor", "Full monitor", "", "Close the capture and draw on the whole monitor",
+        self.region_btn = item("close_capture", "Close capture", "", "Close the capture and draw on the live screen",
                                lambda: self.set_region(None))
         self.fit_btn = item("fit", "Fit capture to screen", "Ctrl+0", "Frame the whole capture", self.frame_capture)
         self.actual_btn = item("actual", "Actual pixels", "Ctrl+1", "One image pixel per screen pixel",
                                self.actual_pixels)
 
         self._menu_heading(menu, v, "EXPORT")
-        self.snap_menu_btn = item("snapshot", "Screenshot", "F9", "Save a screenshot with your annotations",
-                                  self.capture_annotated)
         self.folder_btn = item("folder", "Screenshots folder", "", "Open the folder screenshots are saved to",
                                self.open_screenshot_folder)
 
@@ -2076,7 +2088,6 @@ class Overlay(QWidget):
 
         add("B", lambda: self._set_mode("brush"))
         add("E", lambda: self._set_mode("eraser"))
-        add("I", self._toggle_eyedropper)
         add("U", self._cycle_shape)
         add("T", lambda: self._set_mode("text"))
         add("V", lambda: self._set_mode("select"))
@@ -2100,6 +2111,10 @@ class Overlay(QWidget):
         add("[", lambda: self.change_size(-1))
         add("]", lambda: self.change_size(1))
         add("R", self.begin_region_selection)
+        add("Shift+R", self.capture_full_monitor)
+        add("Shift+Delete", self.clear)
+        add("M", self.toggle_margin)
+        add("Shift+B", self.cycle_backdrop)
         add("Esc", self._escape)
 
     def _toast(self, text, ms=C.TOAST_DURATION_MS):
@@ -2174,7 +2189,6 @@ class Overlay(QWidget):
         self._sync_text_bar()
         self.brush_btn.setChecked(mode == "brush")
         self.eraser_btn.setChecked(mode == "eraser")
-        self.eyedropper_btn.setChecked(mode == "eyedropper")
         if mode in SHAPES and mode != self._last_shape:
             self._last_shape = mode
             self.shape_btn.setIcon(icons.build_icon(mode))
@@ -2280,37 +2294,6 @@ class Overlay(QWidget):
             nxt = self._last_shape
         self._set_mode(nxt)
         self.status_changed.emit(SHAPE_LABELS[nxt])
-
-    def _toggle_eyedropper(self):
-        if self.mode == "eyedropper":
-            self._set_mode(self._pre_eyedropper_mode)
-        else:
-            self._pre_eyedropper_mode = self.mode
-            self._set_mode("eyedropper")
-            self.status_changed.emit("Click anywhere to sample a color")
-
-    def _pick_color_at(self, global_pos):
-        point = global_pos.toPoint()
-        screen = QGuiApplication.screenAt(point) or QGuiApplication.primaryScreen()
-        if screen is None:
-            return
-        local = point - screen.geometry().topLeft()
-        pixmap = screen.grabWindow(0, local.x(), local.y(), 1, 1)
-        if pixmap.isNull():
-            return
-        color = pixmap.toImage().pixelColor(0, 0)
-        if color.isValid():
-            self._set_color(color)
-            self.status_changed.emit(f"Picked {color.name()}")
-
-    def _pick_color_and_restore_mode(self, global_pos):
-        # Shared by mousePressEvent and _handle_tablet_event. Sample the
-        # color, then if the pick came from the Eyedropper tool rather than
-        # a momentary Alt+click, go back to whatever tool was active before
-        # it.
-        self._pick_color_at(global_pos)
-        if self.mode == "eyedropper":
-            self._set_mode(self._pre_eyedropper_mode)
 
     def _selected_shape(self):
         s = self.selection if self.mode == "select" else None
@@ -2539,6 +2522,34 @@ class Overlay(QWidget):
         self._sync_canvas_strip()
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.status_changed.emit("Drag to capture an area. Click to draw on the full monitor, Esc to go back")
+
+    def capture_full_monitor(self):
+        """Shift+R: capture the whole monitor at once, no selection drag.
+        Like a new area, it replaces the current capture once the grab
+        succeeds."""
+        self._commit_text()
+        if self.pass_through or self._grabbing:
+            return
+        if self._selecting:
+            self._cancel_selection_state()
+        if self.current is not None:
+            self._end_stroke()
+        if self.capture is not None:
+            self._stash_session()
+        self._start_capture(QRect(self.rect()))
+
+    def toggle_margin(self):
+        """M: margin on or off. Its widths, color and opacity stay as set."""
+        if self.capture is None and self.region is None:
+            self._toast("Capture an area first (R or Shift+R)")
+            return
+        self.set_margin_enabled(not self.margin_enabled)
+        self._toast("Margin on" if self.margin_enabled else "Margin off", 900)
+
+    def cycle_backdrop(self):
+        """Shift+B: backdrop Off, White, Black. Its strength stays as set."""
+        self._cycle_backdrop()
+        self._toast(f"Backdrop: {self._BACKDROP_LABEL[self.backdrop]}", 900)
 
     def _finish_region_selection(self, end_pos):
         anchor = self._selection_anchor
@@ -2780,7 +2791,6 @@ class Overlay(QWidget):
         if event.key() == Qt.Key.Key_Shift:
             self._shift_changed()
         if event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat():
-            self._set_alt_pick(True)
             self._shift_changed()
         if event.key() == Qt.Key.Key_H and not event.modifiers() and not event.isAutoRepeat():
             self._set_peek(True)
@@ -2808,7 +2818,6 @@ class Overlay(QWidget):
         if event.key() == Qt.Key.Key_Shift:
             self._shift_changed()
         if event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat():
-            self._set_alt_pick(False)
             self._shift_changed()
         if event.key() == Qt.Key.Key_H and not event.isAutoRepeat():
             self._set_peek(False)
@@ -2947,19 +2956,6 @@ class Overlay(QWidget):
 
     # -- temporary tools ------------------------------------------------------------
 
-    def _set_alt_pick(self, held):
-        """Holding Alt in a drawing tool turns the cursor into a picker:
-        Alt+click samples the screen color and the tool stays."""
-        held = held and self.mode in ("brush", "text") + SHAPES and self._text_edit is None
-        if held == self._alt_pick:
-            return
-        self._alt_pick = held
-        if held:
-            self.setCursor(Qt.CursorShape.CrossCursor)
-        elif not self._wants_pan() and not self._selecting:
-            self._set_mode(self.mode)  # restores the tool's own cursor
-        self.update()
-
     def _set_peek(self, held):
         """Hold H to see the artwork without annotations (before/after).
         View only: nothing changes and exports are unaffected."""
@@ -2974,7 +2970,6 @@ class Overlay(QWidget):
 
     def focusOutEvent_reset_temporary(self):
         self._set_peek(False)
-        self._set_alt_pick(False)
         if self._adjust is not None:
             self._adjust_input("release", QPointF())
 
@@ -3706,11 +3701,6 @@ class Overlay(QWidget):
 
         pos = self._to_doc(pos)
         if event_type == QEvent.Type.TabletPress:
-            is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier) and self.mode != "select"
-            if self.mode == "eyedropper" or is_alt:
-                self._pick_color_and_restore_mode(event.globalPosition())
-                event.accept()
-                return
             if is_eraser_tip:
                 self._commit_text()
             elif self._annotation_press(pos, event.modifiers()):
@@ -3770,13 +3760,6 @@ class Overlay(QWidget):
                     event.accept()
                     return
                 if self._margin_input("press", pos):
-                    event.accept()
-                    return
-                # Alt picks a color in the drawing tools; in Select it
-                # resizes about the center instead.
-                is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier) and self.mode != "select"
-                if self.mode == "eyedropper" or is_alt:
-                    self._pick_color_and_restore_mode(event.globalPosition())
                     event.accept()
                     return
                 if self._annotation_press(self._to_doc(pos), event.modifiers()):

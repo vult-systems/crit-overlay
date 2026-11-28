@@ -92,19 +92,24 @@ class PolishTests(CaptureCase):
         self.assertAlmostEqual(o.opacity, 0.4)
         self.assertEqual(o.opacity_value_label.text(), "40%")
 
-    def test_toolbar_never_changes_size_between_tools(self):
+    def test_toolbar_fits_its_contents_and_keeps_its_center(self):
         o = self.o
         o.show()
         self.addCleanup(o.hide)
-        sizes = set()
-        for mode in ("brush", "eraser", "rect", "line", "text", "select", "eyedropper"):
+        widths, rest = {}, set()
+        for mode in ("brush", "eraser", "rect", "line", "text", "select"):
             o._set_mode(mode)
             APP.processEvents()
-            sizes.add((o.panel.width(), o.panel.height(), o.panel.x(), o.panel.y()))
-        self.assertEqual(len(sizes), 1, sizes)
-        w, h, _x, _y = sizes.pop()
-        self.assertLessEqual(w, 640, "fits a 1280-wide monitor at 200%")
-        self.assertLessEqual(h, 110)
+            widths[mode] = o.panel.width()
+            rest.add((o.panel.height(), o.panel.y(), round(o.panel.geometry().center().x() / 2)))
+        self.assertEqual(len(rest), 1, "same height, row and center for every tool")
+        top = o.panel.layout().itemAt(0).layout().sizeHint().width() + 12
+        self.assertEqual(widths["brush"], top, "no empty space past the tool row")
+        self.assertGreater(widths["text"], widths["brush"], "the text controls widen it")
+        self.assertLessEqual(max(widths.values()), 640, "fits a 1280-wide monitor at 200%")
+        self.assertLessEqual(o.panel.height(), 110)
+        o._set_mode("select")
+        self.assertGreaterEqual(o.props_hint.width(), o.props_hint.sizeHint().width(), "the hint isn't clipped")
 
     def test_color_popup_recent_favorites_hex(self):
         o = self.o
@@ -128,9 +133,7 @@ class PolishTests(CaptureCase):
         loaded = AppConfig(o._config.path).load()
         self.assertEqual(loaded["favorite_colors"], ["#00ff00"])
         self.assertEqual(loaded["recent_colors"][0], "#abcdef")
-        o._show_color_popup()
-        pop._eyedropper()
-        self.assertEqual(o.mode, "eyedropper")
+        self.assertFalse(hasattr(pop, "pick_btn"), "no eyedropper")
         pop.close()
 
     def test_brush_picker_tiles(self):

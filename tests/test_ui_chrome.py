@@ -28,8 +28,9 @@ class ChromeTests(CaptureCase):
     def test_primary_toolbar_is_tools_undo_redo_more(self):
         o = self.o
         buttons = [w for w in o.panel.findChildren(QToolButton) if not w.isHidden()]
-        expected = [o.select_btn, o.brush_btn, o.eraser_btn, o.shape_btn, o.text_btn, o.eyedropper_btn,
-                    o.undo_btn, o.redo_btn, o.clear_btn, o.capture_btn, o.snap_btn, o.more_btn]
+        expected = [o.select_btn, o.brush_btn, o.eraser_btn, o.shape_btn, o.text_btn,
+                    o.undo_btn, o.redo_btn, o.clear_btn, o.capture_btn, o.full_capture_btn, o.snap_btn,
+                    o.more_btn]
         buttons = [b for b in buttons if not o.props_bar.isAncestorOf(b)]
         self.assertEqual(set(buttons), set(expected))
         for b in expected:
@@ -45,7 +46,6 @@ class ChromeTests(CaptureCase):
             "rect": {"shape_type", "size", "opacity", "color"},
             "text": {"text", "text_size", "opacity", "color"},
             "select": {"hint"},
-            "eyedropper": {"color", "hint"},
         }
         for mode, sections in cases.items():
             o._set_mode(mode)
@@ -132,7 +132,7 @@ class ChromeTests(CaptureCase):
     def test_more_menu_holds_the_secondary_controls(self):
         o = self.o
         m = o.more_menu
-        for w in (o.snap_menu_btn, o.pass_btn, o.hide_ui_btn, o.capture_menu_btn, o.region_btn,
+        for w in (o.pass_btn, o.hide_ui_btn, o.region_btn,
                   o.exit_btn, o.folder_btn, o.prefs_btn):
             self.assertIs(w.window(), m)
         for w in (o.smoothing_slider, o.autostart_btn, *o.pressure_buttons.values()):

@@ -120,7 +120,8 @@ class CanvasChromeTests(CaptureCase):
         o = self.o
         names = [b.text() for b in o.more_menu.findChildren(type(o.region_btn))]
         self.assertFalse(any("Margin" in n for n in names))
-        self.assertIn("Full monitor", names)
+        self.assertIn("Close capture", names)
+        self.assertFalse(any(n in ("Capture area", "Screenshot") for n in names), "on the toolbar instead")
         self.capture(QRect(300, 300, 700, 400))
         self.assertTrue(o.region_btn.isEnabled())
         o.region_btn.click()
