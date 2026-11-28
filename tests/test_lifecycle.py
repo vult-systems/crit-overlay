@@ -229,8 +229,6 @@ class HideToTrayTests(unittest.TestCase):
     def tearDown(self):
         self.o._settings_save_timer.stop()
         self.o._pass_through_badge.close()
-        if self.o._region_popup is not None:
-            self.o._region_popup.close()
         self.o.hide()
         self.o.deleteLater()
         APP.processEvents()
@@ -297,11 +295,11 @@ class HideToTrayTests(unittest.TestCase):
 
     def test_hiding_cancels_a_selection_and_closes_popups(self):
         o = self.o
-        o._show_region_popup()
+        o._show_more_menu()
         o.begin_region_selection()
         o.hide_to_tray()
         self.assertFalse(o._selecting)
-        self.assertFalse(o._region_popup.isVisible())
+        self.assertFalse(o.more_menu.isVisible())
 
     def test_pass_through_survives_hide_and_show(self):
         o = self.o

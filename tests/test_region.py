@@ -154,8 +154,6 @@ class OverlayCase(unittest.TestCase):
     def tearDown(self):
         self.o._settings_save_timer.stop()
         self.o._pass_through_badge.close()
-        if self.o._region_popup is not None:
-            self.o._region_popup.close()
         self.o.deleteLater()
         APP.processEvents()
         self.tmp.cleanup()
@@ -185,7 +183,7 @@ class OverlayRegionTests(OverlayCase):
     def test_full_monitor_by_default(self):
         self.assertIsNone(self.o.region)
         self.assertEqual(self.o.drawable_rect(), self.o.rect())
-        self.assertFalse(self.o.region_btn.isChecked())
+        self.assertFalse(self.o.region_btn.isEnabled(), "Full monitor: nothing to leave")
 
     def test_strokes_start_only_inside_the_region(self):
         self.set_area()
@@ -193,7 +191,7 @@ class OverlayRegionTests(OverlayCase):
         self.assertEqual(len(self.o.history), 0, "no stroke outside the region")
         self.stroke((500, 500))
         self.assertEqual(len(self.o.history), 1)
-        self.assertTrue(self.o.region_btn.isChecked())
+        self.assertTrue(self.o.region_btn.isEnabled())
 
     def test_margin_accepts_handwriting(self):
         self.set_area(margin=True)
@@ -394,22 +392,24 @@ class OverlayRegionTests(OverlayCase):
         self.assertEqual((loaded["margin_enabled"], loaded["margin_size"], loaded["margin_color"]),
                          (True, 48, "black"))
 
-    def test_region_popup_reflects_state(self):
+    def test_canvas_strip_reflects_state(self):
         o = self.o
         self.set_area(margin=True)
-        o._show_region_popup()
-        popup = o._region_popup
-        self.assertFalse(popup.full_btn.isChecked())
-        self.assertTrue(popup.margin_btn.isChecked())
-        self.assertEqual(popup.margin_btn.text(), "Margin: on")
-        popup.size_slider.setValue(90)
-        self.assertEqual((o.margin_size, popup.size_label.text()), (90, "90px"))
-        popup.black_btn.click()
+        strip = o.canvas_strip
+        self.assertFalse(strip.isHidden(), "margin controls show with an area")
+        self.assertTrue(strip.toggle.isChecked())
+        self.assertEqual(strip.toggle.text(), "Margin on")
+        strip.size_field.setValue(90)
+        self.assertEqual((o.margin_size, strip.size_field.text()), (90, "90px"))
+        strip.swatches["black"].click()
         self.assertEqual(o.margin_color, "black")
-        popup.full_btn.click()
+        self.assertTrue(strip.reset_btn.isEnabled())
+        strip.reset_btn.click()
+        self.assertEqual((o.margin_size, o.margin_color), (C.DEFAULT_MARGIN_SIZE, C.DEFAULT_MARGIN_COLOR))
+        self.assertTrue(o.margin_enabled, "Reset keeps the margin on")
+        o.region_btn.click()
         self.assertIsNone(o.region)
-        self.assertTrue(popup.full_btn.isChecked())
-        popup.close()
+        self.assertTrue(strip.isHidden(), "no area, no margin controls")
 
 
 class MarginVisibilityTests(OverlayCase):
@@ -425,26 +425,23 @@ class MarginVisibilityTests(OverlayCase):
         self.assertLessEqual(self.painted(390, 600)[3], 1, "no margin yet")
 
     def open_popup(self):
-        self.o._show_region_popup()
-        self.addCleanup(self.o._region_popup.close)
-        return self.o._region_popup
+        return self.o.canvas_strip
 
     def test_each_margin_control_turns_the_margin_on(self):
-        for adjust in (lambda p: p.size_slider.setValue(80),
-                       lambda p: p.opacity_slider.setValue(60),
-                       lambda p: p.black_btn.click(),
-                       lambda p: p.white_btn.click()):
+        for adjust in (lambda p: p.size_field.setValue(80),
+                       lambda p: p.opacity_field.setValue(60),
+                       lambda p: p.swatches["black"].click(),
+                       lambda p: p.swatches["white"].click()):
             self.region_only()
             popup = self.open_popup()
             adjust(popup)
             self.assertTrue(self.o.margin_enabled)
-            self.assertTrue(popup.margin_btn.isChecked())
-            self.assertEqual(popup.margin_btn.text(), "Margin: on")
+            self.assertTrue(popup.toggle.isChecked())
+            self.assertEqual(popup.toggle.text(), "Margin on")
             self.assertGreater(self.painted(390, 600)[3], 1, "margin visible outside the region")
-            popup.close()
 
     def test_reported_flow_margin_visible_and_in_screenshot(self):
-        # Select an area, open the popup, drag the thickness and opacity
+        # Select an area, drag the strip's thickness and opacity
         # sliders (the steps from #13), then F9. The area is now a centered
         # capture, so the margin is checked around it.
         o = self.o
@@ -467,8 +464,8 @@ class MarginVisibilityTests(OverlayCase):
             later.call_args[0][1]()
         self.assertIsNotNone(o.capture)
         popup = self.open_popup()
-        popup.size_slider.setValue(100)
-        popup.opacity_slider.setValue(50)
+        popup.size_field.setValue(100)
+        popup.opacity_field.setValue(50)
         self.assertEqual((o.margin_size, round(o.margin_opacity, 2)), (100, 0.5))
         # The 600 x 400 capture is centered: image from x=660, margin from x=560.
         left = o.capture.to_view(QPointF(0, 200))
@@ -509,26 +506,22 @@ class MarginVisibilityTests(OverlayCase):
                if not (rx0 <= x < rx1 and ry0 <= y < ry1) and img.pixel(x, y) != 0xFFFFFFFF]
         self.assertEqual(bad[:5], [], f"{len(bad)} margin pixels not solid")
 
-    def test_margin_controls_disabled_without_an_area(self):
+    def test_margin_controls_only_with_an_area(self):
         o = self.o
-        popup = self.open_popup()
-        for widget in (popup.margin_btn, popup.size_slider, popup.opacity_slider, popup.white_btn):
-            self.assertFalse(widget.isEnabled())
-        self.assertIn("Select an area", popup.note.text())
+        self.assertTrue(o.canvas_strip.isHidden(), "nothing to put a margin around")
         o.set_region(QRect(400, 400, 600, 400))
-        for widget in (popup.margin_btn, popup.size_slider, popup.opacity_slider, popup.white_btn):
-            self.assertTrue(widget.isEnabled())
+        self.assertFalse(o.canvas_strip.isHidden())
 
     def test_toggle_label_tracks_state(self):
         self.region_only()
         popup = self.open_popup()
-        self.assertEqual(popup.margin_btn.text(), "Margin: off")
-        popup.margin_btn.click()
+        self.assertEqual(popup.toggle.text(), "Margin off")
+        popup.toggle.click()
         self.assertTrue(self.o.margin_enabled)
-        self.assertEqual(popup.margin_btn.text(), "Margin: on")
-        popup.margin_btn.click()
+        self.assertEqual(popup.toggle.text(), "Margin on")
+        popup.toggle.click()
         self.assertFalse(self.o.margin_enabled)
-        self.assertEqual(popup.margin_btn.text(), "Margin: off")
+        self.assertEqual(popup.toggle.text(), "Margin off")
 
     def test_margin_changes_repaint_immediately(self):
         o = self.o

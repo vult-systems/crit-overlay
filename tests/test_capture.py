@@ -62,8 +62,6 @@ class CaptureCase(unittest.TestCase):
     def tearDown(self):
         self.o._settings_save_timer.stop()
         self.o._pass_through_badge.close()
-        if self.o._region_popup is not None:
-            self.o._region_popup.close()
         self.o.deleteLater()
         APP.processEvents()
         self.tmp.cleanup()
@@ -158,12 +156,18 @@ class CaptureCase(unittest.TestCase):
 
 
 class CaptureTests(CaptureCase):
+    def fit_center_y(self, height):
+        """Captures center in the space left between the docked toolbar
+        above and the canvas strip below."""
+        top, bottom = self.o._chrome_reserve()
+        return (height + top - bottom) / 2
+
     def test_selection_becomes_centered_capture(self):
         self.capture(QRect(50, 60, 400, 300))
         o = self.o
         center = o.capture.to_view(QPointF(200, 150))
         self.assertAlmostEqual(center.x(), 960, delta=1)
-        self.assertAlmostEqual(center.y(), 600, delta=1)
+        self.assertAlmostEqual(center.y(), self.fit_center_y(1200), delta=1)
         self.assertEqual(o.capture.scale, 1.0)
         self.assertEqual((o.capture.image.width(), o.capture.image.height()), (600, 450))
         self.assertEqual(self.painted(960, 600)[:3], GRAB_COLOR.getRgb()[:3])
@@ -203,7 +207,7 @@ class CaptureTests(CaptureCase):
         o.set_margin_size(80)
         center = o.capture.to_view(QPointF(200, 150))
         self.assertAlmostEqual(center.x(), 960, delta=1)
-        self.assertAlmostEqual(center.y(), 600, delta=1)
+        self.assertAlmostEqual(center.y(), self.fit_center_y(1200), delta=1)
 
     def test_margin_corners_have_no_seams(self):
         self.capture(QRect(50, 60, 400, 300))
@@ -599,7 +603,7 @@ class CaptureTests(CaptureCase):
             self.assertEqual(o.rect().size().height(), 1080)
             center = o.capture.to_view(QPointF(200, 150))
             self.assertAlmostEqual(center.x(), 960, delta=1)
-            self.assertAlmostEqual(center.y(), 540, delta=1)
+            self.assertAlmostEqual(center.y(), self.fit_center_y(1080), delta=1)
             self.assertEqual(o.capture.dpr, 1.5, "image keeps its resolution")
             self.assertEqual(o._canvas.devicePixelRatio(), 1.5, "strokes stay at export resolution")
             self.assertEqual(len(o.history), 1)

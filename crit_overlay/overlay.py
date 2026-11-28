@@ -53,7 +53,7 @@ from .config import AppConfig
 from .models import SHAPES, History, Stroke, TextStyle
 from .native_windows import set_click_through
 from .pass_through_badge import PassThroughBadge
-from .region_popup import RegionPopup
+from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
 from .ui_widgets import (FontCombo, MenuRow, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
@@ -233,7 +233,9 @@ class Overlay(QWidget):
         # Set when F9 hides the overlay after saving: the next show resumes
         # the session instead of starting a new selection.
         self._resume_on_show = False
-        self._region_popup = None
+        # The user dragged the toolbar since this capture opened: leave it
+        # there instead of docking it above the canvas.
+        self._panel_moved_in_capture = False
         # Set by app.py when there is a tray icon to come back from. Without
         # one, Esc exits: a hidden overlay with no tray would be an
         # invisible process nobody can reach (#14).
@@ -298,6 +300,9 @@ class Overlay(QWidget):
         self.panel.installEventFilter(self)
         self._refresh_monitor_button()
         self.panel.adjustSize()
+        self.canvas_strip = CanvasStrip(self)
+        self.canvas_strip.hide()
+        self._refresh_region_button()
         self._refresh_history_buttons()
 
         self.toast_label = QLabel("", self)
@@ -590,7 +595,10 @@ class Overlay(QWidget):
     def _place_chrome(self):
         local = self._anchor_local_rect()
         saved = self._toolbar_positions.get(self._monitor_key())
-        if saved is not None:
+        docked = self._panel_over_capture(local)
+        if docked is not None:
+            panel_x, panel_y = docked
+        elif saved is not None:
             panel_x, panel_y = self._clamp_panel(local.x() + saved[0], local.y() + saved[1], local)
         else:
             panel_x = local.x() + max(16, (local.width() - self.panel.width()) // 2)
@@ -602,6 +610,107 @@ class Overlay(QWidget):
             self._position_toast()
         if hasattr(self, "_pass_through_badge"):
             self._position_pass_through_badge()
+
+    _CHROME_GAP = 10  # logical px between the canvas and the toolbar or strip
+
+    def _capture_view_rect(self):
+        """The capture's image plus margin on screen (a QRect), or None."""
+        if getattr(self, "capture", None) is None:
+            return None
+        return self.capture.transform().mapRect(QRectF(self._doc_outer())).toAlignedRect()
+
+    def _panel_over_capture(self, local):
+        """(x, y) docking the toolbar above the capture, centered on it, or
+        None to use the saved or default position: no capture, the user
+        moved the toolbar during this capture, or no room above it (then
+        the default top position, which the fit keeps clear when it can)."""
+        outer = self._capture_view_rect()
+        if outer is None or self._panel_moved_in_capture:
+            return None
+        y = outer.top() - self._CHROME_GAP - self.panel.height()
+        if y < local.y() + 4:
+            return None
+        x = outer.center().x() - self.panel.width() // 2
+        return self._clamp_panel(x, y, local)
+
+    def _chrome_reserve(self):
+        """(top, bottom) logical px the capture fit keeps free for the docked
+        toolbar and the canvas strip, beyond the fit's own padding."""
+        if getattr(self, "panel", None) is None or self._panel_moved_in_capture:
+            return 0, 0
+        pad = capture_mod.FIT_PADDING
+        # Fixed heights (the panel's is set once, the strip's is constant),
+        # so the fit never shifts when a widget gets polished or resized.
+        top = self.panel.height() + 2 * self._CHROME_GAP - pad
+        bottom = CanvasStrip.HEIGHT + 2 * self._CHROME_GAP - pad
+        return max(0, top), max(0, bottom)
+
+    # -- canvas strip ------------------------------------------------------
+
+    def _canvas_strip_wanted(self):
+        return ((self.capture is not None or self.region is not None) and not self._ui_hidden
+                and not self.pass_through and not self._grabbing and not getattr(self, "_capturing", False)
+                and not self._selecting)
+
+    def _sync_canvas_strip(self):
+        strip = getattr(self, "canvas_strip", None)
+        if strip is None:
+            return
+        strip.sync()
+        show = self._canvas_strip_wanted()
+        if show:
+            strip.adjustSize()
+            self._place_canvas_strip()
+        strip.setVisible(show)
+
+    def _place_canvas_strip(self):
+        """Under the canvas, centered on it; above it, or along the bottom of
+        the monitor, when there is no room. Never over the toolbar if
+        another spot is free. Not moved while it is being used: a scrub
+        that changes the margin also moves the canvas edge."""
+        strip = getattr(self, "canvas_strip", None)
+        if strip is None:
+            return
+        if strip.underMouse() and QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            QTimer.singleShot(150, self._place_canvas_strip)
+            return
+        outer = self._capture_view_rect()
+        if outer is None:
+            if self.region is None:
+                return
+            outer = self.drawable_rect()
+        local = self._anchor_local_rect()
+        w, h, gap = strip.width(), strip.height(), self._CHROME_GAP
+        x = max(local.x() + 4, min(outer.center().x() - w // 2, local.right() - w - 4))
+        candidates = [
+            QPoint(x, outer.bottom() + 1 + gap),
+            QPoint(x, outer.top() - gap - h),
+            QPoint(x, local.bottom() - h - 12),
+        ]
+        panel = self.panel.geometry() if not self.panel.isHidden() else QRect()
+        art = self._artwork_view_rect() or QRect()
+
+        def cost(c):
+            r = QRect(c, strip.size())
+            if not local.contains(r):
+                return 1 << 30
+            # Covering the image is worst, then the toolbar.
+            i, j = r.intersected(art), r.intersected(panel)
+            return (0 if i.isEmpty() else i.width() * i.height() * 4) + (0 if j.isEmpty() else j.width() * j.height())
+
+        best = min(candidates, key=cost)  # the first wins ties
+        if cost(best) >= 1 << 30:
+            best = QPoint(x, max(local.y() + 4, min(best.y(), local.bottom() - h - 4)))
+        strip.move(best)
+        strip.raise_()
+
+    def reset_margin(self):
+        """Default margin width, color and opacity. On/off stays as it is."""
+        before = self.drawable_rect()
+        self.margin_size = C.DEFAULT_MARGIN_SIZE
+        self.margin_color = C.DEFAULT_MARGIN_COLOR
+        self.margin_opacity = C.DEFAULT_MARGIN_OPACITY
+        self._region_settings_changed(before)
 
     def _position_pass_through_badge(self):
         # A separate top-level window, so this uses global screen
@@ -654,14 +763,19 @@ class Overlay(QWidget):
         self._toast_anchor = (local, y + self.panel.height() + C.TOAST_GAP)
         if self.toast_label.isVisible():
             self._position_toast()
+        if not self.canvas_strip.isHidden():
+            self._place_canvas_strip()  # stays off the toolbar
 
     def _grip_released(self):
+        if self.capture is not None:
+            self._panel_moved_in_capture = True
         local = self._anchor_local_rect()
         self._toolbar_positions[self._monitor_key()] = (self.panel.x() - local.x(), self.panel.y() - local.y())
         self._save_settings()
 
     def _grip_reset(self):
         self._toolbar_positions.pop(self._monitor_key(), None)
+        self._panel_moved_in_capture = False
         self._place_chrome()
         self._save_settings()
 
@@ -1080,8 +1194,8 @@ class Overlay(QWidget):
         self._menu_heading(menu, v, "CANVAS", first=True)
         self.capture_menu_btn = item("region", "Capture area", "R", "Select an area to annotate",
                                      self.begin_region_selection)
-        self.region_btn = item("margin", "Margin and area…", "", "Annotation margin and capture area",
-                               self._show_region_popup, checkable=True)
+        self.region_btn = item("monitor", "Full monitor", "", "Close the capture and draw on the whole monitor",
+                               lambda: self.set_region(None))
         self.backdrop_btn = item(None, "", "", "Backdrop behind your annotations (click to cycle)",
                                  self._cycle_backdrop, close=False)
         self.backdrop_btn.setIcon(self._backdrop_icon(self.backdrop))
@@ -1238,6 +1352,7 @@ class Overlay(QWidget):
         self._ui_hidden = not self._ui_hidden
         self.hover_tip.hide()
         self.panel.setVisible(not self._ui_hidden)
+        self._sync_canvas_strip()
         self._sync_text_bar()
         if self._ui_hidden:
             self.status_changed.emit("Interface hidden. Tab shows it")
@@ -2237,17 +2352,17 @@ class Overlay(QWidget):
         return region_mod.outer_rect(self.region, margin, self.rect())
 
     def _refresh_region_button(self):
+        """"Full monitor" in More: only while there is a capture or region
+        to leave."""
         if self.capture is not None:
             s = self.capture.size()
-            self.region_btn.setChecked(True)
-            self.region_btn.setToolTip(f"Capture: {round(s.width())} x {round(s.height())} (R to capture again)")
-        elif self.region is None:
-            self.region_btn.setChecked(False)
-            self.region_btn.setToolTip("Drawing region: full monitor (R to capture an area)")
+            tip = f"Close the {round(s.width())} x {round(s.height())} capture and draw on the whole monitor"
+        elif self.region is not None:
+            tip = f"Drop the {self.region.width()} x {self.region.height()} region and draw on the whole monitor"
         else:
-            self.region_btn.setChecked(True)
-            self.region_btn.setToolTip(
-                f"Drawing region: {self.region.width()} x {self.region.height()} (R to capture an area)")
+            tip = "Already drawing on the whole monitor (R captures an area)"
+        self.region_btn.setEnabled(self.capture is not None or self.region is not None)
+        self.region_btn.setToolTip(tip)
 
     def set_region(self, rect):
         if self.current is not None:
@@ -2261,7 +2376,7 @@ class Overlay(QWidget):
         if changed:
             logger.info("Drawing region %s", "full monitor" if rect is None else
                         f"{rect.x()},{rect.y()} {rect.width()}x{rect.height()} on {self._anchor_screen().name()}")
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         self.update()
 
     def begin_region_selection(self):
@@ -2278,6 +2393,7 @@ class Overlay(QWidget):
         self._selecting = True
         self._selection_anchor = None
         self._selection_point = None
+        self._sync_canvas_strip()
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.status_changed.emit("Drag to capture an area. Click to draw on the full monitor, Esc to go back")
 
@@ -2318,10 +2434,21 @@ class Overlay(QWidget):
         only if it doesn't fit. The image keeps its own resolution."""
         if getattr(self, "capture", None) is None:
             return
-        scale, offset = capture_mod.fit(self._doc_outer(), QRectF(self.rect()),
-                                        max(1.0, float(self.devicePixelRatioF())))
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        full = QRectF(self.rect())
+        scale, offset = capture_mod.fit(self._doc_outer(), full, dpr)
+        # Leave room above for the toolbar and below for the canvas strip,
+        # unless that would shrink the capture: image pixels 1:1 matter
+        # more than the chrome sitting off the margin.
+        top, bottom = self._chrome_reserve()
+        if top or bottom:
+            r_scale, r_offset = capture_mod.fit(self._doc_outer(), full.adjusted(0, top, 0, -bottom), dpr)
+            if r_scale >= scale - 1e-9:
+                scale, offset = r_scale, r_offset
         self.capture.scale = scale
         self.capture.offset = offset
+        if getattr(self, "canvas_strip", None) is not None and not self.canvas_strip.isHidden():
+            self._place_canvas_strip()
         self.update()
 
     def _start_capture(self, rect):
@@ -2330,6 +2457,7 @@ class Overlay(QWidget):
         panel_vis = not self.panel.isHidden()  # its own flag; see #25
         self._grabbing = True
         self.panel.hide()
+        self.canvas_strip.hide()
         self.toast_label.hide()
         self.hover_tip.hide()
         self.cursor_pos = None
@@ -2381,6 +2509,7 @@ class Overlay(QWidget):
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self._refresh_region_button()
+        self._sync_canvas_strip()
         self.update()
 
     def _restore_stashed_session(self):
@@ -2394,7 +2523,7 @@ class Overlay(QWidget):
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self._refresh_region_button()
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         self.update()
         return True
 
@@ -2404,15 +2533,17 @@ class Overlay(QWidget):
             self._end_stroke()
         self.region = None
         self.capture = cap
+        self._panel_moved_in_capture = False
         self.history.clear()
         self.current = None
         self.cursor_pos = None  # window coordinates until the next move
         self.lazy_pos = None
         self._fit_capture()
+        self._place_chrome()  # dock the toolbar above the new canvas
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self._refresh_region_button()
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         self.update()
         s = cap.size()
         logger.info("Captured %dx%d at %gx from %s", round(s.width()), round(s.height()), cap.dpr,
@@ -2435,7 +2566,7 @@ class Overlay(QWidget):
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self._refresh_region_button()
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         self.update()
 
     def capture_export(self):
@@ -2480,6 +2611,8 @@ class Overlay(QWidget):
             dpr = max(1.0, float(self.devicePixelRatioF()))
             self.capture.offset = QPointF(capture_mod.snap(offset.x() + pos.x() - start.x(), dpr),
                                           capture_mod.snap(offset.y() + pos.y() - start.y(), dpr))
+            if not self.canvas_strip.isHidden():
+                self._place_canvas_strip()
             self.update()
         elif kind == "release":
             self._panning = None
@@ -2550,6 +2683,7 @@ class Overlay(QWidget):
         self._selecting = False
         self._selection_anchor = None
         self._selection_point = None
+        self._sync_canvas_strip()
         self.unsetCursor()
         self.update()
 
@@ -2589,6 +2723,8 @@ class Overlay(QWidget):
         cap.scale = scale
         cap.offset = offset
         self._toast(f"{self.zoom_percent():.0f}%", 700)
+        if not self.canvas_strip.isHidden():
+            self._place_canvas_strip()
         self.update()
 
     def frame_capture(self):
@@ -2596,6 +2732,7 @@ class Overlay(QWidget):
         if self.capture is None:
             return
         self._fit_capture()
+        self._place_chrome()
         self._toast(f"Fit: {self.zoom_percent():.0f}%", 700)
 
     def actual_pixels(self):
@@ -2791,7 +2928,7 @@ class Overlay(QWidget):
 
     def _region_settings_changed(self, before):
         self._save_settings()
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         # Repaint the old and new margin area now. A restarting debounce
         # timer here meant no redraw at all while a slider was being
         # dragged (#13); Qt already merges update() calls into one paint
@@ -2803,19 +2940,11 @@ class Overlay(QWidget):
             if before != self._doc_outer():
                 self._rebuild_canvas()
                 self._fit_capture()
+                self._place_chrome()
             self.update()
         elif self.region is not None:
             self.update(before.united(self.drawable_rect()).adjusted(-2, -2, 2, 2))
 
-    def _sync_region_popup(self):
-        if self._region_popup is not None and self._region_popup.isVisible():
-            self._region_popup.sync()
-
-    def _show_region_popup(self):
-        self._refresh_region_button()
-        if self._region_popup is None:
-            self._region_popup = RegionPopup(self)
-        self._region_popup.show_below(self.more_btn)  # the menu closes first
 
     # -- window / mode actions ---------------------------------------------
 
@@ -2856,9 +2985,8 @@ class Overlay(QWidget):
             self._end_stroke()
         self._panning = None
         self._space_held = False
-        for popup in (self._region_popup, self._color_popup):
-            if popup is not None and popup.isVisible():
-                popup.close()
+        if self._color_popup is not None and self._color_popup.isVisible():
+            self._color_popup.close()
         self._pass_through_badge.hide()
         self._hover_tip_timer.stop()
         self.hover_tip.hide()
@@ -2937,6 +3065,7 @@ class Overlay(QWidget):
             logger.warning("Couldn't set native click-through; relying on Qt's attribute only")
         self._click_through_native_ok = ok
         self.panel.setVisible(not self.pass_through and not self._ui_hidden)
+        self._sync_canvas_strip()
         self.pass_btn.setChecked(self.pass_through)
         focus = QApplication.focusWindow()
         # One line per transition, so a report of "toolbar stopped
@@ -3233,6 +3362,9 @@ class Overlay(QWidget):
         # WA_TransparentForMouseEvents, so without this a click on a visible
         # tip would start a stroke on the canvas underneath it.
         if self.panel.isVisible() and self.panel.geometry().contains(pos.toPoint()):
+            return True
+        strip = getattr(self, "canvas_strip", None)
+        if strip is not None and not strip.isHidden() and strip.geometry().contains(pos.toPoint()):
             return True
         if self.toast_label.isVisible() and self.toast_label.geometry().contains(pos.toPoint()):
             return True
@@ -4180,13 +4312,13 @@ class Overlay(QWidget):
             }
             cursor_pos = QCursor.pos()
             self.panel.hide()
+            self.canvas_strip.hide()
             self.toast_label.hide()
             self._hover_tip_timer.stop()
             self.hover_tip.hide()
             self._pass_through_badge.hide()
-            for popup in (self._region_popup, self._color_popup):
-                if popup is not None and popup.isVisible():
-                    popup.close()
+            if self._color_popup is not None and self._color_popup.isVisible():
+                self._color_popup.close()
             saved_cursor = self.cursor_pos
             self.cursor_pos = None
             self._capturing = True
@@ -4238,6 +4370,7 @@ class Overlay(QWidget):
             if chrome["badge"] and self.pass_through:
                 self._position_pass_through_badge()
                 self._pass_through_badge.show()
+            self._sync_canvas_strip()
             self.update()
             if out is not None:
                 self._after_screenshot_saved(out)
@@ -4346,7 +4479,5 @@ class Overlay(QWidget):
         self._settings_save_timer.stop()
         self._flush_settings()
         self._pass_through_badge.close()
-        if self._region_popup is not None:
-            self._region_popup.close()
         logger.info("Overlay closing")
         super().closeEvent(event)

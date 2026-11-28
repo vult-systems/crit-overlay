@@ -46,7 +46,6 @@ class PanelsCursorTests(CaptureCase):
         o._show_more_menu()
         o._show_prefs()
         o.size_value_label.open_popup()
-        o._show_region_popup()
         panels = [w for w in QApplication.topLevelWidgets()
                   if w is not o and w.windowType() not in (Qt.WindowType.Window, Qt.WindowType.Widget)
                   and isinstance(w, QWidget) and w.objectName() == "Toolbar"]
