@@ -107,7 +107,8 @@ class MigrationTests(unittest.TestCase):
             "color": "#4dabf7", "size": 23, "opacity": 0.8, "smoothing": 0.25,
             "backdrop": "white", "backdrop_opacity": 0.65,
             # Added after v1.4.2 (#10): absent from old files, so defaults.
-            "margin_enabled": C.DEFAULT_MARGIN_ENABLED, "margin_size": C.DEFAULT_MARGIN_SIZE,
+            "margin_enabled": C.DEFAULT_MARGIN_ENABLED, "margins": [C.DEFAULT_MARGIN_SIZE] * 4,
+            "margin_linked": True,
             "margin_color": C.DEFAULT_MARGIN_COLOR, "margin_opacity": C.DEFAULT_MARGIN_OPACITY,
             # Text tool prototype: absent from old files, so defaults.
             "text_family": "IBM Plex Sans", "text_size": C.DEFAULT_TEXT_SIZE, "text_weight": 400,

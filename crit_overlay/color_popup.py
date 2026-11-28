@@ -144,10 +144,15 @@ class HueStrip(QWidget):
 
 
 class ColorPopup(QFrame):
-    def __init__(self, overlay):
+    """target "brush" sets the drawing color; "margin" the capture margin's
+    color (same picker, recent colors and favorites; the eyedropper and the
+    native dialog stay brush-only)."""
+
+    def __init__(self, overlay, target="brush"):
         super().__init__(None)
         make_panel(self)
         self._overlay = overlay
+        self._target = target
         self.setObjectName("Toolbar")
         self.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
         outer = QVBoxLayout(self)
@@ -176,6 +181,9 @@ class ColorPopup(QFrame):
         tools.addWidget(self.custom_btn)
         tools.addStretch(1)
         col.addLayout(tools)
+        if target != "brush":
+            self.pick_btn.hide()
+            self.custom_btn.hide()
         top.addLayout(col)
         top.addStretch(1)
         outer.addLayout(top)
@@ -244,9 +252,22 @@ class ColorPopup(QFrame):
             if item.widget() is not None:
                 item.widget().deleteLater()
 
+    def _current(self):
+        o = self._overlay
+        return QColor(o.margin_color if self._target == "margin" else o.color)
+
+    def _set(self, color, remember=True):
+        o = self._overlay
+        if self._target == "margin":
+            o.set_margin_color(QColor(color).name())
+            if remember:
+                o._remember_color(QColor(color))
+        else:
+            o._set_color(color, remember=remember)
+
     def sync(self):
         o = self._overlay
-        c = QColor(o.color)
+        c = self._current()
         pm = QPixmap(88, 88)
         pm.setDevicePixelRatio(2)
         pm.fill(Qt.GlobalColor.transparent)
@@ -283,7 +304,7 @@ class ColorPopup(QFrame):
     # actions
     def _live(self, color, final):
         # Live while dragging; only the color you let go on goes to recent.
-        self._overlay._set_color(color, remember=final)
+        self._set(color, remember=final)
         self.hex.setText(QColor(color).name().upper())
         self._paint_big(QColor(color))
 
@@ -307,7 +328,7 @@ class ColorPopup(QFrame):
         self.big.setPixmap(pm)
 
     def _pick(self, color):
-        self._overlay._set_color(color)
+        self._set(color)
         self.close()
 
     def _apply_hex(self):
@@ -319,7 +340,7 @@ class ColorPopup(QFrame):
             self._pick(c.name())
 
     def _pin(self):
-        self._overlay.add_favorite_color(self._overlay.color)
+        self._overlay.add_favorite_color(self._current())
         self.sync()
 
     def _unpin(self, color):

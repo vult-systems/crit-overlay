@@ -222,7 +222,7 @@ crit_overlay/
   color_popup.py        the color swatch popup
   capture.py            centered capture: crop, fit, pixel-aligned geometry, export
   region.py             drawing region and margin geometry, region screenshots
-  canvas_strip.py       margin controls docked under a capture
+  canvas_strip.py       Canvas HUD: margin and backdrop controls
   models.py             strokes and undo history
   config.py             saved settings
   logging_setup.py      rotating file logger

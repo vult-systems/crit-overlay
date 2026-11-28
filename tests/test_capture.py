@@ -369,7 +369,7 @@ class CaptureTests(CaptureCase):
         self.capture(QRect(101, 77, 401, 301))
         o = self.o
         shot = o.capture_export().toImage()
-        m = o.capture.margin_px(37)
+        m = o.capture.margin_px(37)[0]
         self.assertEqual((shot.width(), shot.height()), (601 + 2 * m, 451 + 2 * m))
         self.assert_no_seams(shot, QRect(m, m, 601, 451), "export")
 

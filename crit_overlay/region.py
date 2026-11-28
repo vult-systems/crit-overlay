@@ -17,7 +17,6 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 
 from . import constants as C
 
-MARGIN_COLORS = ("white", "black")
 
 
 def selection_rect(a, b, bounds):
@@ -48,11 +47,14 @@ def clamp_region(region, bounds, min_size=C.MIN_REGION_SIZE):
 
 
 def outer_rect(region, margin, bounds):
-    """Region plus margin band, clipped to the monitor."""
+    """Region plus margin band (one thickness, or top, right, bottom,
+    left), clipped to the monitor."""
     if region is None:
         return QRect(bounds)
-    m = max(0, int(margin))
-    return region.adjusted(-m, -m, m, m).intersected(bounds)
+    if isinstance(margin, (int, float)):
+        margin = (margin,) * 4
+    t, r, b, l = (max(0, int(m)) for m in margin)
+    return region.adjusted(-l, -t, r, b).intersected(bounds)
 
 
 def margin_bands(region, outer):
@@ -68,7 +70,10 @@ def margin_bands(region, outer):
 
 
 def margin_color(name, opacity=1.0):
-    base = QColor(0, 0, 0) if name == "black" else QColor(255, 255, 255)
+    """The margin fill: any color name or #RRGGBB, white if unreadable."""
+    base = QColor(name)
+    if not base.isValid():
+        base = QColor(255, 255, 255)
     base.setAlpha(int(round(max(0.0, min(1.0, opacity)) * 255)))
     return base
 

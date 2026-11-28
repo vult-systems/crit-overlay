@@ -43,11 +43,14 @@ DEFAULT_BACKDROP_OPACITY = 0.5
 # Drawing region (see region.py). Sizes are logical pixels, so they look the
 # same at any display scale.
 MIN_REGION_SIZE = 32  # a smaller drag means "full monitor"
-MARGIN_MIN_SIZE = 16
+MARGIN_MIN_SIZE = 16   # the linked width
+MARGIN_SIDE_MIN = 0    # one side on its own can be dropped entirely
 MARGIN_MAX_SIZE = 400
+MARGIN_SIDES = ("top", "right", "bottom", "left")
 DEFAULT_MARGIN_ENABLED = False
 DEFAULT_MARGIN_SIZE = 120
-DEFAULT_MARGIN_COLOR = "white"  # "white" | "black"
+DEFAULT_MARGIN_LINKED = True
+DEFAULT_MARGIN_COLOR = "#ffffff"  # any #RRGGBB
 DEFAULT_MARGIN_OPACITY = 1.0
 
 # Text tool (on-screen pixel size, like the brush).
@@ -93,8 +96,8 @@ TOOLBAR_STYLE = f"""
         color: {TEXT};
     }}
     QFrame#Toolbar {{
-        background: rgba(30,30,33,244);
-        border: 1px solid rgba(255,255,255,22);
+        background: rgba(21,21,24,246);
+        border: 1px solid rgba(255,255,255,20);
         border-radius: 12px;
     }}
     QToolButton {{
@@ -106,7 +109,7 @@ TOOLBAR_STYLE = f"""
     }}
     QToolButton:hover {{ background: rgba(255,255,255,18); }}
     QToolButton:pressed {{ background: rgba(255,255,255,10); }}
-    QToolButton:checked {{ background: rgba(255,255,255,40); }}
+    QToolButton:checked {{ background: rgba(255,255,255,38); }}
     QToolButton:checked:hover {{ background: rgba(255,255,255,48); }}
     QToolButton:disabled {{ color: #5f5f66; }}
     QToolButton#Chip {{
@@ -130,6 +133,7 @@ TOOLBAR_STYLE = f"""
         padding: 2px 4px;
     }}
     QLabel#SliderValue {{ color: {TEXT_DIM}; font-size: 11px; min-width: 32px; }}
+    QLabel#HudCaption {{ color: {TEXT_DIM}; font-size: 11px; font-weight: 600; padding: 0 8px; }}
     QLabel#Hint {{ color: {TEXT_DIM}; font-size: 12px; padding: 0 6px; }}
     QFrame#Sep {{ background: rgba(255,255,255,20); }}
     QFrame#Rule {{ background: rgba(255,255,255,14); }}
@@ -167,7 +171,7 @@ FIELD_STYLE = """
         border-radius: 6px;
         padding: 2px 6px;
         min-height: 22px;
-        selection-background-color: #3a3a40;
+        selection-background-color: #32323a;
     }
     QAbstractSpinBox:focus { border: 1px solid rgba(255,255,255,70); }
     QLineEdit { color: #eeeeef; background: rgba(255,255,255,12); border: 1px solid rgba(255,255,255,26);
@@ -175,17 +179,17 @@ FIELD_STYLE = """
     QLineEdit:focus { border: 1px solid rgba(255,255,255,80); }
     QComboBox { color: #eeeeef; background: rgba(255,255,255,12); border: 1px solid rgba(255,255,255,26);
                 border-radius: 6px; padding: 3px 8px; min-width: 120px; min-height: 22px; }
-    QComboBox QAbstractItemView { color: #eeeeef; background: #1c1c1f; selection-background-color: #3a3a40; }
+    QComboBox QAbstractItemView { color: #eeeeef; background: #141417; selection-background-color: #32323a; }
     QComboBox#FontPick { min-width: 0px; padding: 2px 6px 2px 8px; combobox-popup: 0; }
     QComboBox#FontPick:disabled { color: #8a8a90; }
     QComboBox#FontPick::drop-down { border: none; width: 16px; }
-    QComboBox#FontPick > QFrame { background: #1c1c1f; border: none; }
+    QComboBox#FontPick > QFrame { background: #141417; border: none; }
     QComboBox#FontPick QAbstractItemView {
         padding: 4px; border: 1px solid rgba(255,255,255,30); outline: 0;
     }
     QComboBox#FontPick QAbstractItemView::item { min-height: 30px; padding: 0 8px; border-radius: 5px; color: #eeeeef; }
     QComboBox#FontPick QAbstractItemView::item:hover { background: rgba(255,255,255,18); }
-    QComboBox#FontPick QAbstractItemView::item:selected { background: #3a3a40; }
+    QComboBox#FontPick QAbstractItemView::item:selected { background: #32323a; }
 """
 
 TOAST_STYLE = """
@@ -193,8 +197,8 @@ TOAST_STYLE = """
         font-family: "Segoe UI", "IBM Plex Sans";
         font-size: 12px;
         color: #eeeeef;
-        background: rgba(17,17,19,235);
-        border: 1px solid #303035;
+        background: rgba(12,12,14,240);
+        border: 1px solid #2a2a30;
         border-radius: 6px;
         padding: 6px 10px;
     }
@@ -203,7 +207,7 @@ TOAST_STYLE = """
 PASS_THROUGH_BADGE_STYLE = f"""
     QLabel {{
         color: #eeeeef;
-        background: rgba(17,17,19,242);
+        background: rgba(12,12,14,244);
         border: 1px solid {ACCENT};
         border-radius: 14px;
         padding: 7px 14px;

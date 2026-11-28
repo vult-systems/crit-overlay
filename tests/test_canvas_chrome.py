@@ -125,7 +125,8 @@ class CanvasChromeTests(CaptureCase):
         self.assertTrue(o.region_btn.isEnabled())
         o.region_btn.click()
         self.assertIsNone(o.capture)
-        self.assertTrue(o.canvas_strip.isHidden())
+        self.assertTrue(o.canvas_strip.margin_row.isHidden(), "full monitor: backdrop only")
+        self.assertFalse(o.canvas_strip.backdrop_row.isHidden())
 
 
 if __name__ == "__main__":

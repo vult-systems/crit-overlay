@@ -215,8 +215,9 @@ class Overlay(QWidget):
         # the margin settings are saved.
         self.region = None
         self.margin_enabled = saved["margin_enabled"]
-        self.margin_size = saved["margin_size"]
-        self.margin_color = saved["margin_color"]
+        self.margins = list(saved["margins"])  # top, right, bottom, left (logical px)
+        self.margin_linked = saved["margin_linked"]
+        self.margin_color = saved["margin_color"]  # #RRGGBB
         self.margin_opacity = saved["margin_opacity"]
         self._selecting = False
         self._selection_anchor = None
@@ -236,6 +237,12 @@ class Overlay(QWidget):
         # The user dragged the toolbar since this capture opened: leave it
         # there instead of docking it above the canvas.
         self._panel_moved_in_capture = False
+        # Margin edge handles: shown while the HUD is hovered or the
+        # pointer is near the margin's outer edge; a drag moves one side.
+        self._margin_drag = None   # {"side", "start", "orig"} while dragging
+        self._margin_hover = False
+        self._hud_hover = False
+        self._margin_color_popup = None
         # Set by app.py when there is a tray icon to come back from. Without
         # one, Esc exits: a hidden overlay with no tray would be an
         # invisible process nobody can reach (#14).
@@ -303,6 +310,7 @@ class Overlay(QWidget):
         self.canvas_strip = CanvasStrip(self)
         self.canvas_strip.hide()
         self._refresh_region_button()
+        self._sync_canvas_strip()
         self._refresh_history_buttons()
 
         self.toast_label = QLabel("", self)
@@ -648,8 +656,7 @@ class Overlay(QWidget):
     # -- canvas strip ------------------------------------------------------
 
     def _canvas_strip_wanted(self):
-        return ((self.capture is not None or self.region is not None) and not self._ui_hidden
-                and not self.pass_through and not self._grabbing and not getattr(self, "_capturing", False)
+        return (not self._ui_hidden and not self.pass_through and not self._grabbing and not getattr(self, "_capturing", False)
                 and not self._selecting)
 
     def _sync_canvas_strip(self):
@@ -675,11 +682,15 @@ class Overlay(QWidget):
             QTimer.singleShot(150, self._place_canvas_strip)
             return
         outer = self._capture_view_rect()
+        local = self._anchor_local_rect()
         if outer is None:
             if self.region is None:
+                # Full monitor: bottom center, out of the way.
+                x = local.x() + (local.width() - strip.width()) // 2
+                strip.move(x, local.bottom() - strip.height() - 16)
+                strip.raise_()
                 return
             outer = self.drawable_rect()
-        local = self._anchor_local_rect()
         w, h, gap = strip.width(), strip.height(), self._CHROME_GAP
         x = max(local.x() + 4, min(outer.center().x() - w // 2, local.right() - w - 4))
         candidates = [
@@ -704,13 +715,156 @@ class Overlay(QWidget):
         strip.move(best)
         strip.raise_()
 
+    # -- margin edge handles --------------------------------------------------
+    #
+    # One handle at the middle of each outer margin edge. They show while
+    # the Canvas HUD is hovered or the pointer is within reach of the edge
+    # (never while drawing), and a drag sets that side's width, or every
+    # side while linked. The image stays where it is: document coordinates
+    # are anchored to it, so only the margin's edge moves, and the stroke
+    # layer is rebuilt for the new extent on release.
+
+    _MARGIN_REACH = 16   # view px from the outer edge that show the handles
+    _MARGIN_HANDLE = (30, 8)  # long and short side, view px
+    _MARGIN_GRAB = 6     # extra view px around a handle that still grabs it
+
+    def _margin_outer_view(self):
+        if self.capture is None:
+            return None
+        return self.capture.transform().mapRect(self._doc_outer())
+
+    def _margin_handle_rects(self):
+        """{side: QRectF} in window coordinates, straddling the outer edge."""
+        r = self._margin_outer_view()
+        if r is None:
+            return {}
+        long_, short = self._MARGIN_HANDLE
+        c = r.center()
+        return {
+            "top": QRectF(c.x() - long_ / 2, r.top() - short / 2, long_, short),
+            "bottom": QRectF(c.x() - long_ / 2, r.bottom() - short / 2, long_, short),
+            "left": QRectF(r.left() - short / 2, c.y() - long_ / 2, short, long_),
+            "right": QRectF(r.right() - short / 2, c.y() - long_ / 2, short, long_),
+        }
+
+    def _margin_handles_allowed(self):
+        return (self.capture is not None and self.margin_enabled and not self._ui_hidden and not self.pass_through
+                and not self._grabbing and not self._capturing and not self._selecting
+                and self._text_edit is None and self.current is None and self._drag is None)
+
+    def _margin_handles_shown(self):
+        return self._margin_drag is not None or (
+            self._margin_handles_allowed() and (self._margin_hover or self._hud_hover))
+
+    def _set_hud_hover(self, on):
+        if on != self._hud_hover:
+            self._hud_hover = on
+            self.update()
+
+    def _margin_handle_at(self, pos):
+        g = self._MARGIN_GRAB
+        for side, rect in self._margin_handle_rects().items():
+            if rect.adjusted(-g, -g, g, g).contains(QPointF(pos)):
+                return side
+        return None
+
+    def _margin_input(self, kind, pos):
+        """Margin handle input in window coordinates. kind: hover, press,
+        move, release, cancel. Returns True when it took the input."""
+        if kind == "hover":
+            near = False
+            if self._margin_handles_allowed():
+                r = self._margin_outer_view()
+                reach = self._MARGIN_REACH
+                outside = r.adjusted(-reach, -reach, reach, reach).contains(pos)
+                inside = r.adjusted(reach, reach, -reach, -reach).contains(pos)
+                near = outside and not inside
+            if near != self._margin_hover:
+                self._margin_hover = near
+                self.update()
+            return False
+        if kind == "press":
+            if not self._margin_handles_shown():
+                return False
+            side = self._margin_handle_at(pos)
+            if side is None:
+                return False
+            self._margin_drag = {"side": side, "start": self._to_doc(pos), "orig": list(self.margins),
+                                 "pos": QPointF(pos)}
+            self.cursor_pos = None
+            self.update()
+            return True
+        drag = self._margin_drag
+        if drag is None:
+            return False
+        if kind == "move":
+            doc = self._to_doc(pos)
+            start, side = drag["start"], drag["side"]
+            delta = {"top": start.y() - doc.y(), "bottom": doc.y() - start.y(),
+                     "left": start.x() - doc.x(), "right": doc.x() - start.x()}[side]
+            i = C.MARGIN_SIDES.index(side)
+            lo = C.MARGIN_MIN_SIZE if self.margin_linked else C.MARGIN_SIDE_MIN
+            value = max(lo, min(C.MARGIN_MAX_SIZE, int(round(drag["orig"][i] + delta))))
+            if self.margin_linked:
+                self.margins = [value] * 4
+            else:
+                self.margins = list(drag["orig"])
+                self.margins[i] = value
+            drag["pos"] = QPointF(pos)
+            self.canvas_strip.sync()
+            self.update()
+            return True
+        if kind == "cancel":
+            self.margins = list(drag["orig"])
+        self._margin_drag = None
+        # The stroke layer covers the image plus margin: rebuild it for the
+        # new extent. The view (and so the image) stays where it is.
+        self._rebuild_canvas()
+        self._sync_canvas_strip()
+        self._save_settings()
+        self.update()
+        return True
+
+    def _paint_margin_handles(self, painter):
+        """Window coordinates, fixed on-screen size; never in exports or
+        screenshots (not painted while capturing)."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        drag = self._margin_drag
+        active = drag["side"] if drag is not None else None
+        for side, rect in self._margin_handle_rects().items():
+            linked_active = drag is not None and self.margin_linked
+            on = side == active or linked_active
+            painter.setPen(QPen(QColor(0, 0, 0, 120), 3))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            r = min(rect.width(), rect.height()) / 2
+            painter.drawRoundedRect(rect, r, r)
+            painter.setPen(QPen(QColor(77, 171, 247), 1.5))
+            painter.setBrush(QColor(77, 171, 247) if on else QColor(255, 255, 255))
+            painter.drawRoundedRect(rect, r, r)
+        if drag is not None:
+            value = self.margins[C.MARGIN_SIDES.index(drag["side"])]
+            self._paint_readout(painter, drag["pos"], f"{value}px")
+        painter.restore()
+
     def reset_margin(self):
-        """Default margin width, color and opacity. On/off stays as it is."""
+        """Default margin: linked width, color and opacity. On/off stays as
+        it is."""
         before = self.drawable_rect()
-        self.margin_size = C.DEFAULT_MARGIN_SIZE
+        self.margins = [C.DEFAULT_MARGIN_SIZE] * 4
+        self.margin_linked = True
         self.margin_color = C.DEFAULT_MARGIN_COLOR
         self.margin_opacity = C.DEFAULT_MARGIN_OPACITY
         self._region_settings_changed(before)
+
+    @property
+    def margin_size(self):
+        """The linked width (the widest side when unlinked)."""
+        return max(self.margins)
+
+    @margin_size.setter
+    def margin_size(self, value):
+        self.margins = [int(value)] * 4
 
     def _position_pass_through_badge(self):
         # A separate top-level window, so this uses global screen
@@ -1196,24 +1350,6 @@ class Overlay(QWidget):
                                      self.begin_region_selection)
         self.region_btn = item("monitor", "Full monitor", "", "Close the capture and draw on the whole monitor",
                                lambda: self.set_region(None))
-        self.backdrop_btn = item(None, "", "", "Backdrop behind your annotations (click to cycle)",
-                                 self._cycle_backdrop, close=False)
-        self.backdrop_btn.setIcon(self._backdrop_icon(self.backdrop))
-        self.backdrop_btn.setText(f"Backdrop: {self._BACKDROP_LABEL[self.backdrop]}")
-        h = QHBoxLayout()
-        h.setContentsMargins(34, 0, 10, 2)
-        h.setSpacing(6)
-        self.backdrop_opacity_slider = QSlider(Qt.Orientation.Horizontal, menu)
-        self.backdrop_opacity_slider.setRange(10, 100)
-        self.backdrop_opacity_slider.setValue(int(self.backdrop_opacity * 100))
-        self.backdrop_opacity_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.backdrop_opacity_slider.setToolTip("Backdrop intensity")
-        self.backdrop_opacity_slider.valueChanged.connect(self._on_backdrop_opacity_slider_changed)
-        h.addWidget(self.backdrop_opacity_slider, 1)
-        self.backdrop_opacity_value_label = QLabel(f"{int(self.backdrop_opacity * 100)}%", menu)
-        self.backdrop_opacity_value_label.setObjectName("SliderValue")
-        h.addWidget(self.backdrop_opacity_value_label)
-        v.addLayout(h)
         self.fit_btn = item("fit", "Fit capture to screen", "Ctrl+0", "Frame the whole capture", self.frame_capture)
         self.actual_btn = item("actual", "Actual pixels", "Ctrl+1", "One image pixel per screen pixel",
                                self.actual_pixels)
@@ -1677,7 +1813,10 @@ class Overlay(QWidget):
 
     def _paint_angle_readout(self, painter, at, angle):
         """A small pill beside the pointer showing the angle while rotating."""
-        text = f"{angle:.0f}\u00b0"
+        self._paint_readout(painter, at, f"{angle:.0f}\u00b0")
+
+    def _paint_readout(self, painter, at, text):
+        """A small pill beside the pointer (rotation angle, margin width)."""
         font = QFont("Segoe UI")  # the toolbar's face
         font.setPixelSize(12)
         font.setWeight(QFont.Weight.DemiBold)
@@ -1686,7 +1825,7 @@ class Overlay(QWidget):
         box = QRectF(at.x() + 16, at.y() + 14, fm.horizontalAdvance(text) + 14, fm.height() + 6)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(30, 30, 33, 235))
+        painter.setBrush(QColor(20, 20, 23, 240))
         painter.drawRoundedRect(box, 6, 6)
         painter.setPen(QColor(244, 244, 246))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
@@ -1984,7 +2123,8 @@ class Overlay(QWidget):
             backdrop=self.backdrop,
             backdrop_opacity=self.backdrop_opacity,
             margin_enabled=self.margin_enabled,
-            margin_size=self.margin_size,
+            margins=tuple(self.margins),
+            margin_linked=self.margin_linked,
             margin_color=self.margin_color,
             margin_opacity=self.margin_opacity,
             text_family=self.text_family,
@@ -2305,9 +2445,7 @@ class Overlay(QWidget):
 
     def _set_backdrop(self, value):
         self.backdrop = value
-        self.backdrop_btn.setIcon(self._backdrop_icon(value))
-        self.backdrop_btn.setText(f"Backdrop: {self._BACKDROP_LABEL[value]}")
-        self.backdrop_btn.setToolTip(f"Backdrop: {self._BACKDROP_LABEL[value]} (click to cycle)")
+        self._sync_canvas_strip()
         self._save_settings()
         # The backdrop is its own layer, painted underneath the canvas on
         # every paintEvent (see _paint_backdrop), so this only needs a
@@ -2321,17 +2459,13 @@ class Overlay(QWidget):
     def _set_backdrop_opacity(self, percent):
         percent = max(10, min(100, int(round(percent))))
         self.backdrop_opacity = percent / 100.0
-        self.backdrop_opacity_slider.blockSignals(True)
-        self.backdrop_opacity_slider.setValue(percent)
-        self.backdrop_opacity_slider.blockSignals(False)
-        self.backdrop_opacity_value_label.setText(f"{percent}%")
+        strip = getattr(self, "canvas_strip", None)
+        if strip is not None:
+            strip.sync()
         self._save_settings()
         # Still debounced. The backdrop covers the whole virtual desktop, so
         # a full-window repaint per slider tick is more than needed.
         self._backdrop_rebuild_timer.start(60)
-
-    def _on_backdrop_opacity_slider_changed(self, v):
-        self._set_backdrop_opacity(v)
 
     def _apply_debounced_backdrop_rebuild(self):
         self.update()
@@ -2348,8 +2482,7 @@ class Overlay(QWidget):
         image plus margin in document coordinates (a QRectF)."""
         if self.capture is not None:
             return self._doc_outer()
-        margin = self.margin_size if self.margin_enabled else 0
-        return region_mod.outer_rect(self.region, margin, self.rect())
+        return region_mod.outer_rect(self.region, self._margin_px(), self.rect())
 
     def _refresh_region_button(self):
         """"Full monitor" in More: only while there is a capture or region
@@ -2413,7 +2546,8 @@ class Overlay(QWidget):
     # -- centered capture ---------------------------------------------------
 
     def _margin_px(self):
-        return self.margin_size if self.margin_enabled else 0
+        """(top, right, bottom, left), all 0 with the margin off."""
+        return tuple(self.margins) if self.margin_enabled else (0, 0, 0, 0)
 
     def _doc_outer(self):
         return self.capture.outer_rect(self._margin_px())
@@ -2846,6 +2980,9 @@ class Overlay(QWidget):
         if self._adjust is not None:
             self._adjust_input("release", QPointF())
             return
+        if self._margin_drag is not None:
+            self._margin_input("cancel", QPointF())
+            return
         if self._drag is not None:
             self._cancel_manipulation()
             return
@@ -2909,16 +3046,44 @@ class Overlay(QWidget):
     # made them look broken (#13).
 
     def set_margin_size(self, value):
+        """Every side to one width."""
         before = self.drawable_rect()
         self.margin_size = max(C.MARGIN_MIN_SIZE, min(C.MARGIN_MAX_SIZE, int(round(value))))
         self.margin_enabled = True
         self._region_settings_changed(before)
 
-    def set_margin_color(self, name):
+    def set_margin_side(self, side, value):
+        """One side (top, right, bottom or left); all of them while
+        linked."""
+        if self.margin_linked:
+            self.set_margin_size(value)
+            return
         before = self.drawable_rect()
-        self.margin_color = name if name in region_mod.MARGIN_COLORS else C.DEFAULT_MARGIN_COLOR
+        i = C.MARGIN_SIDES.index(side)
+        self.margins[i] = max(C.MARGIN_SIDE_MIN, min(C.MARGIN_MAX_SIZE, int(round(value))))
         self.margin_enabled = True
         self._region_settings_changed(before)
+
+    def set_margin_linked(self, linked):
+        """Linking evens the sides out to the widest, so nothing written in
+        the margin is cut off."""
+        before = self.drawable_rect()
+        self.margin_linked = bool(linked)
+        if self.margin_linked:
+            self.margins = [max(C.MARGIN_MIN_SIZE, max(self.margins))] * 4
+        self._region_settings_changed(before)
+
+    def set_margin_color(self, name):
+        before = self.drawable_rect()
+        color = QColor(name)
+        self.margin_color = color.name() if color.isValid() else C.DEFAULT_MARGIN_COLOR
+        self.margin_enabled = True
+        self._region_settings_changed(before)
+
+    def _show_margin_color_popup(self, anchor):
+        if self._margin_color_popup is None:
+            self._margin_color_popup = ColorPopup(self, target="margin")
+        self._margin_color_popup.show_below(anchor)
 
     def set_margin_opacity(self, value):
         before = self.drawable_rect()
@@ -2985,8 +3150,9 @@ class Overlay(QWidget):
             self._end_stroke()
         self._panning = None
         self._space_held = False
-        if self._color_popup is not None and self._color_popup.isVisible():
-            self._color_popup.close()
+        for popup in (self._color_popup, self._margin_color_popup):
+            if popup is not None and popup.isVisible():
+                popup.close()
         self._pass_through_badge.hide()
         self._hover_tip_timer.stop()
         self.hover_tip.hide()
@@ -3512,6 +3678,20 @@ class Overlay(QWidget):
             event.accept()
             return
 
+        if self._margin_drag is not None or (event_type == QEvent.Type.TabletPress
+                                             and self._margin_input("press", pos)):
+            if event_type == QEvent.Type.TabletPress:
+                self._tablet_contact = True
+            elif event_type == QEvent.Type.TabletMove and self._tablet_contact:
+                self._margin_input("move", pos)
+            elif event_type == QEvent.Type.TabletRelease:
+                self._tablet_contact = False
+                self._margin_input("release", pos)
+            event.accept()
+            return
+        if event_type == QEvent.Type.TabletMove and not self._tablet_contact:
+            self._margin_input("hover", pos)
+
         pos = self._to_doc(pos)
         if event_type == QEvent.Type.TabletPress:
             is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier) and self.mode != "select"
@@ -3577,6 +3757,9 @@ class Overlay(QWidget):
                     self._pan_input("press", pos)
                     event.accept()
                     return
+                if self._margin_input("press", pos):
+                    event.accept()
+                    return
                 # Alt picks a color in the drawing tools; in Select it
                 # resizes about the center instead.
                 is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier) and self.mode != "select"
@@ -3613,11 +3796,14 @@ class Overlay(QWidget):
                     self._selection_input("move", pos)
             elif self._panning is not None:
                 self._pan_input("move", pos)
+            elif self._margin_drag is not None:
+                self._margin_input("move", pos)
             elif self._drag is not None or self._text_dragging:
                 self._annotation_move(self._to_doc(pos))
             elif event.buttons() & Qt.MouseButton.LeftButton and not self._point_over_ui(pos):
                 self._add_point(self._to_doc(pos), 0.65)
             else:
+                self._margin_input("hover", pos)
                 self._move_cursor(self._to_doc(pos))
         except Exception:
             logger.exception("Error handling mouse move")
@@ -3645,6 +3831,8 @@ class Overlay(QWidget):
                     self._selection_input("release", self._overlay_pos(event))
                 elif self._panning is not None:
                     self._pan_input("release", self._overlay_pos(event))
+                elif self._margin_drag is not None:
+                    self._margin_input("release", self._overlay_pos(event))
                 else:
                     self._annotation_release()
                     self._end_stroke()
@@ -3975,6 +4163,8 @@ class Overlay(QWidget):
             if (self.selection is not None and self._text_edit is None and not self._capturing
                     and not self.pass_through and not self._peek):
                 self._paint_selection(painter)
+            if self._margin_handles_shown():
+                self._paint_margin_handles(painter)
             if self._adjust is not None and not self._capturing:
                 self._paint_adjust_hud(painter)
             if self.show_input_diag and not self._capturing:
@@ -4317,8 +4507,9 @@ class Overlay(QWidget):
             self._hover_tip_timer.stop()
             self.hover_tip.hide()
             self._pass_through_badge.hide()
-            if self._color_popup is not None and self._color_popup.isVisible():
-                self._color_popup.close()
+            for popup in (self._color_popup, self._margin_color_popup):
+                if popup is not None and popup.isVisible():
+                    popup.close()
             saved_cursor = self.cursor_pos
             self.cursor_pos = None
             self._capturing = True

@@ -300,14 +300,14 @@ def percent_field(caption, lo, hi, tooltip, parent=None):
                       parse, lambda v, s: int(round(v)) + s * 5, tooltip, parent)
 
 
-def px_field(caption, lo, hi, tooltip, parent=None):
+def px_field(caption, lo, hi, tooltip, parent=None, width=88):
     def parse(text):
         try:
             return int(round(float(text.lower().replace("px", "").strip())))
         except ValueError:
             return None
     return ScrubField(caption, lo, hi, lambda v: int(round(v)), lambda p: int(p), lambda v: f"{int(round(v))}px",
-                      parse, lambda v, s: int(round(v)) + s * 2, tooltip, parent)
+                      parse, lambda v, s: int(round(v)) + s * 2, tooltip, parent, width=width)
 
 
 def angle_field(tooltip, parent=None):

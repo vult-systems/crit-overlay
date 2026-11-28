@@ -132,8 +132,8 @@ class ChromeTests(CaptureCase):
     def test_more_menu_holds_the_secondary_controls(self):
         o = self.o
         m = o.more_menu
-        for w in (o.snap_menu_btn, o.pass_btn, o.hide_ui_btn, o.capture_menu_btn, o.region_btn, o.backdrop_btn,
-                  o.backdrop_opacity_slider, o.exit_btn, o.folder_btn, o.prefs_btn):
+        for w in (o.snap_menu_btn, o.pass_btn, o.hide_ui_btn, o.capture_menu_btn, o.region_btn,
+                  o.exit_btn, o.folder_btn, o.prefs_btn):
             self.assertIs(w.window(), m)
         for w in (o.smoothing_slider, o.autostart_btn, *o.pressure_buttons.values()):
             self.assertIs(w.window(), o.prefs_popup, "preferences live in their own popup")
@@ -146,8 +146,14 @@ class ChromeTests(CaptureCase):
         self.assertEqual(got, [True])
         o.pressure_buttons["firm"].click()
         self.assertEqual(o.pressure_curve, "firm")
-        o.backdrop_btn.click()
-        self.assertIn("Backdrop:", o.backdrop_btn.text())
+        # The backdrop lives in the Canvas HUD now, even on the full monitor.
+        hud = o.canvas_strip
+        self.assertFalse(hud.backdrop_row.isHidden())
+        hud.backdrop_btns["black"].click()
+        self.assertEqual(o.backdrop, "black")
+        self.assertTrue(hud.backdrop_btns["black"].isChecked())
+        hud.backdrop_opacity_field.setValue(30)
+        self.assertAlmostEqual(o.backdrop_opacity, 0.3)
 
     def test_chrome_never_reaches_exports(self):
         o = self.o

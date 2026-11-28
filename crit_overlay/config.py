@@ -30,7 +30,9 @@ def _clamp(value, lo, hi):
 # 1: v1.0-v1.4.2 and early 1.5.0 development builds (no version key).
 # 2: v1.5.0, overlay always on one monitor.
 # 3: text tool fonts with real weights (text/weight replaces text/bold).
-SETTINGS_VERSION = 3
+# 4: margin sides (margin/top, right, bottom, left, linked) replace
+#    margin/size; margin/color is #RRGGBB instead of white or black.
+SETTINGS_VERSION = 4
 
 
 class AppConfig:
@@ -56,6 +58,20 @@ class AppConfig:
         if isinstance(family, str) and family in text_fonts.LEGACY_FAMILIES:
             self._settings.setValue("text/family", text_fonts.LEGACY_FAMILIES[family])
 
+    def _migrate_margin_sides(self):
+        """One margin/size becomes four equal sides, linked; a white or
+        black margin/color becomes its #RRGGBB."""
+        size = self._settings.value("margin/size", None)
+        if size is not None:
+            if self._settings.value("margin/top", None) is None:
+                for side in C.MARGIN_SIDES:
+                    self._settings.setValue(f"margin/{side}", size)
+                self._settings.setValue("margin/linked", "true")
+            self._settings.remove("margin/size")
+        color = self._settings.value("margin/color", None)
+        if isinstance(color, str) and color.strip().lower() in ("white", "black"):
+            self._settings.setValue("margin/color", "#ffffff" if color.strip().lower() == "white" else "#000000")
+
     def _migrate(self):
         """Bring an older settings file up to SETTINGS_VERSION in place.
         Returns the version it started at, or None if nothing changed.
@@ -72,6 +88,7 @@ class AppConfig:
         if version >= SETTINGS_VERSION:
             return None
         self._migrate_text_font()
+        self._migrate_margin_sides()
         screens = self._settings.value("compat/screens", None)
         if isinstance(screens, str) and screens.strip().lower() in ("auto", "all"):
             self._settings.setValue("compat/screens", "cursor")
@@ -188,17 +205,25 @@ class AppConfig:
 
     def _load_margin(self):
         enabled = str(self._value("margin/enabled", C.DEFAULT_MARGIN_ENABLED, str)).strip().lower()
-        color = self._value("margin/color", C.DEFAULT_MARGIN_COLOR, str)
+        linked = str(self._value("margin/linked", C.DEFAULT_MARGIN_LINKED, str)).strip().lower()
+        color = QColor(str(self._value("margin/color", C.DEFAULT_MARGIN_COLOR, str)).strip())
+        uniform = self._value("margin/size", C.DEFAULT_MARGIN_SIZE, int)  # files not yet migrated
+        sides = [int(_clamp(self._value(f"margin/{side}", uniform, int), C.MARGIN_SIDE_MIN, C.MARGIN_MAX_SIZE))
+                 for side in C.MARGIN_SIDES]
+        linked = linked in ("1", "true", "yes", "on")
+        if linked:
+            sides = [max(C.MARGIN_MIN_SIZE, max(sides))] * 4
         return {
             "margin_enabled": enabled in ("1", "true", "yes", "on"),
-            "margin_size": int(_clamp(self._value("margin/size", C.DEFAULT_MARGIN_SIZE, int),
-                                      C.MARGIN_MIN_SIZE, C.MARGIN_MAX_SIZE)),
-            "margin_color": color if color in ("white", "black") else C.DEFAULT_MARGIN_COLOR,
+            "margins": sides,
+            "margin_linked": linked,
+            "margin_color": color.name() if color.isValid() else C.DEFAULT_MARGIN_COLOR,
             "margin_opacity": _clamp(self._value("margin/opacity", C.DEFAULT_MARGIN_OPACITY, float), 0.1, 1.0),
         }
 
     def save(self, *, color, size, opacity, smoothing, backdrop, backdrop_opacity,
-             margin_enabled=C.DEFAULT_MARGIN_ENABLED, margin_size=C.DEFAULT_MARGIN_SIZE,
+             margin_enabled=C.DEFAULT_MARGIN_ENABLED, margins=(C.DEFAULT_MARGIN_SIZE,) * 4,
+             margin_linked=C.DEFAULT_MARGIN_LINKED,
              margin_color=C.DEFAULT_MARGIN_COLOR, margin_opacity=C.DEFAULT_MARGIN_OPACITY,
              text_family=None, text_size=C.DEFAULT_TEXT_SIZE, text_weight=400, text_align="left",
              eraser_size=None, brush_preset=None, brush_pressure=None, pressure_curve=None,
@@ -233,7 +258,9 @@ class AppConfig:
         self._settings.setValue("brush/backdrop", backdrop or _BACKDROP_NONE)
         self._settings.setValue("brush/backdrop_opacity", float(backdrop_opacity))
         self._settings.setValue("margin/enabled", "true" if margin_enabled else "false")
-        self._settings.setValue("margin/size", int(margin_size))
+        for side, value in zip(C.MARGIN_SIDES, margins):
+            self._settings.setValue(f"margin/{side}", int(value))
+        self._settings.setValue("margin/linked", "true" if margin_linked else "false")
         self._settings.setValue("margin/color", margin_color)
         self._settings.setValue("margin/opacity", float(margin_opacity))
         if text_family:

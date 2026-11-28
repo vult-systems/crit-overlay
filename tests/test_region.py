@@ -113,24 +113,37 @@ class MarginSettingsTests(unittest.TestCase):
     def test_defaults_when_absent(self):
         loaded = AppConfig(self.path).load()
         self.assertEqual(
-            (loaded["margin_enabled"], loaded["margin_size"], loaded["margin_color"], loaded["margin_opacity"]),
-            (C.DEFAULT_MARGIN_ENABLED, C.DEFAULT_MARGIN_SIZE, C.DEFAULT_MARGIN_COLOR, C.DEFAULT_MARGIN_OPACITY),
+            (loaded["margin_enabled"], loaded["margins"], loaded["margin_color"], loaded["margin_opacity"]),
+            (C.DEFAULT_MARGIN_ENABLED, [C.DEFAULT_MARGIN_SIZE] * 4, C.DEFAULT_MARGIN_COLOR,
+             C.DEFAULT_MARGIN_OPACITY),
         )
 
     def test_round_trip(self):
         AppConfig(self.path).save(color="#ff0000", size=10, opacity=1.0, smoothing=0.0, backdrop=None,
-                                  backdrop_opacity=0.5, margin_enabled=True, margin_size=64,
-                                  margin_color="black", margin_opacity=0.4)
+                                  backdrop_opacity=0.5, margin_enabled=True, margins=(10, 64, 0, 120),
+                                  margin_linked=False, margin_color="#3366cc", margin_opacity=0.4)
         loaded = AppConfig(self.path).load()
-        self.assertEqual((loaded["margin_enabled"], loaded["margin_size"], loaded["margin_color"]),
-                         (True, 64, "black"))
+        self.assertEqual((loaded["margin_enabled"], loaded["margins"], loaded["margin_linked"],
+                          loaded["margin_color"]), (True, [10, 64, 0, 120], False, "#3366cc"))
         self.assertAlmostEqual(loaded["margin_opacity"], 0.4)
 
     def test_invalid_values_fall_back(self):
-        self.path.write_text("[margin]\nenabled=maybe\nsize=99999\ncolor=purple\nopacity=abc\n", encoding="utf-8")
+        self.path.write_text("[margin]\nenabled=maybe\nsize=99999\ncolor=notacolor\nopacity=abc\n",
+                             encoding="utf-8")
         loaded = AppConfig(self.path).load()
-        self.assertEqual((loaded["margin_enabled"], loaded["margin_size"], loaded["margin_color"]),
-                         (False, C.MARGIN_MAX_SIZE, C.DEFAULT_MARGIN_COLOR))
+        self.assertEqual((loaded["margin_enabled"], loaded["margins"], loaded["margin_color"]),
+                         (False, [C.MARGIN_MAX_SIZE] * 4, C.DEFAULT_MARGIN_COLOR))
+
+    def test_uniform_v150_margin_becomes_four_linked_sides(self):
+        self.path.write_text("[meta]\nsettings_version=3\n[margin]\nenabled=true\nsize=64\ncolor=black\n",
+                             encoding="utf-8")
+        cfg = AppConfig(self.path)
+        self.assertEqual(cfg.migrated_from, 3)
+        loaded = cfg.load()
+        self.assertEqual((loaded["margins"], loaded["margin_linked"], loaded["margin_color"]),
+                         ([64] * 4, True, "#000000"))
+        text = self.path.read_text(encoding="utf-8")
+        self.assertNotIn("size=64", text, "the old key is gone")
         self.assertEqual(loaded["margin_opacity"], C.DEFAULT_MARGIN_OPACITY)
 
 
@@ -389,8 +402,8 @@ class OverlayRegionTests(OverlayCase):
         o.set_margin_opacity(0.6)
         o._flush_settings()
         loaded = o._config.load()
-        self.assertEqual((loaded["margin_enabled"], loaded["margin_size"], loaded["margin_color"]),
-                         (True, 48, "black"))
+        self.assertEqual((loaded["margin_enabled"], loaded["margins"], loaded["margin_color"]),
+                         (True, [48] * 4, "#000000"))
 
     def test_canvas_strip_reflects_state(self):
         o = self.o
@@ -401,15 +414,16 @@ class OverlayRegionTests(OverlayCase):
         self.assertEqual(strip.toggle.text(), "Margin on")
         strip.size_field.setValue(90)
         self.assertEqual((o.margin_size, strip.size_field.text()), (90, "90px"))
-        strip.swatches["black"].click()
-        self.assertEqual(o.margin_color, "black")
+        o.set_margin_color("#123456")
+        self.assertEqual(o.margin_color, "#123456")
         self.assertTrue(strip.reset_btn.isEnabled())
         strip.reset_btn.click()
         self.assertEqual((o.margin_size, o.margin_color), (C.DEFAULT_MARGIN_SIZE, C.DEFAULT_MARGIN_COLOR))
         self.assertTrue(o.margin_enabled, "Reset keeps the margin on")
         o.region_btn.click()
         self.assertIsNone(o.region)
-        self.assertTrue(strip.isHidden(), "no area, no margin controls")
+        self.assertTrue(strip.margin_row.isHidden(), "no area, no margin controls")
+        self.assertFalse(strip.isHidden(), "the backdrop stays reachable")
 
 
 class MarginVisibilityTests(OverlayCase):
@@ -430,8 +444,8 @@ class MarginVisibilityTests(OverlayCase):
     def test_each_margin_control_turns_the_margin_on(self):
         for adjust in (lambda p: p.size_field.setValue(80),
                        lambda p: p.opacity_field.setValue(60),
-                       lambda p: p.swatches["black"].click(),
-                       lambda p: p.swatches["white"].click()):
+                       lambda p: self.o.set_margin_color("#000000"),
+                       lambda p: (self.o.set_margin_linked(False), p.side_fields["left"].setValue(70))):
             self.region_only()
             popup = self.open_popup()
             adjust(popup)
@@ -508,9 +522,10 @@ class MarginVisibilityTests(OverlayCase):
 
     def test_margin_controls_only_with_an_area(self):
         o = self.o
-        self.assertTrue(o.canvas_strip.isHidden(), "nothing to put a margin around")
+        self.assertTrue(o.canvas_strip.margin_row.isHidden(), "nothing to put a margin around")
+        self.assertFalse(o.canvas_strip.isHidden(), "backdrop only")
         o.set_region(QRect(400, 400, 600, 400))
-        self.assertFalse(o.canvas_strip.isHidden())
+        self.assertFalse(o.canvas_strip.margin_row.isHidden())
 
     def test_toggle_label_tracks_state(self):
         self.region_only()
