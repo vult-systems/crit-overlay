@@ -120,8 +120,10 @@ class ScrubField(QWidget):
     DRAG_THRESHOLD = 3
     PX_PER_RANGE = 260  # dragging this far covers the whole range
 
+    resetRequested = Signal()
+
     def __init__(self, caption, lo, hi, to_pos, from_pos, fmt, parse, step, tooltip="", parent=None,
-                 positions=1000, width=88):
+                 positions=1000, width=88, title=None, reset_label=None):
         super().__init__(parent)
         self.caption = caption
         self.lo, self.hi = lo, hi
@@ -144,7 +146,7 @@ class ScrubField(QWidget):
         lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(6)
         head = QHBoxLayout()
-        cap = QLabel(caption.upper(), self.popup)
+        cap = QLabel((title or caption).upper(), self.popup)
         cap.setObjectName("SliderCaption")
         head.addWidget(cap)
         head.addStretch(1)
@@ -159,6 +161,18 @@ class ScrubField(QWidget):
         self.slider.setFixedWidth(200)
         self.slider.valueChanged.connect(lambda p: self.setValue(self._from_pos(p), emit=True))
         lay.addWidget(self.slider)
+        self.reset_btn = None
+        if reset_label:
+            # A way back to the neutral value, as one deliberate step.
+            self.reset_btn = QPushButton(reset_label, self.popup)
+            self.reset_btn.setObjectName("MenuRow")
+            self.reset_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.reset_btn.clicked.connect(self._reset_clicked)
+            lay.addWidget(self.reset_btn)
+
+    def _reset_clicked(self):
+        self.popup.close()
+        self.resetRequested.emit()
 
     # value
     def value(self):
@@ -294,6 +308,18 @@ def px_field(caption, lo, hi, tooltip, parent=None):
             return None
     return ScrubField(caption, lo, hi, lambda v: int(round(v)), lambda p: int(p), lambda v: f"{int(round(v))}px",
                       parse, lambda v, s: int(round(v)) + s * 2, tooltip, parent)
+
+
+def angle_field(tooltip, parent=None):
+    """Rotation in whole degrees, -180 to 180."""
+    def parse(text):
+        try:
+            return int(round(float(text.replace("\u00b0", "").strip())))
+        except ValueError:
+            return None
+    return ScrubField("\u2220", -180, 180, lambda v: int(round(v)), lambda p: int(p),
+                      lambda v: f"{int(round(v))}\u00b0", parse, lambda v, s: int(round(v)) + s * 15,
+                      tooltip, parent, width=64, title="Rotation", reset_label="Reset to 0\u00b0")
 
 
 # -- collapsible section -------------------------------------------------------

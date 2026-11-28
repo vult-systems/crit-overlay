@@ -15,7 +15,7 @@ from collections import OrderedDict
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QFontMetricsF, QPainter, QPainterPath,
-                           QPalette, QPen, QPixmap, QTextDocument, QTextOption)
+                           QPalette, QPen, QPixmap, QTextDocument, QTextOption, QTransform)
 
 MIN_WIDTH_FACTOR = 0.35
 PRESSURE_WIDTH_FACTOR = 1.15
@@ -111,12 +111,47 @@ def shape_path(stroke):
     return path
 
 
+ROTATABLE = ("rect", "ellipse", "text")
+
+
+def local_rect(stroke):
+    """The annotation's unrotated box, in local coordinates."""
+    if stroke.shape == "text":
+        return text_rect(stroke)
+    if stroke.shape in ("line", "arrow"):
+        return shape_path(stroke).boundingRect()
+    return QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
+
+
+def rotation_pivot(stroke):
+    """The local point rotation turns about. Text turns about its anchor,
+    so typing into rotated text grows it along its baseline instead of
+    shifting it; shapes turn about their center. (Interactive rotation
+    keeps the visual center still either way; see selection.rotated.)"""
+    if stroke.shape == "text":
+        return stroke.points[0][0]
+    return local_rect(stroke).center()
+
+
+def local_transform(stroke):
+    """Local (unrotated) coordinates to canvas coordinates. Identity for an
+    unrotated annotation. Rendering, export, hit testing, handles and text
+    editing all go through this one transform."""
+    angle = getattr(stroke, "rotation", 0.0) or 0.0
+    if not angle or stroke.shape not in ROTATABLE or not stroke.points:
+        return QTransform()
+    p = rotation_pivot(stroke)
+    return QTransform().translate(p.x(), p.y()).rotate(angle).translate(-p.x(), -p.y())
+
+
 def shape_bounds(stroke, margin=3.0):
     if stroke.shape == "text":
         margin = max(margin, text_margin(stroke))
-        return text_rect(stroke).adjusted(-margin, -margin, margin, margin).toAlignedRect()
-    pad = shape_width(stroke.size) / 2 + margin
-    return shape_path(stroke).boundingRect().adjusted(-pad, -pad, pad, pad).toAlignedRect()
+        local = text_rect(stroke).adjusted(-margin, -margin, margin, margin)
+    else:
+        pad = shape_width(stroke.size) / 2 + margin
+        local = shape_path(stroke).boundingRect().adjusted(-pad, -pad, pad, pad)
+    return local_transform(stroke).mapRect(local).toAlignedRect()
 
 
 def shape_is_degenerate(stroke, min_extent):
@@ -141,6 +176,8 @@ def render_shape_layer(stroke, dpr=1.0):
         painter.translate(-bounds.topLeft())
         color = QColor(stroke.color)
         color.setAlpha(255)
+        painter.save()
+        painter.setTransform(local_transform(stroke), True)
         if stroke.shape == "text":
             paint_text(painter, stroke, color)
         else:
@@ -148,6 +185,8 @@ def render_shape_layer(stroke, dpr=1.0):
                                 Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(shape_path(stroke))
+        painter.restore()
+        # Erasers are in canvas coordinates: drawn after the rotation is undone.
         if stroke.erasures:
             from . import brushes
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)

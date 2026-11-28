@@ -1,4 +1,5 @@
-"""Geometry for the Select tool: hit testing, handles, move and resize.
+"""Geometry for the Select tool: hit testing, handles, move, resize and
+rotate.
 
 Works on shape and text annotations (Strokes with .shape set). Freehand
 strokes aren't selectable. Everything is in stroke coordinates and returns
@@ -8,8 +9,7 @@ new Strokes; committed strokes are never changed in place (see History).
 import math
 
 from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QTransform
-from PySide6.QtGui import QPainterPathStroker
+from PySide6.QtGui import QPainterPathStroker, QPolygonF, QTransform
 
 from . import brush
 from . import brushes
@@ -20,12 +20,37 @@ def selectable(stroke):
 
 
 def bounds(stroke):
-    if stroke.shape == "text":
-        return brush.text_rect(stroke)
-    return brush.shape_path(stroke).boundingRect()
+    """The annotation's axis-aligned bounding box on the canvas."""
+    return brush.local_transform(stroke).mapRect(local_bounds(stroke))
+
+
+def local_bounds(stroke):
+    if stroke.shape in ("line", "arrow", "rect", "ellipse"):
+        return brush.shape_path(stroke).boundingRect()
+    return brush.local_rect(stroke)
+
+
+def outline(stroke):
+    """The annotation's box on the canvas, rotated with it (a QPolygonF)."""
+    return brush.local_transform(stroke).map(QPolygonF(local_bounds(stroke)))
+
+
+def center(stroke):
+    return brush.local_transform(stroke).map(local_bounds(stroke).center())
+
+
+def to_local(stroke, pos):
+    """A canvas point in the annotation's unrotated coordinates."""
+    inverse, _ok = brush.local_transform(stroke).inverted()
+    return inverse.map(QPointF(pos))
+
+
+def rotatable(stroke):
+    return stroke is not None and stroke.shape in brush.ROTATABLE
 
 
 def hit(stroke, pos, tolerance):
+    pos = to_local(stroke, pos)
     if stroke.shape == "text":
         return brush.text_rect(stroke).adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos)
     stroker = QPainterPathStroker()
@@ -40,24 +65,30 @@ def topmost_hit(strokes, pos, tolerance):
     return None
 
 
-def handles(stroke):
-    """{name: point}. Lines and arrows have their two ends; rectangles and
-    ellipses corners and edges; text its corners (they scale it) and its
-    left and right edges (they set the wrap width)."""
+def handles(stroke, rotate_distance=None):
+    """{name: canvas point}. Lines and arrows have their two ends;
+    rectangles and ellipses corners and edges; text its corners (they scale
+    it) and its left and right edges (they set the wrap width). With
+    rotate_distance, rotatable annotations also get "rotate", that far
+    above the middle of the top edge, in the annotation's own up
+    direction."""
     if stroke.shape in ("line", "arrow"):
         return {"p0": stroke.points[0][0], "p1": stroke.points[-1][0]}
-    r = bounds(stroke) if stroke.shape == "text" else QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
-    out = {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight()}
+    r = brush.local_rect(stroke)
     c = r.center()
-    out.update({"l": QPointF(r.left(), c.y()), "r": QPointF(r.right(), c.y())})
+    out = {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight(),
+           "l": QPointF(r.left(), c.y()), "r": QPointF(r.right(), c.y())}
     if stroke.shape != "text":
         out.update({"t": QPointF(c.x(), r.top()), "b": QPointF(c.x(), r.bottom())})
-    return out
+    if rotate_distance is not None and rotatable(stroke):
+        out["rotate"] = QPointF(c.x(), r.top() - rotate_distance)
+    m = brush.local_transform(stroke)
+    return {name: m.map(p) for name, p in out.items()}
 
 
-def handle_at(stroke, pos, tolerance):
+def handle_at(stroke, pos, tolerance, rotate_distance=None):
     best, best_d = None, tolerance
-    for name, p in handles(stroke).items():
+    for name, p in handles(stroke, rotate_distance).items():
         d = max(abs(p.x() - pos.x()), abs(p.y() - pos.y()))
         if d <= best_d:
             best, best_d = name, d
@@ -140,7 +171,7 @@ def _resized_text(orig, handle, pos, centered):
             left = fixed - width / 2
         dup.box_width = width
         dup.points = [(brush.text_anchor(dup.font.align, left, r.top(), width), dup.points[0][1])]
-        return _transform_erasures(dup, QTransform.fromTranslate(left - r.left(), 0))
+        return dup, QTransform.fromTranslate(left - r.left(), 0)
     corner = QPointF(r.left() if "l" in handle else r.right(), r.top() if "t" in handle else r.bottom())
     fixed = r.center() if centered else QPointF(r.right() if "l" in handle else r.left(),
                                                  r.bottom() if "t" in handle else r.top())
@@ -154,16 +185,82 @@ def _resized_text(orig, handle, pos, centered):
     left = fixed.x() + (r.left() - fixed.x()) * s
     top = fixed.y() + (r.top() - fixed.y()) * s
     dup.points = [(brush.text_anchor(dup.font.align, left, top, r.width() * s), dup.points[0][1])]
-    m = QTransform(s, 0, 0, s, fixed.x() * (1 - s), fixed.y() * (1 - s))
-    return _transform_erasures(dup, m)
+    return dup, QTransform(s, 0, 0, s, fixed.x() * (1 - s), fixed.y() * (1 - s))
 
 
 def resized(orig, handle, pos, constrain=False, centered=False):
-    """A copy of orig with `handle` dragged to pos. With constrain (Shift),
-    rectangles and ellipses keep their proportions and line or arrow ends
-    snap to 45-degree steps. With centered (Alt), rectangles, ellipses and
-    text resize about their center. Text corners always scale
-    proportionally."""
+    """A copy of orig with `handle` dragged to canvas point pos. With
+    constrain (Shift), rectangles and ellipses keep their proportions and
+    line or arrow ends snap to 45-degree steps. With centered (Alt),
+    rectangles, ellipses and text resize about their center. Text corners
+    always scale proportionally.
+
+    A rotated annotation is resized in its own unrotated coordinates, then
+    shifted so the point that should stay still (the opposite corner or
+    edge, or the center) stays where it was on the canvas."""
+    before = brush.local_transform(orig)
+    inverse, _ok = before.inverted()
+    flat = orig.copy()
+    flat.rotation = 0.0
+    flat.erasures = ()
+    fixed = _fixed_point(flat, handle, centered)
+    dup, m = _resized_local(flat, handle, inverse.map(QPointF(pos)), constrain, centered)
+    dup.rotation = orig.rotation
+    shift = before.map(fixed) - brush.local_transform(dup).map(fixed)
+    if abs(shift.x()) > 1e-9 or abs(shift.y()) > 1e-9:
+        dup.points = [(p + shift, pr) for p, pr in dup.points]
+        m = m * QTransform.fromTranslate(shift.x(), shift.y())
+    dup.erasures = orig.erasures
+    return _transform_erasures(dup, inverse * m * brush.local_transform(dup))
+
+
+def _fixed_point(flat, handle, centered):
+    """The local point a resize from `handle` keeps still."""
+    if flat.shape in ("line", "arrow"):
+        return QPointF(flat.points[-1 if handle == "p0" else 0][0])
+    r = brush.local_rect(flat)
+    c = r.center()
+    if flat.shape == "text" and handle in ("l", "r"):
+        # Rewrapping changes the height; the top edge stays put.
+        x = c.x() if centered else (r.right() if handle == "l" else r.left())
+        return QPointF(x, r.top())
+    if centered:
+        return c
+    x = r.right() if "l" in handle else r.left() if "r" in handle else c.x()
+    y = r.bottom() if "t" in handle else r.top() if "b" in handle else c.y()
+    return QPointF(x, y)
+
+
+def rotated(orig, angle):
+    """A copy of orig turned to `angle` degrees about its visual center."""
+    dup = orig.copy()
+    dup.rotation = normalize_angle(angle)
+    before = brush.local_transform(orig)
+    c = brush.local_rect(orig).center()
+    shift = before.map(c) - brush.local_transform(dup).map(c)
+    dup.points = [(p + shift, pr) for p, pr in dup.points]
+    inverse, _ok = before.inverted()
+    return _transform_erasures(dup, inverse * brush.local_transform(dup))
+
+
+def normalize_angle(angle):
+    """Degrees in (-180, 180], with -0 and float dust cleaned up."""
+    a = math.fmod(float(angle), 360.0)
+    if a > 180.0:
+        a -= 360.0
+    elif a <= -180.0:
+        a += 360.0
+    a = round(a, 6)
+    return 0.0 if a == 0 else a
+
+
+def snap_angle(angle, step=15.0):
+    return normalize_angle(round(angle / step) * step)
+
+
+def _resized_local(orig, handle, pos, constrain, centered):
+    """resized() in unrotated coordinates: (new stroke, the local
+    transform from the old geometry to the new, for erasers)."""
     if orig.shape == "text":
         return _resized_text(orig, handle, pos, centered)
     dup = orig.copy()
@@ -176,7 +273,7 @@ def resized(orig, handle, pos, constrain=False, centered=False):
         dup.points[i] = (QPointF(pos), dup.points[i][1])
         a = (orig.points[0][0], orig.points[-1][0])
         b = (dup.points[0][0], dup.points[-1][0])
-        return _transform_erasures(dup, _similarity(a[0], a[1], b[0], b[1]))
+        return dup, _similarity(a[0], a[1], b[0], b[1])
     r = QRectF(orig.points[0][0], orig.points[-1][0]).normalized()
     left, top, right, bottom = r.left(), r.top(), r.right(), r.bottom()
     c = r.center()
@@ -220,5 +317,4 @@ def resized(orig, handle, pos, constrain=False, centered=False):
     dup.points = [(QPointF(left, top), dup.points[0][1]), (QPointF(right, bottom), dup.points[-1][1])]
     sx = (right - left) / w if w > 1e-6 else 1.0
     sy = (bottom - top) / h if h > 1e-6 else 1.0
-    m = QTransform(sx, 0, 0, sy, left - r.left() * sx, top - r.top() * sy)
-    return _transform_erasures(dup, m)
+    return dup, QTransform(sx, 0, 0, sy, left - r.left() * sx, top - r.top() * sy)

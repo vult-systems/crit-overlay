@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import subprocess
 import time
@@ -18,6 +19,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPolygonF,
     QInputDevice,
     QPointingDevice,
 )
@@ -54,7 +56,7 @@ from .pass_through_badge import PassThroughBadge
 from .region_popup import RegionPopup
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
-from .ui_widgets import (FontCombo, MenuRow, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
+from .ui_widgets import (FontCombo, MenuRow, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
                          size_field)
 from .color_popup import swatch_icon
 from . import brush_preview
@@ -823,8 +825,9 @@ class Overlay(QWidget):
         "eraser": ("eraser_style", "size", "opacity"),
         "shape": ("shape_type", "size", "opacity", "color"),
         "text": ("text", "text_size", "opacity", "color"),
-        "select_text": ("text", "text_size", "opacity", "color"),
-        "select_shape": ("size", "opacity", "color"),
+        "select_text": ("text", "text_size", "rotation", "opacity", "color"),
+        "select_shape": ("size", "rotation", "opacity", "color"),
+        "select_line": ("size", "opacity", "color"),
         "select_none": ("hint",),
         "eyedropper": ("color", "hint"),
     }
@@ -886,13 +889,13 @@ class Overlay(QWidget):
             self.shape_type_btns[shape] = b
 
         w, h = section("text")
-        self.font_combo = FontCombo(140, w)
+        self.font_combo = FontCombo(132, w)
         for family in text_fonts.FAMILIES:
             self.font_combo.add_face(family, family, text_fonts.DEFAULT_WEIGHT)
         self.font_combo.currentTextChanged.connect(self._set_text_family)
         self._hoverable(self.font_combo, "Font")
         h.addWidget(self.font_combo)
-        self.weight_combo = FontCombo(92, w)
+        self.weight_combo = FontCombo(88, w)
         self.weight_combo.currentIndexChanged.connect(self._weight_picked)
         self._hoverable(self.weight_combo, "Weight")
         h.addWidget(self.weight_combo)
@@ -901,6 +904,7 @@ class Overlay(QWidget):
         for align in C.TEXT_ALIGNS:
             b = self._tool_button(w, f"align_{align}", f"Align {align}", True, h)
             b.setIconSize(QSize(16, 16))
+            b.setFixedWidth(26)
             b.setChecked(align == self.text_align)
             b.clicked.connect(lambda checked=False, a=align: self._set_text_align(a))
             self.align_btns[align] = b
@@ -919,6 +923,14 @@ class Overlay(QWidget):
         self.text_size_label.valueChanged.connect(self._set_text_size)
         self.text_size_slider = self.text_size_label.slider
         h.addWidget(self.text_size_label)
+
+        w, h = section("rotation")
+        self.angle_field = angle_field("Rotation: drag, scroll (15\u00b0 steps), or click to type or reset", w)
+        self.angle_field.setValue(0, emit=False)
+        self.angle_field.valueChanged.connect(lambda v: self._set_rotation(v, merge_key="rotation"))
+        self.angle_field.resetRequested.connect(lambda: self._set_rotation(0))
+        self.angle_reset = self.angle_field.reset_btn
+        h.addWidget(self.angle_field)
 
         w, h = section("opacity")
         self.opacity_value_label = percent_field("Opacity", 5, 100, "Opacity: drag, scroll or click", w)
@@ -977,7 +989,9 @@ class Overlay(QWidget):
             s = self.selection
             if s is None:
                 return "select_none"
-            return "select_text" if s.shape == "text" else "select_shape"
+            if s.shape == "text":
+                return "select_text"
+            return "select_shape" if sel_mod.rotatable(s) else "select_line"
         if self.mode in SHAPES:
             return "shape"
         return self.mode
@@ -1006,7 +1020,8 @@ class Overlay(QWidget):
                 b.setChecked(style == self.eraser_style)
             for shape, b in self.shape_type_btns.items():
                 b.setChecked(shape == self.mode)
-            self.size_value_label.caption = "Width" if ctx in ("shape", "select_shape") else "Size"
+            self.size_value_label.caption = "Width" if ctx in ("shape", "select_shape", "select_line") else "Size"
+            self._sync_angle_field(self.selection)
             self.props_hint.setText(self._HINTS.get(ctx, ""))
             self._sync_size_slider()
             self._sync_opacity_slider()
@@ -1317,7 +1332,7 @@ class Overlay(QWidget):
             self._hidden_stroke = original
             self._rebuild_canvas()
             if caret_at is not None:
-                self._editor.place(caret_at)
+                self._editor.place(sel_mod.to_local(stroke, caret_at))
         self.history.redo_stack.clear()
         self._refresh_history_buttons()
         self.activateWindow()
@@ -1362,6 +1377,8 @@ class Overlay(QWidget):
         Returns True if handled (the press must not start a stroke)."""
         te = self._text_edit
         if te is not None:
+            outer = pos
+            pos = sel_mod.to_local(te, pos)
             if brush.text_rect(te).adjusted(-8, -8, 8, 8).contains(pos):
                 # Double-click selects a word, triple-click a line.
                 now = time.monotonic()
@@ -1378,6 +1395,7 @@ class Overlay(QWidget):
                 self.update()
                 return True
             self._commit_text()
+            pos = outer
             if self.mode != "select":
                 return True  # a click outside only commits
         if self.mode == "select":
@@ -1469,6 +1487,8 @@ class Overlay(QWidget):
             painter.setOpacity(max(0.01, min(1.0, te.opacity)))
             painter.drawPixmap(origin, pixmap)
             painter.setOpacity(1.0)
+        # Frame, highlight and caret are in the text's local coordinates.
+        painter.setTransform(brush.local_transform(te), True)
         frame = QPen(QColor(255, 255, 255, 170), 1, Qt.PenStyle.DashLine)
         frame.setCosmetic(True)
         painter.setPen(frame)
@@ -1502,23 +1522,66 @@ class Overlay(QWidget):
         size. Painted on the window only, never into the canvas, and not
         while capturing, so they never reach a screenshot."""
         stroke = self._floating or self.selection
-        rect = sel_mod.bounds(stroke)
-        tl, br = self._to_view(rect.topLeft()), self._to_view(rect.bottomRight())
-        view_rect = QRectF(tl, br).normalized().adjusted(-3, -3, 3, 3)
+        angle = stroke.rotation if sel_mod.rotatable(stroke) else 0.0
+        pad = 3 / self._view_scale()
+        local = sel_mod.local_bounds(stroke).adjusted(-pad, -pad, pad, pad)
+        outline = QPolygonF([self._to_view(p) for p in brush.local_transform(stroke).map(QPolygonF(local))])
         painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(angle))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(0, 0, 0, 140), 1))
-        painter.drawRect(view_rect)
+        painter.drawPolygon(outline)
         painter.setPen(QPen(QColor(77, 171, 247, 230), 1, Qt.PenStyle.DashLine))
-        painter.drawRect(view_rect)
+        painter.drawPolygon(outline)
+        points = sel_mod.handles(stroke, self._rotate_distance())
+        rotate = points.pop("rotate", None)
+        if rotate is not None:
+            # A stem from the top edge to the round rotation handle.
+            top = (outline[0] + outline[1]) / 2
+            v = self._to_view(rotate)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(QPen(QColor(77, 171, 247, 200), 1))
+            painter.drawLine(top, v)
+            painter.setBrush(QColor(255, 255, 255))
+            r = self._HANDLE_PX / 2 + 1
+            painter.drawEllipse(v, r, r)
         h = self._HANDLE_PX
         painter.setPen(QPen(QColor(77, 171, 247), 1))
         painter.setBrush(QColor(255, 255, 255))
-        for point in sel_mod.handles(stroke).values():
+        for point in points.values():
             v = self._to_view(point)
-            painter.drawRect(QRectF(v.x() - h / 2, v.y() - h / 2, h, h))
+            painter.save()
+            painter.translate(v)
+            painter.rotate(angle)
+            painter.drawRect(QRectF(-h / 2, -h / 2, h, h))
+            painter.restore()
+        drag = self._drag
+        if drag is not None and drag["kind"] == "rotate" and drag["moved"] and "pos" in drag:
+            self._paint_angle_readout(painter, self._to_view(drag["pos"]), stroke.rotation)
         painter.restore()
+
+    def _paint_angle_readout(self, painter, at, angle):
+        """A small pill beside the pointer showing the angle while rotating."""
+        text = f"{angle:.0f}\u00b0"
+        font = QFont("Segoe UI")  # the toolbar's face
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        box = QRectF(at.x() + 16, at.y() + 14, fm.horizontalAdvance(text) + 14, fm.height() + 6)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(30, 30, 33, 235))
+        painter.drawRoundedRect(box, 6, 6)
+        painter.setPen(QColor(244, 244, 246))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+    _ROTATE_HANDLE_PX = 22
+
+    def _rotate_distance(self):
+        """How far the rotation handle sits above the top edge, in canvas
+        units, for a fixed on-screen distance."""
+        return self._ROTATE_HANDLE_PX / self._view_scale()
 
     # -- select tool ----------------------------------------------------------
 
@@ -1550,6 +1613,27 @@ class Overlay(QWidget):
         for widget in (self.text_size_slider, self.text_size_label, *self.align_btns.values()):
             widget.blockSignals(False)
 
+    def _set_rotation(self, angle, merge_key=None):
+        """Turn the selection to `angle` degrees about its center. Scrubbing
+        the field folds into one undo step (merge_key)."""
+        sel = self.selection
+        if not sel_mod.rotatable(sel) or self._drag is not None:
+            return
+        angle = sel_mod.normalize_angle(angle)
+        if angle != sel.rotation:
+            self._replace_selection(sel_mod.rotated(sel_mod.absorb(self.history, sel), angle), merge_key)
+        self._sync_angle_field(self.selection)
+
+    def _sync_angle_field(self, stroke):
+        field = getattr(self, "angle_field", None)
+        if field is None:
+            return
+        angle = stroke.rotation if sel_mod.rotatable(stroke) else 0.0
+        field.blockSignals(True)
+        field.setValue(round(angle), emit=False)
+        field.blockSignals(False)
+        self.angle_reset.setEnabled(bool(angle))
+
     def _modify_selection(self, fn, merge_key=None):
         old = self.selection
         new = old.copy()
@@ -1568,7 +1652,13 @@ class Overlay(QWidget):
         last_time, last_hit = self._last_select_press
         tol = self._select_tolerance()
         if self.selection is not None:
-            handle = sel_mod.handle_at(self.selection, pos, tol)
+            handle = sel_mod.handle_at(self.selection, pos, tol, self._rotate_distance())
+            if handle == "rotate":
+                c = sel_mod.center(self.selection)
+                self._drag = {"kind": "rotate", "handle": handle, "start": QPointF(pos), "center": c,
+                              "start_angle": math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())),
+                              "orig": self.selection, "moved": False}
+                return
             if handle is not None:
                 # Keep where on the handle it was grabbed, so the handle
                 # stays under the pointer instead of jumping to it.
@@ -1591,7 +1681,7 @@ class Overlay(QWidget):
 
     def _annotation_move(self, pos):
         if self._text_dragging and self._editor is not None:
-            self._editor.place(pos, extend=True)
+            self._editor.place(sel_mod.to_local(self._text_edit, pos), extend=True)
             self.update()
             return
         drag = self._drag
@@ -1608,6 +1698,14 @@ class Overlay(QWidget):
             self._rebuild_canvas()
         if drag["kind"] == "move":
             self._floating = sel_mod.translated(drag["src"], dx, dy)
+        elif drag["kind"] == "rotate":
+            c = drag["center"]
+            turned = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())) - drag["start_angle"]
+            angle = drag["src"].rotation + turned
+            if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier:
+                angle = sel_mod.snap_angle(angle)
+            self._floating = sel_mod.rotated(drag["src"], angle)
+            self._sync_angle_field(self._floating)
         else:
             mods = QApplication.keyboardModifiers()
             target = QPointF(pos.x() + drag["offset"].x(), pos.y() + drag["offset"].y())
@@ -1625,6 +1723,7 @@ class Overlay(QWidget):
         self._hidden_stroke = None
         if floating is not None:
             self._replace_selection(floating)
+            self._sync_angle_field(floating)
         else:
             self._rebuild_canvas()
             self.update()
@@ -2425,7 +2524,7 @@ class Overlay(QWidget):
         if self.current is not None and self.current.shape is not None:
             self._update_shape_end()
         drag = self._drag
-        if drag is not None and drag["kind"] == "resize" and drag["moved"] and "pos" in drag:
+        if drag is not None and drag["kind"] in ("resize", "rotate") and drag["moved"] and "pos" in drag:
             self._annotation_move(drag["pos"])
 
     def keyReleaseEvent(self, event):
@@ -2628,8 +2727,9 @@ class Overlay(QWidget):
         self.dismiss()
 
     def _cancel_manipulation(self):
-        """Put a moved or resized annotation back where it was."""
+        """Put a moved, resized or rotated annotation back where it was."""
         self._drag = None
+        self._sync_angle_field(self.selection)
         self._floating = None
         self._text_dragging = False
         if self._hidden_stroke is not None:
