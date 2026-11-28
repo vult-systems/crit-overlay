@@ -11,9 +11,11 @@ coordinates stay logical; QPainter applies the ratio.
 """
 
 import math
+from collections import OrderedDict
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QFontMetricsF, QPainter, QPainterPath,
+                           QPalette, QPen, QPixmap, QTextDocument, QTextOption)
 
 MIN_WIDTH_FACTOR = 0.35
 PRESSURE_WIDTH_FACTOR = 1.15
@@ -111,6 +113,7 @@ def shape_path(stroke):
 
 def shape_bounds(stroke, margin=3.0):
     if stroke.shape == "text":
+        margin = max(margin, text_margin(stroke))
         return text_rect(stroke).adjusted(-margin, -margin, margin, margin).toAlignedRect()
     pad = shape_width(stroke.size) / 2 + margin
     return shape_path(stroke).boundingRect().adjusted(-pad, -pad, pad, pad).toAlignedRect()
@@ -166,69 +169,120 @@ def render_shape_layer(stroke, dpr=1.0):
 # -- text ----------------------------------------------------------------------
 #
 # Text is a Stroke with shape "text": an anchor point, the text, a pixel size
-# (stroke.size, in stroke coordinates) and a TextStyle. The anchor is the
-# block's top edge at its left, center or right, by alignment, so text grows
-# away from where it was clicked.
+# (stroke.size, in stroke coordinates), a TextStyle and an optional wrap
+# width (stroke.box_width, None for one line per paragraph). The anchor is
+# the block's top edge at its left, center or right, by alignment, so text
+# grows away from where it was clicked.
+#
+# One QTextDocument lays the text out at a fixed reference pixel size with
+# design metrics and no hinting. Everything else (painting, bounds, handles,
+# hit testing, the caret, export) reads that layout and scales it by
+# size / REF_PX, so a text scales exactly linearly: no whole-pixel font
+# steps, and the box that is drawn is the box that is hit and resized.
+
+REF_PX = 100
+_DOC_CACHE = OrderedDict()
+_DOC_CACHE_SIZE = 128
+_ALIGN = {"left": Qt.AlignmentFlag.AlignLeft, "center": Qt.AlignmentFlag.AlignHCenter,
+          "right": Qt.AlignmentFlag.AlignRight}
 
 
-def text_font(stroke):
+def text_scale(stroke):
+    return max(stroke.size, 1e-6) / REF_PX
+
+
+def _ref_width(stroke):
+    if stroke.box_width is None:
+        return None
+    return max(1.0, stroke.box_width / text_scale(stroke))
+
+
+def configure_document(doc, stroke):
+    """Give `doc` the layout of `stroke` at the reference size. The editor
+    calls this on its own document so its caret moves over the same lines."""
     font = QFont(stroke.font.family)
-    font.setPixelSize(max(1, round(stroke.size)))
+    font.setPixelSize(REF_PX)
     font.setBold(stroke.font.bold)
-    return font
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    doc.setDocumentMargin(0)
+    doc.setUseDesignMetrics(True)
+    doc.setDefaultFont(font)
+    ref_width = _ref_width(stroke)
+    option = QTextOption(_ALIGN.get(stroke.font.align, Qt.AlignmentFlag.AlignLeft))
+    option.setWrapMode(QTextOption.WrapMode.NoWrap if ref_width is None
+                       else QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    doc.setDefaultTextOption(option)
+    if ref_width is None:
+        doc.setTextWidth(-1)
+        # A caret's width at least, so an empty box still has a place to show.
+        ref_width = max(doc.idealWidth(), QFontMetricsF(font).averageCharWidth() * 0.5)
+    doc.setTextWidth(ref_width)
 
 
-def _text_lines(stroke):
-    font = text_font(stroke)
-    fm = QFontMetricsF(font)
-    lines = stroke.text.split("\n")
-    widths = [fm.horizontalAdvance(line) for line in lines]
-    return font, fm, lines, widths
+def text_document(stroke):
+    """The laid-out QTextDocument for `stroke`, at the reference size.
+    Cached; treat it as read-only."""
+    ref_width = _ref_width(stroke)
+    key = (stroke.text, stroke.font.family, stroke.font.bold, stroke.font.align,
+           None if ref_width is None else round(ref_width, 3))
+    doc = _DOC_CACHE.get(key)
+    if doc is not None:
+        _DOC_CACHE.move_to_end(key)
+        return doc
+    doc = QTextDocument()
+    doc.setUndoRedoEnabled(False)
+    doc.setPlainText(stroke.text)
+    configure_document(doc, stroke)
+    _DOC_CACHE[key] = doc
+    while len(_DOC_CACHE) > _DOC_CACHE_SIZE:
+        _DOC_CACHE.popitem(last=False)
+    return doc
 
 
 def text_rect(stroke):
-    """The text block's rect, in stroke coordinates. Never narrower than a
-    caret, so an empty box still has a place to show."""
-    _font, fm, lines, widths = _text_lines(stroke)
-    width = max(max(widths), fm.averageCharWidth() * 0.5)
-    height = fm.lineSpacing() * len(lines)
+    """The text block's layout rect, in stroke coordinates."""
+    size = text_document(stroke).size()
+    s = text_scale(stroke)
+    width, height = size.width() * s, size.height() * s
     anchor = stroke.points[0][0]
     left = {"left": anchor.x(), "center": anchor.x() - width / 2, "right": anchor.x() - width}[stroke.font.align]
     return QRectF(left, anchor.y(), width, height)
 
 
-def _line_x(rect, width, align):
-    if align == "center":
-        return rect.left() + (rect.width() - width) / 2
-    if align == "right":
-        return rect.right() - width
-    return rect.left()
+def text_anchor(align, left, top, width):
+    """The anchor point for a block whose rect starts at (left, top)."""
+    x = {"left": left, "center": left + width / 2, "right": left + width}[align]
+    return QPointF(x, top)
 
 
-def text_layout(stroke):
-    """(font metrics, lines, line widths, block rect) for caret and hit
-    testing, from the same layout paint_text() draws."""
-    _font, fm, lines, widths = _text_lines(stroke)
-    return fm, lines, widths, text_rect(stroke)
+def to_text_space(stroke, point):
+    """A stroke-coordinate point in the reference layout's coordinates."""
+    rect = text_rect(stroke)
+    s = text_scale(stroke)
+    return QPointF((point.x() - rect.left()) / s, (point.y() - rect.top()) / s)
+
+
+def from_text_space(stroke, point, rect=None):
+    rect = rect or text_rect(stroke)
+    s = text_scale(stroke)
+    return QPointF(rect.left() + point.x() * s, rect.top() + point.y() * s)
+
+
+def text_margin(stroke):
+    """Room around the layout rect for glyphs that overhang it (italics,
+    script swashes)."""
+    return max(3.0, stroke.size * 0.25)
 
 
 def paint_text(painter, stroke, color):
-    font, fm, lines, widths = _text_lines(stroke)
+    doc = text_document(stroke)
     rect = text_rect(stroke)
-    painter.setFont(font)
-    painter.setPen(color)
-    for i, (line, width) in enumerate(zip(lines, widths)):
-        painter.drawText(QPointF(_line_x(rect, width, stroke.font.align), rect.top() + fm.ascent() + i * fm.lineSpacing()), line)
-
-
-def text_caret(stroke):
-    """(top, bottom) QPointFs of a caret after the last character."""
-    _font, fm, lines, widths = _text_lines(stroke)
-    rect = text_rect(stroke)
-    i = len(lines) - 1
-    x = _line_x(rect, widths[-1], stroke.font.align) + widths[-1]
-    top = rect.top() + i * fm.lineSpacing()
-    return QPointF(x, top), QPointF(x, top + fm.lineSpacing())
-
-
-line_x = _line_x
+    painter.save()
+    painter.translate(rect.topLeft())
+    s = text_scale(stroke)
+    painter.scale(s, s)
+    painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    ctx = QAbstractTextDocumentLayout.PaintContext()
+    ctx.palette.setColor(QPalette.ColorRole.Text, color)
+    doc.documentLayout().draw(painter, ctx)
+    painter.restore()

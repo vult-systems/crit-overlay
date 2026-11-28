@@ -42,15 +42,16 @@ def topmost_hit(strokes, pos, tolerance):
 
 def handles(stroke):
     """{name: point}. Lines and arrows have their two ends; rectangles and
-    ellipses corners and edges; text its corners (they scale the font)."""
+    ellipses corners and edges; text its corners (they scale it) and its
+    left and right edges (they set the wrap width)."""
     if stroke.shape in ("line", "arrow"):
         return {"p0": stroke.points[0][0], "p1": stroke.points[-1][0]}
     r = bounds(stroke) if stroke.shape == "text" else QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
     out = {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight()}
+    c = r.center()
+    out.update({"l": QPointF(r.left(), c.y()), "r": QPointF(r.right(), c.y())})
     if stroke.shape != "text":
-        c = r.center()
-        out.update({"t": QPointF(c.x(), r.top()), "b": QPointF(c.x(), r.bottom()),
-                    "l": QPointF(r.left(), c.y()), "r": QPointF(r.right(), c.y())})
+        out.update({"t": QPointF(c.x(), r.top()), "b": QPointF(c.x(), r.bottom())})
     return out
 
 
@@ -100,6 +101,7 @@ def translated(stroke, dx, dy):
 
 
 MIN_TEXT_SIZE = 2.0
+MIN_TEXT_WIDTH_EMS = 1.0  # narrowest wrap width, in font sizes
 
 
 def _similarity(a0, a1, b0, b1):
@@ -116,10 +118,54 @@ def _similarity(a0, a1, b0, b1):
     return QTransform(re, im, -im, re, dx, dy)
 
 
-def resized(orig, handle, pos, constrain=False):
+def _resized_text(orig, handle, pos, centered):
+    """Corners scale the whole text about the opposite corner (or the
+    center): the scale is the cursor's projection on the corner's diagonal,
+    so the corner tracks the cursor wherever the pointer drifts. Left and
+    right edges set the wrap width and keep the glyphs' size."""
+    r = brush.text_rect(orig)
+    dup = orig.copy()
+    if handle in ("l", "r"):
+        if centered:
+            fixed = r.center().x()
+            width = 2 * abs(pos.x() - fixed)
+            left = fixed - width / 2
+        else:
+            fixed = r.right() if handle == "l" else r.left()
+            width = fixed - pos.x() if handle == "l" else pos.x() - fixed
+        width = max(width, orig.size * MIN_TEXT_WIDTH_EMS)
+        if not centered:
+            left = fixed - width if handle == "l" else fixed
+        else:
+            left = fixed - width / 2
+        dup.box_width = width
+        dup.points = [(brush.text_anchor(dup.font.align, left, r.top(), width), dup.points[0][1])]
+        return _transform_erasures(dup, QTransform.fromTranslate(left - r.left(), 0))
+    corner = QPointF(r.left() if "l" in handle else r.right(), r.top() if "t" in handle else r.bottom())
+    fixed = r.center() if centered else QPointF(r.right() if "l" in handle else r.left(),
+                                                 r.bottom() if "t" in handle else r.top())
+    vx, vy = corner.x() - fixed.x(), corner.y() - fixed.y()
+    d = vx * vx + vy * vy
+    s = ((pos.x() - fixed.x()) * vx + (pos.y() - fixed.y()) * vy) / d if d > 1e-12 else 1.0
+    s = max(s, MIN_TEXT_SIZE / max(orig.size, 1e-6))
+    dup.size = orig.size * s
+    if orig.box_width is not None:
+        dup.box_width = orig.box_width * s
+    left = fixed.x() + (r.left() - fixed.x()) * s
+    top = fixed.y() + (r.top() - fixed.y()) * s
+    dup.points = [(brush.text_anchor(dup.font.align, left, top, r.width() * s), dup.points[0][1])]
+    m = QTransform(s, 0, 0, s, fixed.x() * (1 - s), fixed.y() * (1 - s))
+    return _transform_erasures(dup, m)
+
+
+def resized(orig, handle, pos, constrain=False, centered=False):
     """A copy of orig with `handle` dragged to pos. With constrain (Shift),
     rectangles and ellipses keep their proportions and line or arrow ends
-    snap to 45-degree steps. Text always scales proportionally."""
+    snap to 45-degree steps. With centered (Alt), rectangles, ellipses and
+    text resize about their center. Text corners always scale
+    proportionally."""
+    if orig.shape == "text":
+        return _resized_text(orig, handle, pos, centered)
     dup = orig.copy()
     if orig.shape in ("line", "arrow"):
         last = len(dup.points) - 1
@@ -131,50 +177,46 @@ def resized(orig, handle, pos, constrain=False):
         a = (orig.points[0][0], orig.points[-1][0])
         b = (dup.points[0][0], dup.points[-1][0])
         return _transform_erasures(dup, _similarity(a[0], a[1], b[0], b[1]))
-    if orig.shape == "text":
-        r = brush.text_rect(orig)
-        fixed = QPointF(r.right() if "l" in handle else r.left(), r.bottom() if "t" in handle else r.top())
-        scale = abs(pos.y() - fixed.y()) / max(r.height(), 1e-6)
-        dup.size = max(MIN_TEXT_SIZE, orig.size * scale)
-        nr = brush.text_rect(dup)
-        left = fixed.x() - nr.width() if "l" in handle else fixed.x()
-        top = fixed.y() - nr.height() if "t" in handle else fixed.y()
-        x = {"left": left, "center": left + nr.width() / 2, "right": left + nr.width()}[dup.font.align]
-        dup.points = [(QPointF(x, top), dup.points[0][1])]
-        s = dup.size / max(orig.size, 1e-6)
-        m = QTransform(s, 0, 0, s, left - r.left() * s, top - r.top() * s)
-        return _transform_erasures(dup, m)
     r = QRectF(orig.points[0][0], orig.points[-1][0]).normalized()
     left, top, right, bottom = r.left(), r.top(), r.right(), r.bottom()
+    c = r.center()
     if "l" in handle:
         left = pos.x()
+        if centered:
+            right = 2 * c.x() - left
     if "r" in handle:
         right = pos.x()
+        if centered:
+            left = 2 * c.x() - right
     if "t" in handle:
         top = pos.y()
+        if centered:
+            bottom = 2 * c.y() - top
     if "b" in handle:
         bottom = pos.y()
+        if centered:
+            top = 2 * c.y() - bottom
     w, h = r.width(), r.height()
     if constrain and w > 1e-6 and h > 1e-6:
         horiz, vert = ("l" in handle or "r" in handle), ("t" in handle or "b" in handle)
         if horiz and vert:
-            fx = r.right() if "l" in handle else r.left()
-            fy = r.bottom() if "t" in handle else r.top()
+            fx = c.x() if centered else (r.right() if "l" in handle else r.left())
+            fy = c.y() if centered else (r.bottom() if "t" in handle else r.top())
             mx = left if "l" in handle else right
             my = top if "t" in handle else bottom
-            s = max(abs(mx - fx) / w, abs(my - fy) / h)
-            mx = fx + math.copysign(s * w, (mx - fx) or (-1 if "l" in handle else 1))
-            my = fy + math.copysign(s * h, (my - fy) or (-1 if "t" in handle else 1))
-            left, right = (mx, fx) if "l" in handle else (fx, mx)
-            top, bottom = (my, fy) if "t" in handle else (fy, my)
+            k = 0.5 if centered else 1.0
+            s = max(abs(mx - fx) / (w * k), abs(my - fy) / (h * k))
+            mx = fx + math.copysign(s * w * k, (mx - fx) or (-1 if "l" in handle else 1))
+            my = fy + math.copysign(s * h * k, (my - fy) or (-1 if "t" in handle else 1))
+            ox, oy = (2 * fx - mx, 2 * fy - my) if centered else (fx, fy)
+            left, right = (mx, ox) if "l" in handle else (ox, mx)
+            top, bottom = (my, oy) if "t" in handle else (oy, my)
         elif horiz:
             nh = h * abs(right - left) / w
-            cy = r.center().y()
-            top, bottom = cy - nh / 2, cy + nh / 2
+            top, bottom = c.y() - nh / 2, c.y() + nh / 2
         else:
             nw = w * abs(bottom - top) / h
-            cx = r.center().x()
-            left, right = cx - nw / 2, cx + nw / 2
+            left, right = c.x() - nw / 2, c.x() + nw / 2
     dup.points = [(QPointF(left, top), dup.points[0][1]), (QPointF(right, bottom), dup.points[-1][1])]
     sx = (right - left) / w if w > 1e-6 else 1.0
     sy = (bottom - top) / h if h > 1e-6 else 1.0

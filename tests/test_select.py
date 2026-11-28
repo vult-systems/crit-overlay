@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QKeyEvent  # noqa: E402
 from crit_overlay import brush  # noqa: E402
 from crit_overlay import overlay as overlay_mod  # noqa: E402
 from crit_overlay import selection as sel_mod  # noqa: E402
-from crit_overlay.models import History, Stroke  # noqa: E402
+from crit_overlay.models import History, Stroke, TextStyle  # noqa: E402
 from tests.test_capture import CaptureCase  # noqa: E402
 
 APP = qt_env.app
@@ -254,9 +254,88 @@ class SelectTests(SelectCase):
         text = self.make_text("Scale")
         r = brush.text_rect(text)
         self.click(r.center().x(), r.center().y())
-        self.drag((r.right(), r.bottom()), (r.right() + 40, r.bottom() + r.height()))
-        self.assertAlmostEqual(o.selection.size / text.size, 2.0, delta=0.1)
-        self.assertAlmostEqual(brush.text_rect(o.selection).left(), r.left(), delta=1)
+        # Grab a few pixels inside the corner and drag along the diagonal:
+        # the corner keeps that offset and lands at 2x. (The test pointer's
+        # global position is whole pixels, hence the small deltas.)
+        self.drag((r.right() - 3, r.bottom() - 2), (r.right() + r.width() - 3, r.bottom() + r.height() - 2))
+        nr = brush.text_rect(o.selection)
+        s = o.selection.size / text.size
+        self.assertAlmostEqual(s, 2.0, delta=0.01)
+        self.assertAlmostEqual(nr.left(), r.left(), delta=0.001, msg="opposite corner anchored")
+        self.assertAlmostEqual(nr.top(), r.top(), delta=0.001)
+        self.assertAlmostEqual(nr.width(), s * r.width(), delta=0.001, msg="layout scales linearly")
+        self.assertAlmostEqual(nr.height(), s * r.height(), delta=0.001)
+
+    def test_text_scale_is_continuous(self):
+        text = Stroke(QColor("red"), 24, 1, shape="text")
+        text.font = TextStyle("Inter")
+        text.text = "Smooth"
+        text.points = [(QPointF(100, 100), 0.65)]
+        r = brush.text_rect(text)
+        widths = []
+        for i in range(1, 30):
+            pos = QPointF(r.right() + i * 0.37, r.bottom() + i * 0.37 * r.height() / r.width())
+            widths.append(brush.text_rect(sel_mod.resized(text, "br", pos)).right())
+        steps = [b - a for a, b in zip(widths, widths[1:])]
+        self.assertLess(max(steps) - min(steps), 0.01, "no whole-pixel font steps")
+
+    def test_text_alt_corner_scales_about_center(self):
+        text = Stroke(QColor("red"), 30, 1, shape="text")
+        text.font = TextStyle("Inter")
+        text.text = "Center"
+        text.points = [(QPointF(200, 200), 0.65)]
+        r = brush.text_rect(text)
+        big = sel_mod.resized(text, "tl", QPointF(r.left() - r.width() / 2, r.top() - r.height() / 2), centered=True)
+        nr = brush.text_rect(big)
+        self.assertAlmostEqual(big.size, 60, delta=0.01)
+        self.assertAlmostEqual(nr.center().x(), r.center().x(), delta=0.01)
+        self.assertAlmostEqual(nr.center().y(), r.center().y(), delta=0.01)
+
+    def test_text_side_handle_wraps_without_scaling(self):
+        o = self.o
+        text = self.make_text("one two three four")
+        r = brush.text_rect(text)
+        self.click(r.center().x(), r.center().y())
+        self.drag((r.right(), r.center().y()), (r.left() + r.width() * 0.4, r.center().y() + 30))
+        sel = o.selection
+        nr = brush.text_rect(sel)
+        self.assertEqual(sel.size, text.size, "glyphs keep their size")
+        self.assertAlmostEqual(nr.width(), r.width() * 0.4, delta=1.0)
+        self.assertAlmostEqual(nr.left(), r.left(), delta=0.01)
+        self.assertGreater(nr.height(), r.height() * 1.5, "text wraps onto more lines")
+        o.undo()
+        self.assertIsNone(o.history.strokes[0].box_width)
+
+    def test_esc_cancels_text_resize(self):
+        o = self.o
+        text = self.make_text("Esc")
+        r = brush.text_rect(text)
+        self.click(r.center().x(), r.center().y())
+        self.mouse("press", r.right(), r.bottom())
+        self.mouse("move", r.right() + 60, r.bottom() + 60)
+        self.assertIsNotNone(o._floating)
+        o._escape()
+        self.mouse("release", r.right() + 60, r.bottom() + 60)
+        self.assertIs(o.history.strokes[0], text)
+        self.assertEqual(len(o.history), 1)
+
+    def test_editor_native_word_and_undo(self):
+        o = self.o
+        text = self.make_text("alpha beta")
+        c = brush.text_rect(text).center()
+        self.click(c.x(), c.y())
+        self.click(c.x(), c.y())
+        ed = o._editor
+        self.keypress(Qt.Key.Key_End, CTRL)
+        self.keypress(Qt.Key.Key_Backspace, CTRL)
+        self.assertEqual(o._text_edit.text, "alpha ")
+        self.keypress(Qt.Key.Key_Z, CTRL)
+        self.assertEqual(o._text_edit.text, "alpha beta")
+        r = brush.text_rect(o._text_edit)
+        x = r.left() + r.width() * 0.15
+        self.click(x, r.center().y())
+        self.click(x, r.center().y())
+        self.assertEqual(ed.selected_text(), "alpha", "double-click selects a word")
 
     def test_freehand_is_not_selectable(self):
         o = self.o

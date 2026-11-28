@@ -147,6 +147,7 @@ class Overlay(QWidget):
         self.text_align = saved["text_align"]
         self._text_edit = None
         self._editor = None          # TextEditor for _text_edit
+        self._text_clicks = (0.0, 0)  # (time, count) of clicks inside the text being edited
         self._text_original = None   # committed text being re-edited
         self._text_dragging = False  # dragging a text selection
         # Select tool. selection is a committed shape or text annotation.
@@ -1340,8 +1341,18 @@ class Overlay(QWidget):
         te = self._text_edit
         if te is not None:
             if brush.text_rect(te).adjusted(-8, -8, 8, 8).contains(pos):
-                self._editor.place(pos, extend=bool(modifiers & Qt.KeyboardModifier.ShiftModifier))
-                self._text_dragging = True
+                # Double-click selects a word, triple-click a line.
+                now = time.monotonic()
+                last, clicks = self._text_clicks
+                clicks = clicks + 1 if now - last < QApplication.doubleClickInterval() / 1000.0 else 1
+                self._text_clicks = (now, clicks)
+                if clicks == 2:
+                    self._editor.select_word_at(pos)
+                elif clicks >= 3:
+                    self._editor.select_line_at(pos)
+                else:
+                    self._editor.place(pos, extend=bool(modifiers & Qt.KeyboardModifier.ShiftModifier))
+                    self._text_dragging = True
                 self.update()
                 return True
             self._commit_text()
@@ -1383,9 +1394,13 @@ class Overlay(QWidget):
             else:
                 ed.insert("\n")
         elif key == Qt.Key.Key_Backspace:
-            ed.backspace()
+            ed.backspace(word=ctrl)
         elif key == Qt.Key.Key_Delete:
-            ed.delete()
+            ed.delete(word=ctrl)
+        elif ctrl and key == Qt.Key.Key_Z:
+            (ed.redo if shift else ed.undo)()
+        elif ctrl and key == Qt.Key.Key_Y:
+            ed.redo()
         elif key in moves:
             ed.move(moves[key], extend=shift)
         elif ctrl and key == Qt.Key.Key_A:
@@ -1536,7 +1551,11 @@ class Overlay(QWidget):
         if self.selection is not None:
             handle = sel_mod.handle_at(self.selection, pos, tol)
             if handle is not None:
+                # Keep where on the handle it was grabbed, so the handle
+                # stays under the pointer instead of jumping to it.
+                grip = sel_mod.handles(self.selection)[handle]
                 self._drag = {"kind": "resize", "handle": handle, "start": QPointF(pos),
+                              "offset": QPointF(grip.x() - pos.x(), grip.y() - pos.y()),
                               "orig": self.selection, "moved": False}
                 return
         hit = sel_mod.topmost_hit(self.history, pos, tol)
@@ -1571,8 +1590,11 @@ class Overlay(QWidget):
         if drag["kind"] == "move":
             self._floating = sel_mod.translated(drag["src"], dx, dy)
         else:
-            shift = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
-            self._floating = sel_mod.resized(drag["src"], drag["handle"], pos, constrain=shift)
+            mods = QApplication.keyboardModifiers()
+            target = QPointF(pos.x() + drag["offset"].x(), pos.y() + drag["offset"].y())
+            self._floating = sel_mod.resized(drag["src"], drag["handle"], target,
+                                             constrain=bool(mods & Qt.KeyboardModifier.ShiftModifier),
+                                             centered=bool(mods & Qt.KeyboardModifier.AltModifier))
         self.update()
 
     def _annotation_release(self):
@@ -2364,6 +2386,7 @@ class Overlay(QWidget):
             self._shift_changed()
         if event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat():
             self._set_alt_pick(True)
+            self._shift_changed()
         if event.key() == Qt.Key.Key_H and not event.modifiers() and not event.isAutoRepeat():
             self._set_peek(True)
             event.accept()
@@ -2378,7 +2401,7 @@ class Overlay(QWidget):
         super().keyPressEvent(event)
 
     def _shift_changed(self):
-        """Shift went down or up: re-apply or drop the constraint on a shape
+        """Shift or Alt went down or up: re-apply or drop the constraint on a shape
         being drawn or a handle being dragged, without waiting for a move."""
         if self.current is not None and self.current.shape is not None:
             self._update_shape_end()
@@ -2391,6 +2414,7 @@ class Overlay(QWidget):
             self._shift_changed()
         if event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat():
             self._set_alt_pick(False)
+            self._shift_changed()
         if event.key() == Qt.Key.Key_H and not event.isAutoRepeat():
             self._set_peek(False)
             event.accept()
@@ -3239,7 +3263,7 @@ class Overlay(QWidget):
 
         pos = self._to_doc(pos)
         if event_type == QEvent.Type.TabletPress:
-            is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
+            is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier) and self.mode != "select"
             if self.mode == "eyedropper" or is_alt:
                 self._pick_color_and_restore_mode(event.globalPosition())
                 event.accept()
@@ -3302,7 +3326,9 @@ class Overlay(QWidget):
                     self._pan_input("press", pos)
                     event.accept()
                     return
-                is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
+                # Alt picks a color in the drawing tools; in Select it
+                # resizes about the center instead.
+                is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier) and self.mode != "select"
                 if self.mode == "eyedropper" or is_alt:
                     self._pick_color_and_restore_mode(event.globalPosition())
                     event.accept()

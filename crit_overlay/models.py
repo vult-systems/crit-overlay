@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QTransform
 
 
 class Stroke:
-    __slots__ = ("color", "size", "opacity", "eraser", "points", "shape", "text", "font", "erasures", "brush", "dtimes", "tilts", "__weakref__")
+    __slots__ = ("color", "size", "opacity", "eraser", "points", "shape", "text", "font", "erasures", "brush", "dtimes", "tilts", "box_width", "__weakref__")
 
     def __init__(self, color, size, opacity, eraser=False, shape=None):
         self.color = QColor(color)
@@ -22,6 +22,9 @@ class Stroke:
         # the font's pixel size; font is a TextStyle.
         self.text = ""
         self.font = None
+        # Text only: the wrap width in stroke coordinates, or None to keep
+        # each paragraph on one line (the box fits the text).
+        self.box_width = None
         # Annotations only: eraser strokes that erased this annotation, each
         # with the transform from where it was drawn to where the annotation
         # is now. They keep erased parts with the annotation when it is moved
@@ -40,6 +43,7 @@ class Stroke:
         dup = Stroke(self.color, self.size, self.opacity, self.eraser, self.shape)
         dup.points = [(QPointF(p), pr) for p, pr in self.points]
         dup.text = self.text
+        dup.box_width = self.box_width
         if self.font is not None:
             dup.font = TextStyle(self.font.family, self.font.bold, self.font.align)
         dup.brush = self.brush
