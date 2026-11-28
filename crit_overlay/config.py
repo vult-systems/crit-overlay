@@ -29,7 +29,8 @@ def _clamp(value, lo, hi):
 
 # 1: v1.0-v1.4.2 and early 1.5.0 development builds (no version key).
 # 2: v1.5.0, overlay always on one monitor.
-SETTINGS_VERSION = 2
+# 3: text tool fonts with real weights (text/weight replaces text/bold).
+SETTINGS_VERSION = 3
 
 
 class AppConfig:
@@ -40,6 +41,20 @@ class AppConfig:
         if self._settings.status() != QSettings.Status.NoError:
             logger.warning("Settings file %s unreadable (%s); using defaults", self.path, self._settings.status())
         self.migrated_from = self._migrate()
+
+    def _migrate_text_font(self):
+        """text/bold becomes text/weight (Bold 700, else Regular 400), and
+        a family that is no longer bundled becomes its replacement."""
+        from . import text_fonts
+        bold = self._settings.value("text/bold", None)
+        if bold is not None:
+            if self._settings.value("text/weight", None) is None:
+                on = str(bold).strip().lower() in ("1", "true", "yes", "on")
+                self._settings.setValue("text/weight", 700 if on else 400)
+            self._settings.remove("text/bold")
+        family = self._settings.value("text/family", None)
+        if isinstance(family, str) and family in text_fonts.LEGACY_FAMILIES:
+            self._settings.setValue("text/family", text_fonts.LEGACY_FAMILIES[family])
 
     def _migrate(self):
         """Bring an older settings file up to SETTINGS_VERSION in place.
@@ -56,6 +71,7 @@ class AppConfig:
             version = 1
         if version >= SETTINGS_VERSION:
             return None
+        self._migrate_text_font()
         screens = self._settings.value("compat/screens", None)
         if isinstance(screens, str) and screens.strip().lower() in ("auto", "all"):
             self._settings.setValue("compat/screens", "cursor")
@@ -157,17 +173,16 @@ class AppConfig:
         return value if value in allowed else default
 
     def _load_text(self):
-        # New keys with defaults; older files simply don't have them, so no
-        # migration is needed.
-        from .text_fonts import DEFAULT_FAMILY, FAMILIES
-        family = self._value("text/family", DEFAULT_FAMILY, str)
+        # Older files without text keys get the defaults; text/bold and
+        # retired families are migrated (_migrate_text_font).
+        from . import text_fonts
+        family = text_fonts.family(self._value("text/family", text_fonts.DEFAULT_FAMILY, str))
         align = self._value("text/align", "left", str)
-        bold = str(self._value("text/bold", "false", str)).strip().lower()
         return {
-            "text_family": family if family in FAMILIES else DEFAULT_FAMILY,
+            "text_family": family,
+            "text_weight": text_fonts.weight(family, self._value("text/weight", text_fonts.DEFAULT_WEIGHT, int)),
             "text_size": int(_clamp(self._value("text/size", C.DEFAULT_TEXT_SIZE, int),
                                     C.MIN_TEXT_SIZE, C.MAX_TEXT_SIZE)),
-            "text_bold": bold in ("1", "true", "yes", "on"),
             "text_align": align if align in C.TEXT_ALIGNS else "left",
         }
 
@@ -185,7 +200,7 @@ class AppConfig:
     def save(self, *, color, size, opacity, smoothing, backdrop, backdrop_opacity,
              margin_enabled=C.DEFAULT_MARGIN_ENABLED, margin_size=C.DEFAULT_MARGIN_SIZE,
              margin_color=C.DEFAULT_MARGIN_COLOR, margin_opacity=C.DEFAULT_MARGIN_OPACITY,
-             text_family=None, text_size=C.DEFAULT_TEXT_SIZE, text_bold=False, text_align="left",
+             text_family=None, text_size=C.DEFAULT_TEXT_SIZE, text_weight=400, text_align="left",
              eraser_size=None, brush_preset=None, brush_pressure=None, pressure_curve=None,
              eraser_style=None, eraser_opacity=None, recent_colors=None, favorite_colors=None,
              toolbar_positions=None, brush_cursor=None):
@@ -224,7 +239,7 @@ class AppConfig:
         if text_family:
             self._settings.setValue("text/family", text_family)
         self._settings.setValue("text/size", int(text_size))
-        self._settings.setValue("text/bold", "true" if text_bold else "false")
+        self._settings.setValue("text/weight", int(text_weight))
         self._settings.setValue("text/align", text_align)
         self._settings.sync()
         if self._settings.status() != QSettings.Status.NoError and not self._save_failed_logged:

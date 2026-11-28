@@ -43,9 +43,15 @@ class TextTests(TextCase):
     def test_fonts_are_bundled_and_load(self):
         text_fonts.load()
         from PySide6.QtGui import QFont
+        from PySide6.QtGui import QFontDatabase
         for family in text_fonts.FAMILIES:
             self.assertEqual(QFontInfo(QFont(family)).family(), family)
-            self.assertTrue((text_fonts.FONT_DIR / family.replace(" ", "") / "OFL.txt").exists())
+            folder = text_fonts.FONT_DIR / family.replace(" ", "")
+            self.assertTrue((folder / "OFL.txt").exists() or (folder / "LICENSE.txt").exists(), family)
+            # Every offered weight is a real bundled face, never synthetic.
+            real = sorted(QFontDatabase.weight(family, st) for st in QFontDatabase.styles(family))
+            self.assertEqual(tuple(real), text_fonts.WEIGHTS[family], family)
+        self.assertEqual(text_fonts.DEFAULT_FAMILY, "IBM Plex Sans")
 
     def test_type_multiline_and_commit_with_ctrl_enter(self):
         o = self.o
@@ -98,7 +104,7 @@ class TextTests(TextCase):
     def test_text_is_drawn_and_erasable(self):
         o = self.o
         o._set_text_size(80)
-        o._set_text_bold(True)
+        o._set_text_weight(700)
         self.mouse("press", 300, 300)
         self.type("IIII")
         rect = brush.text_rect(o._text_edit)
@@ -121,15 +127,38 @@ class TextTests(TextCase):
         o = self.o
         self.mouse("press", 300, 300)
         self.type("x")
-        o.font_combo.setCurrentText("Caveat")
+        o._set_text_weight(600)
+        o.font_combo.setCurrentText("Kalam")
+        self.assertEqual(o.text_weight, 700, "SemiBold becomes Kalam's nearest real weight")
+        self.assertEqual([o.weight_combo.itemText(i) for i in range(o.weight_combo.count())], ["Regular", "Bold"])
+        o.font_combo.setCurrentText("Permanent Marker")
+        self.assertFalse(o.weight_combo.isEnabled(), "one weight: nothing to pick")
+        o.font_combo.setCurrentText("Kalam")
         o._set_text_align("center")
         o._set_text_size(50)
         te = o._text_edit
-        self.assertEqual((te.font.family, te.font.align, te.size), ("Caveat", "center", 50))
+        self.assertEqual((te.font.family, te.font.weight, te.font.align, te.size), ("Kalam", 400, "center", 50))
         self.assertEqual(brush.text_rect(te).center().x(), 300)
         o.save_settings_now()
         loaded = AppConfig(o._config.path).load()
-        self.assertEqual((loaded["text_family"], loaded["text_size"], loaded["text_align"]), ("Caveat", 50, "center"))
+        self.assertEqual((loaded["text_family"], loaded["text_size"], loaded["text_align"]), ("Kalam", 50, "center"))
+
+    def test_old_font_settings_migrate(self):
+        from PySide6.QtCore import QSettings
+        path = self.o._config.path
+        for old, bold, family, weight in (("Caveat", "true", "Kalam", 700), ("Inter", "false", "IBM Plex Sans", 400),
+                                          ("IBM Plex Mono", "true", "IBM Plex Mono", 700)):
+            raw = QSettings(path, QSettings.Format.IniFormat)
+            raw.clear()
+            raw.setValue("meta/settings_version", 2)
+            raw.setValue("text/family", old)
+            raw.setValue("text/bold", bold)
+            raw.sync()
+            del raw
+            loaded = AppConfig(path).load()
+            self.assertEqual((loaded["text_family"], loaded["text_weight"]), (family, weight), old)
+            raw = QSettings(path, QSettings.Format.IniFormat)
+            self.assertIsNone(raw.value("text/bold"))
 
     def test_text_bar_only_with_text_tool(self):
         o = self.o

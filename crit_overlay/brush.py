@@ -202,7 +202,8 @@ def configure_document(doc, stroke):
     calls this on its own document so its caret moves over the same lines."""
     font = QFont(stroke.font.family)
     font.setPixelSize(REF_PX)
-    font.setBold(stroke.font.bold)
+    from . import text_fonts
+    font.setWeight(QFont.Weight(text_fonts.weight(stroke.font.family, stroke.font.weight)))
     font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     doc.setDocumentMargin(0)
     doc.setUseDesignMetrics(True)
@@ -223,7 +224,7 @@ def text_document(stroke):
     """The laid-out QTextDocument for `stroke`, at the reference size.
     Cached; treat it as read-only."""
     ref_width = _ref_width(stroke)
-    key = (stroke.text, stroke.font.family, stroke.font.bold, stroke.font.align,
+    key = (stroke.text, stroke.font.family, stroke.font.weight, stroke.font.align,
            None if ref_width is None else round(ref_width, 3))
     doc = _DOC_CACHE.get(key)
     if doc is not None:

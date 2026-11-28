@@ -176,6 +176,16 @@ FIELD_STYLE = """
     QComboBox { color: #eeeeef; background: rgba(255,255,255,12); border: 1px solid rgba(255,255,255,26);
                 border-radius: 6px; padding: 3px 8px; min-width: 120px; min-height: 22px; }
     QComboBox QAbstractItemView { color: #eeeeef; background: #1c1c1f; selection-background-color: #3a3a40; }
+    QComboBox#FontPick { min-width: 0px; padding: 2px 6px 2px 8px; combobox-popup: 0; }
+    QComboBox#FontPick:disabled { color: #8a8a90; }
+    QComboBox#FontPick::drop-down { border: none; width: 16px; }
+    QComboBox#FontPick > QFrame { background: #1c1c1f; border: none; }
+    QComboBox#FontPick QAbstractItemView {
+        padding: 4px; border: 1px solid rgba(255,255,255,30); outline: 0;
+    }
+    QComboBox#FontPick QAbstractItemView::item { min-height: 30px; padding: 0 8px; border-radius: 5px; color: #eeeeef; }
+    QComboBox#FontPick QAbstractItemView::item:hover { background: rgba(255,255,255,18); }
+    QComboBox#FontPick QAbstractItemView::item:selected { background: #3a3a40; }
 """
 
 TOAST_STYLE = """

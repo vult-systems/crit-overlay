@@ -24,7 +24,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -55,7 +54,7 @@ from .pass_through_badge import PassThroughBadge
 from .region_popup import RegionPopup
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
-from .ui_widgets import (MenuRow, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
+from .ui_widgets import (FontCombo, MenuRow, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
                          size_field)
 from .color_popup import swatch_icon
 from . import brush_preview
@@ -143,7 +142,7 @@ class Overlay(QWidget):
         # "text"), drawn live and committed to history like any stroke.
         self.text_family = saved["text_family"]
         self.text_size = saved["text_size"]
-        self.text_bold = saved["text_bold"]
+        self.text_weight = saved["text_weight"]
         self.text_align = saved["text_align"]
         self._text_edit = None
         self._editor = None          # TextEditor for _text_edit
@@ -887,20 +886,17 @@ class Overlay(QWidget):
             self.shape_type_btns[shape] = b
 
         w, h = section("text")
-        self.font_combo = QComboBox(w)
-        self.font_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.font_combo.setFixedWidth(118)
-        for i, family in enumerate(text_fonts.FAMILIES):
-            self.font_combo.addItem(family)
-            self.font_combo.setItemData(i, QFont(family, 11), Qt.ItemDataRole.FontRole)
-        self.font_combo.setCurrentText(self.text_family)
+        self.font_combo = FontCombo(140, w)
+        for family in text_fonts.FAMILIES:
+            self.font_combo.add_face(family, family, text_fonts.DEFAULT_WEIGHT)
         self.font_combo.currentTextChanged.connect(self._set_text_family)
         self._hoverable(self.font_combo, "Font")
         h.addWidget(self.font_combo)
-        self.bold_btn = self._tool_button(w, "bold", "Bold", True, h)
-        self.bold_btn.setIconSize(QSize(16, 16))
-        self.bold_btn.setChecked(self.text_bold)
-        self.bold_btn.clicked.connect(lambda checked: self._set_text_bold(checked))
+        self.weight_combo = FontCombo(92, w)
+        self.weight_combo.currentIndexChanged.connect(self._weight_picked)
+        self._hoverable(self.weight_combo, "Weight")
+        h.addWidget(self.weight_combo)
+        self._sync_font_widgets()
         self.align_btns = {}
         for align in C.TEXT_ALIGNS:
             b = self._tool_button(w, f"align_{align}", f"Align {align}", True, h)
@@ -1236,7 +1232,7 @@ class Overlay(QWidget):
 
     def _text_style_changed(self, what=None):
         te = self._text_edit
-        style = TextStyle(self.text_family, self.text_bold, self.text_align)
+        style = TextStyle(self.text_family, self.text_weight, self.text_align)
         size = self.text_size / self._view_scale()
         if te is not None:
             te.font = style
@@ -1253,8 +1249,34 @@ class Overlay(QWidget):
         self._save_settings()
 
     def _set_text_family(self, family):
-        self.text_family = family
+        self.text_family = text_fonts.family(family)
+        # Keep the weight where the new family has it, else the nearest.
+        self.text_weight = text_fonts.weight(self.text_family, self.text_weight)
+        self._sync_font_widgets()
         self._text_style_changed("family")
+
+    def _sync_font_widgets(self):
+        """Point the font and weight pickers at text_family and text_weight,
+        listing only the weights bundled for that family."""
+        family, weight = self.text_family, self.text_weight
+        for combo in (self.font_combo, self.weight_combo):
+            combo.blockSignals(True)
+        self.font_combo.setCurrentText(family)
+        self.font_combo.show_face(family, text_fonts.DEFAULT_WEIGHT)
+        self.weight_combo.clear()
+        weights = text_fonts.WEIGHTS[family]
+        for w in weights:
+            self.weight_combo.add_face(text_fonts.WEIGHT_NAMES[w], family, w, w)
+        self.weight_combo.setCurrentIndex(weights.index(weight))
+        self.weight_combo.setEnabled(len(weights) > 1)
+        self.weight_combo.show_face(family, weight)
+        for combo in (self.font_combo, self.weight_combo):
+            combo.blockSignals(False)
+
+    def _weight_picked(self, index):
+        weight = self.weight_combo.itemData(index)
+        if weight is not None:
+            self._set_text_weight(weight)
 
     def _set_text_size(self, value):
         self.text_size = int(value)
@@ -1267,10 +1289,10 @@ class Overlay(QWidget):
             widget.setValue(self.text_size)
             widget.blockSignals(False)
 
-    def _set_text_bold(self, bold):
-        self.text_bold = bool(bold)
-        self.bold_btn.setChecked(self.text_bold)
-        self._text_style_changed("bold")
+    def _set_text_weight(self, weight):
+        self.text_weight = text_fonts.weight(self.text_family, weight)
+        self._sync_font_widgets()
+        self._text_style_changed("weight")
 
     def _set_text_align(self, align):
         self.text_align = align
@@ -1366,7 +1388,7 @@ class Overlay(QWidget):
         if self.pass_through or not self._in_drawable(pos):
             return True
         stroke = Stroke(self.color, self.text_size / self._view_scale(), self.opacity, shape="text")
-        stroke.font = TextStyle(self.text_family, self.text_bold, self.text_align)
+        stroke.font = TextStyle(self.text_family, self.text_weight, self.text_align)
         stroke.points = [(QPointF(pos), brush.SHAPE_PRESSURE)]
         self._begin_text(stroke)
         return True
@@ -1515,20 +1537,17 @@ class Overlay(QWidget):
     def _show_text_style(self, stroke):
         """Point the text bar at a selected text, without editing it."""
         self.text_family = stroke.font.family
-        self.text_bold = stroke.font.bold
+        self.text_weight = stroke.font.weight
         self.text_align = stroke.font.align
         self.text_size = int(max(C.MIN_TEXT_SIZE, min(C.MAX_TEXT_SIZE, round(stroke.size * self._view_scale()))))
-        for widget in (self.font_combo, self.text_size_slider, self.text_size_label, self.bold_btn,
-                       *self.align_btns.values()):
+        self._sync_font_widgets()
+        for widget in (self.text_size_slider, self.text_size_label, *self.align_btns.values()):
             widget.blockSignals(True)
-        self.font_combo.setCurrentText(self.text_family)
         self.text_size_slider.setValue(self.text_size)
         self.text_size_label.setValue(self.text_size)
-        self.bold_btn.setChecked(self.text_bold)
         for a, btn in self.align_btns.items():
             btn.setChecked(a == self.text_align)
-        for widget in (self.font_combo, self.text_size_slider, self.text_size_label, self.bold_btn,
-                       *self.align_btns.values()):
+        for widget in (self.text_size_slider, self.text_size_label, *self.align_btns.values()):
             widget.blockSignals(False)
 
     def _modify_selection(self, fn, merge_key=None):
@@ -1657,7 +1676,7 @@ class Overlay(QWidget):
             return
         pos = self.cursor_pos or self._to_doc(QPointF(self.width() / 2, self.height() / 2))
         stroke = Stroke(self.color, self.text_size / self._view_scale(), self.opacity, shape="text")
-        stroke.font = TextStyle(self.text_family, self.text_bold, self.text_align)
+        stroke.font = TextStyle(self.text_family, self.text_weight, self.text_align)
         stroke.points = [(QPointF(pos), brush.SHAPE_PRESSURE)]
         stroke.text = text
         self._add_annotation(stroke)
@@ -1756,7 +1775,7 @@ class Overlay(QWidget):
             margin_opacity=self.margin_opacity,
             text_family=self.text_family,
             text_size=self.text_size,
-            text_bold=self.text_bold,
+            text_weight=self.text_weight,
             text_align=self.text_align,
             eraser_size=self.eraser_size,
             brush_preset=self.brush_preset,

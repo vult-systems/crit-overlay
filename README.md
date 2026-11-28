@@ -59,4 +59,4 @@ All shortcuts, monitor behavior, capture and margin details, and command-line op
 
 MIT. See [LICENSE](LICENSE).
 
-Built with [Qt for Python](https://doc.qt.io/qtforpython/) (PySide6, LGPLv3) and packaged with [PyInstaller](https://pyinstaller.org/). The prototype also bundles [libmypaint](https://github.com/mypaint/libmypaint) (ISC), [json-c](https://github.com/json-c/json-c) (MIT), [mypaint-brushes](https://github.com/mypaint/mypaint-brushes) (CC0), [Lucide](https://lucide.dev) icons (ISC), and IBM Plex Sans, IBM Plex Mono, Inter and Caveat fonts (SIL Open Font License); each license ships alongside it.
+Built with [Qt for Python](https://doc.qt.io/qtforpython/) (PySide6, LGPLv3) and packaged with [PyInstaller](https://pyinstaller.org/). The prototype also bundles [libmypaint](https://github.com/mypaint/libmypaint) (ISC), [json-c](https://github.com/json-c/json-c) (MIT), [mypaint-brushes](https://github.com/mypaint/mypaint-brushes) (CC0), [Lucide](https://lucide.dev) icons (ISC), IBM Plex Sans, IBM Plex Mono, Barlow Condensed, Kalam and Architects Daughter fonts (SIL Open Font License 1.1) and Permanent Marker (Apache 2.0); each license ships alongside it.

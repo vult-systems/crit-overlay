@@ -82,7 +82,7 @@ QT_EXCLUDES = [
     "_tkinter",
 ]
 
-# Fonts for the text tool, with their licenses (SIL OFL 1.1).
+# Fonts for the text tool, with their licenses (SIL OFL 1.1; Apache 2.0 for Permanent Marker).
 datas = [(str(root / "crit_overlay" / "fonts"), "crit_overlay/fonts"),
          (str(root / "crit_overlay" / "lucide"), "crit_overlay/lucide")]
 # The brush engine, staged by third_party/libmypaint/build_libmypaint.py

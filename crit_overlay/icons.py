@@ -281,21 +281,6 @@ def text_glyph(painter, color, size):
     painter.drawLine(QPointF(size * 0.50, size * 0.24), QPointF(size * 0.50, size * 0.80))
 
 
-def bold_glyph(painter, color, size):
-    painter.setPen(_stroke_pen(color, size * 0.13))
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    path = QPainterPath()
-    path.moveTo(size * 0.34, size * 0.20)
-    path.lineTo(size * 0.34, size * 0.80)
-    path.lineTo(size * 0.58, size * 0.80)
-    path.cubicTo(size * 0.76, size * 0.80, size * 0.76, size * 0.50, size * 0.56, size * 0.50)
-    path.lineTo(size * 0.34, size * 0.50)
-    path.moveTo(size * 0.56, size * 0.50)
-    path.cubicTo(size * 0.72, size * 0.50, size * 0.72, size * 0.20, size * 0.54, size * 0.20)
-    path.lineTo(size * 0.34, size * 0.20)
-    painter.drawPath(path)
-
-
 def _align_glyph(painter, color, size, align):
     painter.setPen(_stroke_pen(color, size * 0.08))
     for i, frac in enumerate((0.60, 0.40, 0.60, 0.32)):
@@ -336,7 +321,6 @@ def select_glyph(painter, color, size):
 _GLYPHS = {
     "select": select_glyph,
     "text": text_glyph,
-    "bold": bold_glyph,
     "align_left": align_left_glyph,
     "align_center": align_center_glyph,
     "align_right": align_right_glyph,
@@ -370,7 +354,7 @@ LUCIDE = {
     "select": "mouse-pointer-2", "brush": "brush", "eraser": "eraser", "text": "type",
     "rect": "square", "ellipse": "circle", "line": "slash", "arrow": "move-up-right",
     "eyedropper": "pipette", "undo": "undo-2", "redo": "redo-2", "more": "ellipsis",
-    "bold": "bold", "align_left": "align-left", "align_center": "align-center", "align_right": "align-right",
+    "align_left": "align-left", "align_center": "align-center", "align_right": "align-right",
     "snapshot": "camera", "pass_through": "mouse-pointer-click", "hide_ui": "eye-off", "monitor": "monitor",
     "region": "scan", "margin": "sliders-horizontal", "folder": "folder-open", "clear": "trash-2",
     "exit": "x", "hide": "chevron-down", "settings": "settings",

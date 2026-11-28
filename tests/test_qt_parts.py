@@ -110,7 +110,7 @@ class MigrationTests(unittest.TestCase):
             "margin_enabled": C.DEFAULT_MARGIN_ENABLED, "margin_size": C.DEFAULT_MARGIN_SIZE,
             "margin_color": C.DEFAULT_MARGIN_COLOR, "margin_opacity": C.DEFAULT_MARGIN_OPACITY,
             # Text tool prototype: absent from old files, so defaults.
-            "text_family": "IBM Plex Sans", "text_size": C.DEFAULT_TEXT_SIZE, "text_bold": False,
+            "text_family": "IBM Plex Sans", "text_size": C.DEFAULT_TEXT_SIZE, "text_weight": 400,
             "text_align": "left",
             # Brush engine prototype: also new, so defaults.
             "brush_preset": brushes.DEFAULT_PRESET, "eraser_size": C.DEFAULT_ERASER_SIZE,

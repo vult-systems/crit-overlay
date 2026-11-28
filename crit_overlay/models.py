@@ -45,7 +45,7 @@ class Stroke:
         dup.text = self.text
         dup.box_width = self.box_width
         if self.font is not None:
-            dup.font = TextStyle(self.font.family, self.font.bold, self.font.align)
+            dup.font = TextStyle(self.font.family, self.font.weight, self.font.align)
         dup.brush = self.brush
         dup.dtimes = None if self.dtimes is None else list(self.dtimes)
         dup.tilts = None if self.tilts is None else list(self.tilts)
@@ -54,11 +54,13 @@ class Stroke:
 
 
 class TextStyle:
-    __slots__ = ("family", "bold", "align")
+    """family, weight (a bundled CSS weight, see text_fonts.WEIGHTS) and
+    alignment of a text annotation."""
+    __slots__ = ("family", "weight", "align")
 
-    def __init__(self, family, bold=False, align="left"):
+    def __init__(self, family, weight=400, align="left"):
         self.family = family
-        self.bold = bool(bold)
+        self.weight = int(weight)
         self.align = align
 
 

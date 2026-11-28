@@ -13,7 +13,7 @@ import weakref
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QValidator
-from PySide6.QtWidgets import (QAbstractSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QFrame, QListView, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from . import constants as C
@@ -443,3 +443,41 @@ class ToolbarGrip(QWidget):
         self._grab = None
         self._on_reset()
         e.accept()
+
+
+def face(family, weight=400, px=13):
+    """A QFont for one bundled face at a pixel size."""
+    font = QFont(family)
+    font.setPixelSize(px)
+    font.setWeight(QFont.Weight(int(weight)))
+    return font
+
+
+class FontCombo(QComboBox):
+    """A compact font or weight picker whose entries are drawn in their own
+    face. The closed box shows the current face too."""
+
+    ROW_PX = 15
+
+    def __init__(self, width, parent=None):
+        super().__init__(parent)
+        self.setObjectName("FontPick")
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFixedWidth(width)
+        self.setView(QListView(self))
+        self.setMaxVisibleItems(10)
+
+    def showPopup(self):
+        # The list is as wide as its widest name, not the compact box.
+        view = self.view()
+        view.setMinimumWidth(max(self.width(), view.sizeHintForColumn(0) + 32))
+        super().showPopup()
+
+    def add_face(self, label, family, weight, data=None):
+        self.addItem(label, data)
+        self.setItemData(self.count() - 1, face(family, weight, self.ROW_PX), Qt.ItemDataRole.FontRole)
+
+    def show_face(self, family, weight):
+        """Draw the closed box in `family` at `weight`. A widget's own style
+        sheet wins over the toolbar's font rule."""
+        self.setStyleSheet(f'QComboBox#FontPick {{ font-family: "{family}"; font-size: 13px; font-weight: {int(weight)}; }}')
