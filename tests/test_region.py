@@ -411,7 +411,7 @@ class OverlayRegionTests(OverlayCase):
         strip = o.canvas_strip
         self.assertFalse(strip.isHidden(), "margin controls show with an area")
         self.assertTrue(strip.toggle.isChecked())
-        self.assertEqual(strip.toggle.text(), "Margin on")
+        self.assertIn("on/off", strip.toggle.toolTip(), "an icon toggle, explained by its tip")
         strip.size_field.setValue(90)
         self.assertEqual((o.margin_size, strip.size_field.text()), (90, "90px"))
         o.set_margin_color("#123456")
@@ -451,7 +451,6 @@ class MarginVisibilityTests(OverlayCase):
             adjust(popup)
             self.assertTrue(self.o.margin_enabled)
             self.assertTrue(popup.toggle.isChecked())
-            self.assertEqual(popup.toggle.text(), "Margin on")
             self.assertGreater(self.painted(390, 600)[3], 1, "margin visible outside the region")
 
     def test_reported_flow_margin_visible_and_in_screenshot(self):
@@ -527,16 +526,16 @@ class MarginVisibilityTests(OverlayCase):
         o.set_region(QRect(400, 400, 600, 400))
         self.assertFalse(o.canvas_strip.margin_row.isHidden())
 
-    def test_toggle_label_tracks_state(self):
+    def test_toggle_tracks_state(self):
         self.region_only()
         popup = self.open_popup()
-        self.assertEqual(popup.toggle.text(), "Margin off")
+        self.assertFalse(popup.toggle.isChecked())
         popup.toggle.click()
         self.assertTrue(self.o.margin_enabled)
-        self.assertEqual(popup.toggle.text(), "Margin on")
+        self.assertTrue(popup.toggle.isChecked())
         popup.toggle.click()
         self.assertFalse(self.o.margin_enabled)
-        self.assertEqual(popup.toggle.text(), "Margin off")
+        self.assertFalse(popup.toggle.isChecked())
 
     def test_margin_changes_repaint_immediately(self):
         o = self.o

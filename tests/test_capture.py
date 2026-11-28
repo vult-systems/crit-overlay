@@ -200,14 +200,17 @@ class CaptureTests(CaptureCase):
         self.assertAlmostEqual(after.y() - before.y(), 50, delta=1)
         self.assertEqual(len(o.history), 1, "panning drew nothing")
 
-    def test_margin_change_recenters(self):
+    def test_margin_change_keeps_the_image_still(self):
+        # Like dragging an edge handle: only the margin's edge moves. Ctrl+0
+        # fits the whole canvas again.
         self.capture(QRect(50, 60, 400, 300))
         o = self.o
         o.capture.offset = QPointF(10, 10)
         o.set_margin_size(80)
+        self.assertEqual(o.capture.offset, QPointF(10, 10))
+        o.frame_capture()
         center = o.capture.to_view(QPointF(200, 150))
         self.assertAlmostEqual(center.x(), 960, delta=1)
-        self.assertAlmostEqual(center.y(), self.fit_center_y(1200), delta=1)
 
     def test_margin_corners_have_no_seams(self):
         self.capture(QRect(50, 60, 400, 300))

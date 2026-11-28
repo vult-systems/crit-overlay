@@ -241,6 +241,7 @@ class Overlay(QWidget):
         # pointer is near the margin's outer edge; a drag moves one side.
         self._margin_drag = None   # {"side", "start", "orig"} while dragging
         self._margin_hover = False
+        self._margin_hover_side = None  # the handle under the pointer
         self._hud_hover = False
         self._margin_color_popup = None
         # Set by app.py when there is a tray icon to come back from. Without
@@ -779,8 +780,10 @@ class Overlay(QWidget):
                 outside = r.adjusted(-reach, -reach, reach, reach).contains(pos)
                 inside = r.adjusted(reach, reach, -reach, -reach).contains(pos)
                 near = outside and not inside
-            if near != self._margin_hover:
+            side = self._margin_handle_at(pos) if near else None
+            if near != self._margin_hover or side != self._margin_hover_side:
                 self._margin_hover = near
+                self._margin_hover_side = side
                 self.update()
             return False
         if kind == "press":
@@ -820,6 +823,7 @@ class Overlay(QWidget):
         # The stroke layer covers the image plus margin: rebuild it for the
         # new extent. The view (and so the image) stays where it is.
         self._rebuild_canvas()
+        self._place_chrome()
         self._sync_canvas_strip()
         self._save_settings()
         self.update()
@@ -842,9 +846,15 @@ class Overlay(QWidget):
             painter.setPen(QPen(QColor(77, 171, 247), 1.5))
             painter.setBrush(QColor(77, 171, 247) if on else QColor(255, 255, 255))
             painter.drawRoundedRect(rect, r, r)
+        # The width of the side being dragged, or of the handle under the
+        # pointer.
         if drag is not None:
             value = self.margins[C.MARGIN_SIDES.index(drag["side"])]
             self._paint_readout(painter, drag["pos"], f"{value}px")
+        elif self._margin_hover_side is not None:
+            rect = self._margin_handle_rects()[self._margin_hover_side]
+            value = self.margins[C.MARGIN_SIDES.index(self._margin_hover_side)]
+            self._paint_readout(painter, rect.center(), f"{value}px")
         painter.restore()
 
     def reset_margin(self):
@@ -3100,12 +3110,13 @@ class Overlay(QWidget):
         # per event-loop pass. Fills and the clip only; the canvas is
         # untouched.
         if self.capture is not None:
-            # Thickness changes the canvas extent: rebuild it and recenter.
-            # Color and opacity are fills only.
+            # Thickness changes the canvas extent: rebuild the stroke layer
+            # for it. The image stays where it is, as when dragging an edge
+            # handle (Ctrl+0 fits the whole canvas again). Color and opacity
+            # are fills only.
             if before != self._doc_outer():
                 self._rebuild_canvas()
-                self._fit_capture()
-                self._place_chrome()
+                self._place_chrome()  # the toolbar stays docked above the new edge
             self.update()
         elif self.region is not None:
             self.update(before.united(self.drawable_rect()).adjusted(-2, -2, 2, 2))
@@ -3150,7 +3161,8 @@ class Overlay(QWidget):
             self._end_stroke()
         self._panning = None
         self._space_held = False
-        for popup in (self._color_popup, self._margin_color_popup):
+        for popup in (self._color_popup, self._margin_color_popup, self.canvas_strip.dims_popup,
+                      self.canvas_strip.backdrop_menu):
             if popup is not None and popup.isVisible():
                 popup.close()
         self._pass_through_badge.hide()
@@ -4507,7 +4519,8 @@ class Overlay(QWidget):
             self._hover_tip_timer.stop()
             self.hover_tip.hide()
             self._pass_through_badge.hide()
-            for popup in (self._color_popup, self._margin_color_popup):
+            for popup in (self._color_popup, self._margin_color_popup, self.canvas_strip.dims_popup,
+                          self.canvas_strip.backdrop_menu):
                 if popup is not None and popup.isVisible():
                     popup.close()
             saved_cursor = self.cursor_pos

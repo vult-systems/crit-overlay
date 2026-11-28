@@ -133,6 +133,8 @@ class ScrubField(QWidget):
         self._press = None
         self._scrubbing = False
         self._hover = False
+        # Flat: no box until hovered or scrubbed (the Canvas HUD).
+        self.flat = False
         self.setFixedSize(width, 30)
         self.setCursor(Qt.CursorShape.SizeHorCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -255,9 +257,11 @@ class ScrubField(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QColor(255, 255, 255, 46 if (self._hover or self._scrubbing) else 26))
-        p.setBrush(QColor(255, 255, 255, 34 if (self._hover or self._scrubbing) else 20))
-        p.drawRoundedRect(r, 7, 7)
+        active = self._hover or self._scrubbing
+        if active or not self.flat:
+            p.setPen(QColor(255, 255, 255, 46 if active else 26))
+            p.setBrush(QColor(255, 255, 255, 34 if active else 20))
+            p.drawRoundedRect(r, 7, 7)
         p.setPen(Qt.PenStyle.NoPen)
         # A hairline showing where the value sits in its range.
         span = max(1, self.slider.maximum() - self.slider.minimum())

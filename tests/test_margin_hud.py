@@ -131,5 +131,59 @@ class MarginHudTests(CaptureCase):
         self.assertIn("#aa5500", o.recent_colors)
 
 
+    def test_hud_is_one_row_of_flat_icon_controls(self):
+        hud = self.o.canvas_strip
+        self.assertEqual(hud.height(), hud.HEIGHT)
+        self.assertEqual(hud.margin_row.y(), hud.backdrop_row.y(), "margin and backdrop side by side")
+        self.assertFalse(hud.sep.isHidden(), "a separator between the groups")
+        for b in (hud.toggle, hud.link_btn, hud.dims_btn, hud.color_btn, hud.backdrop_btn):
+            self.assertTrue(b.toolTip(), "icons explain themselves")
+            self.assertEqual(b.text(), "")
+        self.assertTrue(hud.opacity_field.flat and hud.backdrop_opacity_field.flat)
+        for f in (hud.size_field, *hud.side_fields.values()):
+            self.assertIs(f.window(), hud.dims_popup, "exact widths live in the ruler's panel")
+
+    def test_ruler_panel_has_exact_widths_and_reset(self):
+        o = self.o
+        hud = o.canvas_strip
+        image_at = o.capture.to_view(QPointF(0, 0))
+        hud.dims_btn.click()
+        self.addCleanup(hud.dims_popup.close)
+        self.assertFalse(hud.size_field.isHidden(), "linked: one width")
+        self.assertTrue(hud.sides_box.isHidden())
+        hud.size_field.setValue(90)
+        self.assertEqual(o.margins, [90] * 4)
+        self.assertEqual(o.capture.to_view(QPointF(0, 0)), image_at, "numbers keep the image still too")
+        hud.link_btn.click()
+        hud.sync_dims()
+        self.assertTrue(hud.size_field.isHidden())
+        hud.side_fields["right"].setValue(200)
+        self.assertEqual(o.margins, [90, 200, 90, 90])
+        self.assertTrue(hud.reset_btn.isEnabled())
+        hud.reset_btn.click()
+        self.assertEqual((o.margins, o.margin_linked), ([C.DEFAULT_MARGIN_SIZE] * 4, True))
+
+    def test_backdrop_is_one_button_with_a_mode_menu(self):
+        o = self.o
+        hud = o.canvas_strip
+        hud.backdrop_btn.click()
+        self.assertTrue(hud.backdrop_menu.isVisible())
+        hud.backdrop_btns["white"].click()
+        self.assertEqual(o.backdrop, "white")
+        self.assertFalse(hud.backdrop_menu.isVisible())
+        self.assertIn("White", hud.backdrop_btn.toolTip())
+        self.assertTrue(hud.backdrop_opacity_field.isEnabled())
+        hud.backdrop_btns[None].click()
+        self.assertFalse(hud.backdrop_opacity_field.isEnabled(), "no strength to set when off")
+
+    def test_hovering_a_handle_shows_its_width(self):
+        o = self.o
+        o.set_margin_linked(False)
+        o.set_margin_side("left", 75)
+        self.handle("left")
+        self.assertEqual(o._margin_hover_side, "left")
+        self.assertTrue(o._margin_handles_shown())
+
+
 if __name__ == "__main__":
     unittest.main()

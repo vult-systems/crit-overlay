@@ -360,6 +360,7 @@ LUCIDE = {
     "exit": "x", "hide": "chevron-down", "settings": "settings",
     "chevron_down": "chevron-down", "chevron_right": "chevron-right",
     "fit": "minimize-2", "actual": "zoom-in", "link": "link-2", "unlink": "unlink-2",
+    "margin_band": "square-dashed", "ruler": "ruler",
 }
 LUCIDE_STROKE = 1.75  # a touch lighter than Lucide's 2, for 20 px on a dark bar
 _svg_cache = {}
