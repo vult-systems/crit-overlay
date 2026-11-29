@@ -31,6 +31,8 @@ The [`exp/shape-tools`](https://github.com/vult-systems/crit-overlay/pull/32) pr
 - One floating toolbar with context properties, cursor-centered zoom and panning, and on-canvas brush size.
 - Capture buttons grouped on the toolbar: an area (R), the whole monitor (Shift+R) and save (F9). Shift+Delete clears all annotations (undoable), M toggles the margin and Shift+B cycles the backdrop. The eyedropper is gone; the color picker covers it.
 - A Canvas HUD under the capture for the margin (edge handles, per-side widths, any color) and the backdrop.
+- Critique tools (K): numbered markers, spotlights that dim the rest of the image, and magnified detail callouts, all editable with the Select tool.
+- Composition guides (G: grid, thirds, golden ratio and spiral, center lines, diagonals) and non-destructive image analysis (grayscale with Shift+G, value groups, saturation, squint, exposure, contrast, mirror with Shift+H; hold O for the original) in the Canvas HUD. Both stay on screen unless included in the export.
 
 ## Keyboard shortcuts
 

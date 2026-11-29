@@ -97,7 +97,7 @@ class PolishTests(CaptureCase):
         o.show()
         self.addCleanup(o.hide)
         widths, rest = {}, set()
-        for mode in ("brush", "eraser", "rect", "line", "text", "select"):
+        for mode in ("brush", "eraser", "rect", "line", "text", "select", "marker", "spotlight", "callout"):
             o._set_mode(mode)
             APP.processEvents()
             widths[mode] = o.panel.width()

@@ -49,13 +49,40 @@ def rotatable(stroke):
     return stroke is not None and stroke.shape in brush.ROTATABLE
 
 
+FILLED = ("marker", "spotlight", "callout")  # hit anywhere inside, not only on the outline
+
+
 def hit(stroke, pos, tolerance):
     pos = to_local(stroke, pos)
+    if stroke.shape == "callout":
+        return callout_part_at(stroke, pos, tolerance) is not None
+    if stroke.shape in FILLED:
+        return _filled_hit(brush.shape_path(stroke), pos, tolerance)
     if stroke.shape == "text":
         return brush.text_rect(stroke).adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos)
     stroker = QPainterPathStroker()
     stroker.setWidth(brush.shape_width(stroke.size) + 2 * tolerance)
     return stroker.createStroke(brush.shape_path(stroke)).contains(pos)
+
+
+def _filled_hit(path, pos, tolerance):
+    if path.contains(pos):
+        return True
+    stroker = QPainterPathStroker()
+    stroker.setWidth(2 * tolerance)
+    return stroker.createStroke(path).contains(pos)
+
+
+def callout_part_at(stroke, pos, tolerance):
+    """"dest" (the magnified view), "source" (the region it shows) or
+    None. The destination wins where they overlap: it is drawn on top."""
+    dest = stroke.extra.get("dest")
+    if dest is not None and dest.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos):
+        return "dest"
+    src = brush.callout_source_rect(stroke)
+    if src.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos):
+        return "source"
+    return None
 
 
 def topmost_hit(strokes, pos, tolerance):
@@ -74,6 +101,16 @@ def handles(stroke, rotate_distance=None):
     direction."""
     if stroke.shape in ("line", "arrow"):
         return {"p0": stroke.points[0][0], "p1": stroke.points[-1][0]}
+    if stroke.shape == "callout":
+        # The destination's corners size it; the source's corner sets the
+        # magnification.
+        d = stroke.extra.get("dest") or brush.callout_source_rect(stroke)
+        src = brush.callout_source_rect(stroke)
+        return {"tl": d.topLeft(), "tr": d.topRight(), "bl": d.bottomLeft(), "br": d.bottomRight(),
+                "src": src.bottomRight()}
+    if stroke.shape == "marker":
+        r = brush.local_rect(stroke)
+        return {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight()}
     r = brush.local_rect(stroke)
     c = r.center()
     out = {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight(),
@@ -125,10 +162,45 @@ def _transform_erasures(dup, m):
     return dup
 
 
-def translated(stroke, dx, dy):
+def translated(stroke, dx, dy, part=None):
+    """A copy moved by (dx, dy). For a callout, part "dest" or "source"
+    moves only that piece (the magnified view, or the region it shows)."""
     dup = stroke.copy()
+    if stroke.shape == "callout" and part == "dest":
+        dup.extra["dest"] = dup.extra["dest"].translated(dx, dy)
+        return dup
     dup.points = [(QPointF(p.x() + dx, p.y() + dy), pr) for p, pr in dup.points]
+    if stroke.shape == "callout" and part is None and dup.extra.get("dest") is not None:
+        dup.extra["dest"] = dup.extra["dest"].translated(dx, dy)
+    if stroke.shape == "callout" and part == "source":
+        return dup
     return _transform_erasures(dup, QTransform.fromTranslate(dx, dy))
+
+
+MIN_MAG, MAX_MAG = 1.0, 12.0
+
+
+def _resized_callout(orig, handle, pos, constrain):
+    """Corners resize the destination about the opposite corner (Shift
+    keeps its proportions); the source handle sets the magnification."""
+    dup = orig.copy()
+    dest = QRectF(orig.extra["dest"])
+    if handle == "src":
+        c = orig.points[0][0]
+        half = max(abs(pos.x() - c.x()) / max(dest.width(), 1e-6), abs(pos.y() - c.y()) / max(dest.height(), 1e-6))
+        dup.extra["mag"] = max(MIN_MAG, min(MAX_MAG, 1.0 / max(2 * half, 1e-6)))
+        return dup
+    fx = dest.right() if "l" in handle else dest.left()
+    fy = dest.bottom() if "t" in handle else dest.top()
+    w, h = abs(pos.x() - fx), abs(pos.y() - fy)
+    if constrain and dest.width() > 1e-6 and dest.height() > 1e-6:
+        s = max(w / dest.width(), h / dest.height())
+        w, h = dest.width() * s, dest.height() * s
+    w, h = max(w, 8.0), max(h, 8.0)
+    left = fx - w if "l" in handle else fx
+    top = fy - h if "t" in handle else fy
+    dup.extra["dest"] = QRectF(left, top, w, h)
+    return dup
 
 
 MIN_TEXT_SIZE = 2.0
@@ -198,6 +270,10 @@ def resized(orig, handle, pos, constrain=False, centered=False):
     A rotated annotation is resized in its own unrotated coordinates, then
     shifted so the point that should stay still (the opposite corner or
     edge, or the center) stays where it was on the canvas."""
+    if orig.shape == "callout":
+        return _resized_callout(orig, handle, pos, constrain)
+    if orig.shape == "marker":
+        constrain = True  # markers stay round (or square)
     before = brush.local_transform(orig)
     inverse, _ok = before.inverted()
     flat = orig.copy()

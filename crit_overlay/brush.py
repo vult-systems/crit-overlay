@@ -77,7 +77,7 @@ def constrain_end(shape, start, end):
     """Shift-constraint: squares and circles for rect/ellipse, 45-degree
     steps for line/arrow."""
     dx, dy = end.x() - start.x(), end.y() - start.y()
-    if shape in ("rect", "ellipse"):
+    if shape not in ("line", "arrow"):
         side = max(abs(dx), abs(dy))
         return QPointF(start.x() + math.copysign(side, dx or 1.0), start.y() + math.copysign(side, dy or 1.0))
     length = math.hypot(dx, dy)
@@ -88,6 +88,16 @@ def constrain_end(shape, start, end):
 
 def shape_path(stroke):
     """The shape's outline as a QPainterPath, in stroke coordinates."""
+    if stroke.shape == "callout":
+        path = QPainterPath()
+        if stroke.extra.get("dest") is not None:
+            path.addPath(_region_path(stroke.variant, stroke.extra["dest"]))
+        path.addPath(_region_path(stroke.variant, callout_source_rect(stroke)))
+        return path
+    if stroke.shape in ("marker", "spotlight"):
+        (a, _), (b, _) = stroke.points[0], stroke.points[-1]
+        kind = "ellipse" if stroke.variant in ("circle", "ellipse") else "rect"
+        return _region_path(kind, QRectF(a, b).normalized())
     (a, _), (b, _) = stroke.points[0], stroke.points[-1]
     path = QPainterPath()
     if stroke.shape == "rect":
@@ -111,7 +121,7 @@ def shape_path(stroke):
     return path
 
 
-ROTATABLE = ("rect", "ellipse", "text")
+ROTATABLE = ("rect", "ellipse", "text", "spotlight")
 
 
 def local_rect(stroke):
@@ -120,6 +130,8 @@ def local_rect(stroke):
         return text_rect(stroke)
     if stroke.shape in ("line", "arrow"):
         return shape_path(stroke).boundingRect()
+    if stroke.shape == "callout":
+        return callout_bounds(stroke)
     return QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
 
 
@@ -145,6 +157,9 @@ def local_transform(stroke):
 
 
 def shape_bounds(stroke, margin=3.0):
+    if stroke.shape == "callout":
+        pad = shape_width(stroke.size) + margin
+        return callout_bounds(stroke).adjusted(-pad, -pad, pad, pad).toAlignedRect()
     if stroke.shape == "text":
         margin = max(margin, text_margin(stroke))
         local = text_rect(stroke).adjusted(-margin, -margin, margin, margin)
@@ -164,7 +179,7 @@ def shape_is_degenerate(stroke, min_extent):
 def render_shape_layer(stroke, dpr=1.0):
     """Like render_stroke_layer, for a shape. Returns (pixmap, origin) or
     None."""
-    if not stroke.points or (stroke.shape != "text" and len(stroke.points) < 2):
+    if not stroke.points or (stroke.shape not in ("text", "callout") and len(stroke.points) < 2):
         return None
     bounds = shape_bounds(stroke)
     if bounds.width() <= 0 or bounds.height() <= 0:
@@ -180,6 +195,15 @@ def render_shape_layer(stroke, dpr=1.0):
         painter.setTransform(local_transform(stroke), True)
         if stroke.shape == "text":
             paint_text(painter, stroke, color)
+        elif stroke.shape == "marker":
+            paint_marker(painter, stroke, color)
+        elif stroke.shape == "spotlight":
+            if stroke.extra.get("edge", True):
+                painter.setPen(QPen(color, shape_width(stroke.size)))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(shape_path(stroke))
+        elif stroke.shape == "callout":
+            paint_callout(painter, stroke, color)
         else:
             painter.setPen(QPen(color, shape_width(stroke.size), Qt.PenStyle.SolidLine,
                                 Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
@@ -326,3 +350,158 @@ def paint_text(painter, stroke, color):
     ctx.palette.setColor(QPalette.ColorRole.Text, color)
     doc.documentLayout().draw(painter, ctx)
     painter.restore()
+
+
+# -- critique annotations ------------------------------------------------------
+#
+# Markers, spotlights and callouts are shapes like the others: they render
+# into the stroke layer through render_shape_layer, so they stack, select,
+# transform, undo and export the same way. A spotlight's dimming is not in
+# its layer: it is one mask over the image for every spotlight together
+# (spotlight_mask), drawn under the annotations. A callout samples the
+# captured image (set_callout_source), never the stroke layer or the
+# interface, so it can't magnify itself.
+
+_callout_source = None  # QImage of the capture as shown (analysis view), or None
+
+
+def set_callout_source(image):
+    global _callout_source
+    _callout_source = image
+
+
+def callout_source():
+    return _callout_source
+
+
+def _region_path(kind, rect):
+    path = QPainterPath()
+    if kind in ("ellipse", "circle"):
+        path.addEllipse(rect)
+    else:
+        path.addRect(rect)
+    return path
+
+
+def callout_source_rect(stroke):
+    """The region a callout magnifies: centered on its point, the
+    destination's size over the magnification."""
+    c = stroke.points[0][0]
+    dest = stroke.extra.get("dest")
+    mag = max(1.0, float(stroke.extra.get("mag", 2.0)))
+    if dest is None:  # still being drawn: two points
+        return QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
+    w, h = dest.width() / mag, dest.height() / mag
+    return QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
+
+
+def callout_bounds(stroke):
+    src = callout_source_rect(stroke)
+    dest = stroke.extra.get("dest")
+    return src.united(dest) if dest is not None else src
+
+
+def _support(kind, rect, nx, ny):
+    """The point of an ellipse or rect furthest along (nx, ny)."""
+    c = rect.center()
+    if kind in ("ellipse", "circle"):
+        rx, ry = rect.width() / 2, rect.height() / 2
+        k = math.hypot(nx * rx, ny * ry) or 1.0
+        return QPointF(c.x() + rx * rx * nx / k, c.y() + ry * ry * ny / k)
+    return QPointF(rect.right() if nx >= 0 else rect.left(), rect.bottom() if ny >= 0 else rect.top())
+
+
+def callout_lines(stroke):
+    """Two lines joining the source to the destination along their outer
+    sides, as a magnifier is usually drawn."""
+    src = callout_source_rect(stroke)
+    dest = stroke.extra.get("dest")
+    if dest is None:
+        return []
+    dx, dy = dest.center().x() - src.center().x(), dest.center().y() - src.center().y()
+    d = math.hypot(dx, dy)
+    if d < 1e-6 or src.intersects(dest):
+        return []
+    nx, ny = -dy / d, dx / d
+    kind = stroke.variant or "ellipse"
+    return [(_support(kind, src, sx * nx, sx * ny), _support(kind, dest, sx * nx, sx * ny)) for sx in (1, -1)]
+
+
+def paint_callout(painter, stroke, color):
+    kind = stroke.variant or "ellipse"
+    src = callout_source_rect(stroke)
+    dest = stroke.extra.get("dest")
+    pen = QPen(color, shape_width(stroke.size), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+               Qt.PenJoinStyle.RoundJoin)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    if dest is None:  # being drawn: the source region only
+        painter.setPen(pen)
+        painter.drawPath(_region_path(kind, src))
+        return
+    if stroke.extra.get("lines", True):
+        thin = QPen(pen)
+        thin.setWidthF(max(1.0, pen.widthF() * 0.6))
+        painter.setPen(thin)
+        for a, b in callout_lines(stroke):
+            painter.drawLine(a, b)
+    painter.setPen(pen)
+    painter.drawPath(_region_path(kind, src))
+    image = _callout_source
+    painter.save()
+    painter.setClipPath(_region_path(kind, dest), Qt.ClipOperation.IntersectClip)
+    painter.fillRect(dest, QColor(24, 24, 27))
+    if image is not None and not image.isNull():
+        d = image.devicePixelRatio() or 1.0
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawImage(dest, image, QRectF(src.x() * d, src.y() * d, src.width() * d, src.height() * d))
+    painter.restore()
+    painter.setPen(pen)
+    painter.drawPath(_region_path(kind, dest))
+
+
+def marker_text_color(stroke):
+    mode = stroke.extra.get("text", "auto")
+    if mode == "light":
+        return QColor(255, 255, 255)
+    if mode == "dark":
+        return QColor(17, 17, 19)
+    c = QColor(stroke.color)
+    lum = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
+    return QColor(17, 17, 19) if lum > 0.55 else QColor(255, 255, 255)
+
+
+def paint_marker(painter, stroke, color):
+    rect = QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    if stroke.variant == "square":
+        r = rect.height() * 0.2
+        painter.drawRoundedRect(rect, r, r)
+    else:
+        painter.drawEllipse(rect)
+    text = stroke.text or ""
+    if not text:
+        return
+    font = QFont("IBM Plex Sans")
+    font.setWeight(QFont.Weight.Bold)
+    scale = {1: 0.58, 2: 0.5}.get(len(text), 0.38)
+    font.setPixelSize(max(1, round(rect.height() * scale)))
+    painter.setFont(font)
+    painter.setPen(marker_text_color(stroke))
+    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+
+def spotlight_mask(spotlights, area):
+    """(path, alpha): `area` minus every spotlight region (in their rotated
+    places), and how strongly to dim it (the strongest spotlight's)."""
+    holes = QPainterPath()
+    holes.setFillRule(Qt.FillRule.WindingFill)
+    strength = 0.0
+    for s in spotlights:
+        holes.addPath(local_transform(s).map(shape_path(s)))
+        strength = max(strength, float(s.extra.get("dim", 0.6)))
+    if strength <= 0.0:
+        return None, 0.0
+    outer = QPainterPath()
+    outer.addRect(QRectF(area))
+    return outer.subtracted(holes.simplified()), strength

@@ -167,10 +167,13 @@ def canvas_size(outer):
     return QSize(math.ceil(outer.width()), math.ceil(outer.height()))
 
 
-def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop_fill, source_image=None):
+def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop_fill, source_image=None,
+                   dim=(None, 0.0)):
     """The capture as saved by F9: margin (opaque), image, backdrop wash and
     strokes, at the image's own pixel density. No desktop content.
     `source_image` replaces the captured image (an analysis view), same size.
+    `dim` is a spotlight mask (path in document coordinates, strength),
+    drawn over the image and under the strokes.
 
     canvas: stroke layer whose top-left is at `canvas_origin` (document
     coordinates). margin_fill: QColor or None for no margin. backdrop_fill:
@@ -194,6 +197,14 @@ def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop
             painter.drawImage(QRectF(l, t, img_w, img_h), source, QRectF(0, 0, img_w, img_h))
         if backdrop_fill is not None:
             painter.fillRect(QRectF(l, t, img_w, img_h), backdrop_fill)
+        path, strength = dim
+        if path is not None and strength > 0:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.translate(l, t)
+            painter.scale(dpr, dpr)
+            painter.fillPath(path, QColor(0, 0, 0, int(round(strength * 255))))
+            painter.restore()
         if canvas is not None and not canvas.isNull():
             cdpr = canvas.devicePixelRatio() or 1.0
             x = l + canvas_origin.x() * dpr

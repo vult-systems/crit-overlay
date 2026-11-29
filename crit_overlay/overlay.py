@@ -53,13 +53,14 @@ from . import text_fonts
 from .brush_popup import BrushPopup
 from .color_popup import ColorPopup
 from .config import AppConfig
-from .models import SHAPES, History, Stroke, TextStyle
+from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
+from .critique_popup import CritiquePopup
 from .native_windows import set_click_through
 from .pass_through_badge import PassThroughBadge
 from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
-from .ui_widgets import (FontCombo, MenuRow, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
+from .ui_widgets import (FontCombo, MenuRow, ScrubField, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
                          size_field)
 from .color_popup import swatch_icon
 from . import brush_preview
@@ -138,6 +139,19 @@ class Overlay(QWidget):
         self.mode = "brush"
         # The shape the toolbar's shape button selects (see _set_mode).
         self._last_shape = "rect"
+        # Critique tools (session settings; see models.CRITIQUE).
+        self._last_critique = "marker"
+        self._critique_popup = None
+        self.marker_style = "circle"     # or "square"
+        self.marker_size = 28            # on-screen px, like the brush
+        self.marker_next = 1             # the number the next marker gets
+        self.marker_text = "auto"        # number color: auto, light, dark
+        self.spot_shape = "ellipse"      # or "rect"
+        self.spot_dim = 0.6
+        self.spot_edge = True
+        self.callout_shape = "ellipse"   # or "rect"
+        self.callout_mag = 2.0
+        self.callout_lines = True
         self._shape_popup = None
         # Unconstrained drag end of the shape being drawn, so pressing or
         # releasing Shift mid-drag can re-apply the constraint.
@@ -1080,6 +1094,9 @@ class Overlay(QWidget):
         self.eraser_btn = tool("eraser", "Eraser (E). Click again for hard or soft", True)
         self.shape_btn = tool(self._last_shape, "Shapes (U cycles). Click again to choose", True)
         self.text_btn = tool("text", "Text (T). Ctrl+Enter commits, Esc cancels", True)
+        self.critique_btn = tool(self._last_critique, "Critique: numbered markers, spotlight, detail callout "
+                                 "(K cycles). Click again to choose", True)
+        self.critique_btn.clicked.connect(self._on_critique_button)
         self.select_btn.clicked.connect(lambda: self._set_mode("select"))
         self.brush_btn.clicked.connect(self._on_brush_button)
         self.eraser_btn.clicked.connect(self._on_eraser_button)
@@ -1129,6 +1146,12 @@ class Overlay(QWidget):
         "select_text": ("text", "text_size", "rotation", "opacity", "color"),
         "select_shape": ("size", "rotation", "opacity", "color"),
         "select_line": ("size", "opacity", "color"),
+        "marker": ("critique_type", "marker_opts", "marker_size", "opacity", "color"),
+        "spotlight": ("critique_type", "spot_opts", "color"),
+        "callout": ("critique_type", "callout_opts", "color"),
+        "select_marker": ("marker_opts", "marker_size", "opacity", "color"),
+        "select_spotlight": ("spot_opts", "size", "rotation", "color"),
+        "select_callout": ("callout_opts", "size", "color"),
         "select_none": ("hint",),
     }
     _HINTS = {
@@ -1186,6 +1209,87 @@ class Overlay(QWidget):
             b.setIconSize(QSize(18, 18))
             b.clicked.connect(lambda checked=False, s=shape: self._set_mode(s))
             self.shape_type_btns[shape] = b
+
+        w, h = section("critique_type")
+        self.critique_type_btns = {}
+        for tool, tip in (("marker", "Numbered marker"), ("spotlight", "Spotlight"), ("callout", "Detail callout")):
+            b = self._tool_button(w, tool, f"{tip} (K cycles)", True, h)
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(lambda checked=False, t=tool: self._set_mode(t))
+            self.critique_type_btns[tool] = b
+
+        w, h = section("marker_opts")
+        self.marker_style_btns = {}
+        for style, icon, tip in (("circle", "ellipse", "Round marker"), ("square", "rect", "Square marker")):
+            b = self._tool_button(w, icon, tip, True, h)
+            b.setIconSize(QSize(16, 16))
+            b.clicked.connect(lambda checked=False, st=style: self._set_marker_style(st))
+            self.marker_style_btns[style] = b
+        self.marker_number = ScrubField("Next", 1, 999, lambda v: int(round(v)), lambda p: int(p),
+                                        lambda v: f"{int(round(v))}", lambda t: int(t) if t.strip().isdigit() else None,
+                                        lambda v, st: int(round(v)) + st, "Marker number: drag, scroll or click",
+                                        w, width=76, title="Marker number", reset_label="Restart at 1 (Shift+N)")
+        self.marker_number.valueChanged.connect(self._set_marker_next)
+        self.marker_number.resetRequested.connect(self.restart_numbering)
+        h.addWidget(self.marker_number)
+        self.marker_text_btn = QToolButton(w)
+        self.marker_text_btn.setObjectName("Seg")
+        self.marker_text_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.marker_text_btn.setFixedWidth(34)
+        self.marker_text_btn.clicked.connect(self._cycle_marker_text)
+        self._hoverable(self.marker_text_btn, "Number color: auto (click to change)")
+        h.addWidget(self.marker_text_btn)
+
+        w, h = section("marker_size")
+        self.marker_size_field = px_field("Size", 12, 160, "Marker size: drag, scroll or click", w)
+        self.marker_size_field.setValue(self.marker_size, emit=False)
+        self.marker_size_field.valueChanged.connect(self._set_marker_size)
+        h.addWidget(self.marker_size_field)
+
+        w, h = section("spot_opts")
+        self.spot_shape_btns = {}
+        for shape, tip in (("ellipse", "Round spotlight"), ("rect", "Rectangular spotlight")):
+            b = self._tool_button(w, shape, tip, True, h)
+            b.setIconSize(QSize(16, 16))
+            b.clicked.connect(lambda checked=False, sh=shape: self._set_spot(shape=sh))
+            self.spot_shape_btns[shape] = b
+        self.spot_dim_field = percent_field("Dim", 10, 95, "How dark the rest of the image gets", w)
+        self.spot_dim_field.setFixedWidth(96)
+        self.spot_dim_field.valueChanged.connect(lambda v: self._set_spot(dim=v / 100.0))
+        h.addWidget(self.spot_dim_field)
+        self.spot_edge_btn = QToolButton(w)
+        self.spot_edge_btn.setObjectName("Seg")
+        self.spot_edge_btn.setText("Edge")
+        self.spot_edge_btn.setCheckable(True)
+        self.spot_edge_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.spot_edge_btn.clicked.connect(lambda checked: self._set_spot(edge=checked))
+        self._hoverable(self.spot_edge_btn, "Outline the spotlight in the current color and width")
+        h.addWidget(self.spot_edge_btn)
+
+        w, h = section("callout_opts")
+        self.callout_shape_btns = {}
+        for shape, tip in (("ellipse", "Round callout"), ("rect", "Rectangular callout")):
+            b = self._tool_button(w, shape, tip, True, h)
+            b.setIconSize(QSize(16, 16))
+            b.clicked.connect(lambda checked=False, sh=shape: self._set_callout(shape=sh))
+            self.callout_shape_btns[shape] = b
+        self.callout_mag_field = ScrubField("Zoom", 100, 1200, lambda v: int(round(v)), lambda p: int(p),
+                                            lambda v: f"{v / 100:g}x", lambda t: (
+                                                int(round(float(t.lower().replace("x", "").strip()) * 100))
+                                                if t.lower().replace("x", "").strip().replace(".", "", 1).isdigit()
+                                                else None),
+                                            lambda v, st: int(round(v)) + st * 25,
+                                            "Magnification: drag, scroll or click", w, width=88)
+        self.callout_mag_field.valueChanged.connect(lambda v: self._set_callout(mag=v / 100.0))
+        h.addWidget(self.callout_mag_field)
+        self.callout_lines_btn = QToolButton(w)
+        self.callout_lines_btn.setObjectName("Seg")
+        self.callout_lines_btn.setText("Lines")
+        self.callout_lines_btn.setCheckable(True)
+        self.callout_lines_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.callout_lines_btn.clicked.connect(lambda checked: self._set_callout(lines=checked))
+        self._hoverable(self.callout_lines_btn, "Lines joining the region to its magnified view")
+        h.addWidget(self.callout_lines_btn)
 
         w, h = section("text")
         self.font_combo = FontCombo(132, w)
@@ -1301,6 +1405,8 @@ class Overlay(QWidget):
                 return "select_none"
             if s.shape == "text":
                 return "select_text"
+            if s.shape in CRITIQUE:
+                return "select_" + s.shape
             return "select_shape" if sel_mod.rotatable(s) else "select_line"
         if self.mode in SHAPES:
             return "shape"
@@ -1330,7 +1436,12 @@ class Overlay(QWidget):
                 b.setChecked(style == self.eraser_style)
             for shape, b in self.shape_type_btns.items():
                 b.setChecked(shape == self.mode)
-            self.size_value_label.caption = "Width" if ctx in ("shape", "select_shape", "select_line") else "Size"
+            for tool, b in self.critique_type_btns.items():
+                b.setChecked(tool == self.mode)
+            self._sync_critique_widgets()
+            self.size_value_label.caption = "Width" if ctx in ("shape", "select_shape", "select_line", "spotlight",
+                                                               "callout", "select_spotlight",
+                                                               "select_callout") else "Size"
             self._sync_angle_field(self.selection)
             self.props_hint.setText(self._HINTS.get(ctx, ""))
             self._sync_size_slider()
@@ -1975,7 +2086,10 @@ class Overlay(QWidget):
             self._last_select_press = (0.0, None)
             self._begin_text(sel_mod.absorb(self.history, hit), original=hit, caret_at=pos)
             return
-        self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": hit, "moved": False}
+        # A callout's magnified view and its source region move on their own.
+        part = sel_mod.callout_part_at(hit, sel_mod.to_local(hit, pos), tol) if hit.shape == "callout" else None
+        self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": hit, "moved": False,
+                      "part": part}
 
     def _annotation_move(self, pos):
         if self._text_dragging and self._editor is not None:
@@ -1995,7 +2109,7 @@ class Overlay(QWidget):
             self._hidden_stroke = drag["orig"]
             self._rebuild_canvas()
         if drag["kind"] == "move":
-            self._floating = sel_mod.translated(drag["src"], dx, dy)
+            self._floating = sel_mod.translated(drag["src"], dx, dy, part=drag.get("part"))
         elif drag["kind"] == "rotate":
             c = drag["center"]
             turned = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())) - drag["start_angle"]
@@ -2111,6 +2225,8 @@ class Overlay(QWidget):
         add("B", lambda: self._set_mode("brush"))
         add("E", lambda: self._set_mode("eraser"))
         add("U", self._cycle_shape)
+        add("K", self._cycle_critique)
+        add("Shift+N", self.restart_numbering)
         add("T", lambda: self._set_mode("text"))
         add("V", lambda: self._set_mode("select"))
         add("Ctrl+C", self.copy_selection)
@@ -2218,6 +2334,12 @@ class Overlay(QWidget):
             self._last_shape = mode
             self.shape_btn.setIcon(icons.build_icon(mode))
         self.shape_btn.setChecked(mode in SHAPES)
+        if mode in CRITIQUE and mode != self._last_critique:
+            self._last_critique = mode
+            self.critique_btn.setIcon(icons.build_icon(mode))
+        self.critique_btn.setChecked(mode in CRITIQUE)
+        if mode in CRITIQUE:
+            self.setCursor(Qt.CursorShape.CrossCursor)
         if getattr(self, "size_slider", None) is not None:
             self._sync_size_slider()
         self.update()
@@ -2319,6 +2441,187 @@ class Overlay(QWidget):
             nxt = self._last_shape
         self._set_mode(nxt)
         self.status_changed.emit(SHAPE_LABELS[nxt])
+
+    def _on_critique_button(self):
+        was = self.mode in CRITIQUE
+        self._set_mode(self._last_critique)
+        if was:
+            if self._critique_popup is None:
+                self._critique_popup = CritiquePopup(self)
+            self._critique_popup.show_below(self.critique_btn)
+
+    def _cycle_critique(self):
+        """K: the critique tool, then the next one."""
+        if self.mode in CRITIQUE:
+            nxt = CRITIQUE[(CRITIQUE.index(self.mode) + 1) % len(CRITIQUE)]
+        else:
+            nxt = self._last_critique
+        self._set_mode(nxt)
+        self._toast({"marker": "Numbered marker", "spotlight": "Spotlight", "callout": "Detail callout"}[nxt], 900)
+
+    def restart_numbering(self):
+        """Shift+N: the next marker is 1 again."""
+        self._set_marker_next(1)
+        self._toast("Markers restart at 1", 900)
+
+    # Critique settings: the tool's next annotation, or the selected one.
+
+    def _selected_critique(self, shape):
+        s = self.selection
+        return s if self.mode == "select" and s is not None and s.shape == shape else None
+
+    def _set_marker_next(self, value):
+        value = max(1, int(round(value)))
+        sel = self._selected_critique("marker")
+        if sel is not None:
+            self._modify_selection(lambda s: setattr(s, "text", str(value)), merge_key="marker_number")
+        else:
+            self.marker_next = value
+        self._sync_critique_widgets()
+
+    def _set_marker_style(self, style):
+        self.marker_style = style
+        if self._selected_critique("marker") is not None:
+            self._modify_selection(lambda s: setattr(s, "variant", style))
+        self._sync_critique_widgets()
+
+    def _cycle_marker_text(self):
+        order = ("auto", "light", "dark")
+        sel = self._selected_critique("marker")
+        current = sel.extra.get("text", "auto") if sel is not None else self.marker_text
+        nxt = order[(order.index(current) + 1) % 3]
+        self.marker_text = nxt
+        if sel is not None:
+            self._modify_selection(lambda s: s.extra.__setitem__("text", nxt))
+        self._sync_critique_widgets()
+
+    def _set_marker_size(self, value):
+        self.marker_size = int(value)
+        sel = self._selected_critique("marker")
+        if sel is not None:
+            side = value / self._view_scale()
+
+            def resize(s):
+                c = brush.local_rect(s).center()
+                s.points = [(QPointF(c.x() - side / 2, c.y() - side / 2), brush.SHAPE_PRESSURE),
+                            (QPointF(c.x() + side / 2, c.y() + side / 2), brush.SHAPE_PRESSURE)]
+            self._modify_selection(resize, merge_key="marker_size")
+
+    def _set_spot(self, **values):
+        sel = self._selected_critique("spotlight")
+        for name, value in values.items():
+            setattr(self, {"shape": "spot_shape", "dim": "spot_dim", "edge": "spot_edge"}[name], value)
+        if sel is not None:
+            def apply(st):
+                if "shape" in values:
+                    st.variant = values["shape"]
+                if "dim" in values:
+                    st.extra["dim"] = values["dim"]
+                if "edge" in values:
+                    st.extra["edge"] = values["edge"]
+            self._modify_selection(apply, merge_key="spot_dim" if "dim" in values else None)
+        self._sync_critique_widgets()
+        self.update()
+
+    def _set_callout(self, **values):
+        sel = self._selected_critique("callout")
+        for name, value in values.items():
+            setattr(self, {"shape": "callout_shape", "mag": "callout_mag", "lines": "callout_lines"}[name], value)
+        if sel is not None:
+            def apply(st):
+                if "shape" in values:
+                    st.variant = values["shape"]
+                if "mag" in values:
+                    st.extra["mag"] = values["mag"]
+                if "lines" in values:
+                    st.extra["lines"] = values["lines"]
+            self._modify_selection(apply, merge_key="callout_mag" if "mag" in values else None)
+        self._sync_critique_widgets()
+
+    def _sync_critique_widgets(self):
+        if not hasattr(self, "marker_style_btns"):
+            return
+        m = self._selected_critique("marker")
+        sp = self._selected_critique("spotlight")
+        co = self._selected_critique("callout")
+        style = m.variant if m is not None else self.marker_style
+        for name, b in self.marker_style_btns.items():
+            b.setChecked(name == style)
+        number = int(m.text) if m is not None and m.text.isdigit() else self.marker_next
+        self.marker_number.setValue(number, emit=False)
+        self.marker_number.caption = "No." if m is not None else "Next"
+        text = m.extra.get("text", "auto") if m is not None else self.marker_text
+        self.marker_text_btn.setText({"auto": "Aa", "light": "A", "dark": "A"}[text])
+        self.marker_text_btn.setStyleSheet({"auto": "", "light": "color: #ffffff;", "dark": "color: #8b8b93;"}[text])
+        self.marker_text_btn.setToolTip(f"Number color: {text} (click to change)")
+        if m is not None:
+            self.marker_size_field.setValue(round(brush.local_rect(m).height() * self._view_scale()), emit=False)
+        else:
+            self.marker_size_field.setValue(self.marker_size, emit=False)
+        shape = sp.variant if sp is not None else self.spot_shape
+        for name, b in self.spot_shape_btns.items():
+            b.setChecked(name == shape)
+        self.spot_dim_field.setValue(round((sp.extra.get("dim", 0.6) if sp is not None else self.spot_dim) * 100),
+                                     emit=False)
+        self.spot_edge_btn.setChecked(sp.extra.get("edge", True) if sp is not None else self.spot_edge)
+        shape = co.variant if co is not None else self.callout_shape
+        for name, b in self.callout_shape_btns.items():
+            b.setChecked(name == shape)
+        mag = co.extra.get("mag", 2.0) if co is not None else self.callout_mag
+        self.callout_mag_field.setValue(round(mag * 100), emit=False)
+        self.callout_lines_btn.setChecked(co.extra.get("lines", True) if co is not None else self.callout_lines)
+
+    def _callout_image(self):
+        """What callouts magnify: the image as shown (the analysis view
+        when one is on), never the annotations or the interface."""
+        if self.capture is None:
+            return None
+        if self._display_image is not None:
+            return self._display_image
+        return self.capture.image.toImage()
+
+    def _place_callout(self, src):
+        """Turn a dragged source region into a callout: the magnified view
+        beside it, toward the side with the most room inside the canvas
+        (the margin counts), overlapping only when nothing else fits."""
+        mag = self.callout_mag
+        w, h = src.width() * mag, src.height() * mag
+        area = self._doc_outer() if self.capture is not None else QRectF(self.rect())
+        gap = 16 / self._view_scale()
+        c = src.center()
+        spots = [QRectF(src.right() + gap, c.y() - h / 2, w, h), QRectF(src.left() - gap - w, c.y() - h / 2, w, h),
+                 QRectF(c.x() - w / 2, src.bottom() + gap, w, h), QRectF(c.x() - w / 2, src.top() - gap - h, w, h)]
+
+        def overflow(r):
+            inter = r.intersected(area)
+            return r.width() * r.height() - inter.width() * inter.height()
+        best = min(spots, key=overflow)
+        # Keep it on the canvas as far as it fits.
+        dx = max(area.left() - best.left(), min(0.0, area.right() - best.right()))
+        dy = max(area.top() - best.top(), min(0.0, area.bottom() - best.bottom()))
+        return best.translated(dx, dy)
+
+    def _visible_spotlights(self):
+        hidden = self._hidden_stroke
+        out = [st for st in self.history if st.shape == "spotlight" and st is not hidden]
+        for extra in (self._floating, self.current):
+            if extra is not None and extra.shape == "spotlight" and len(extra.points) >= 2:
+                out.append(extra)
+        return out
+
+    def _paint_spotlights(self, painter):
+        """The dimming around every spotlight, over the image and under the
+        annotations, in document coordinates."""
+        spots = self._visible_spotlights()
+        if not spots or self.capture is None:
+            return
+        path, strength = brush.spotlight_mask(spots, self.capture.image_rect())
+        if path is None:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillPath(path, QColor(0, 0, 0, int(round(strength * 255))))
+        painter.restore()
 
     def _selected_shape(self):
         s = self.selection if self.mode == "select" else None
@@ -2637,6 +2940,7 @@ class Overlay(QWidget):
         cap = self.capture
         if cap is None:
             self._display_image = None
+            brush.set_callout_source(None)
             return
         key = (id(cap), self.analysis.key())
         if key == self._display_key:
@@ -2647,6 +2951,9 @@ class Overlay(QWidget):
         else:
             self._display_image = analysis.apply(cap.image, self.analysis)
         self._view_image_cache = (None, None)
+        brush.set_callout_source(self._callout_image())
+        if any(st.shape == "callout" for st in self.history):
+            self._rebuild_canvas()
         self.update()
 
     def _view_image(self):
@@ -2858,6 +3165,7 @@ class Overlay(QWidget):
         self.current = None
         self._live_layer = None
         self._panning = None
+        brush.set_callout_source(None)
         # In the capture's coordinates; meaningless once it's gone.
         self.cursor_pos = None
         self.lazy_pos = None
@@ -2877,9 +3185,20 @@ class Overlay(QWidget):
         # The analysis view goes into the export only when asked for: the
         # processed image and the mirroring, exactly as on screen.
         shown = self.analysis.include_in_export and self.analysis.is_active()
-        out = capture_mod.compose_export(self.capture, self._canvas, self._canvas_origin, self._margin_px(),
+        canvas = self._canvas
+        if not shown and self._display_image is not None and any(st.shape == "callout" for st in self.history):
+            # Callouts show the analysis view on screen; an export of the
+            # original magnifies the original.
+            brush.set_callout_source(self.capture.image.toImage())
+            try:
+                canvas = self._build_canvas()
+            finally:
+                brush.set_callout_source(self._callout_image())
+        spots = [st for st in self.history if st.shape == "spotlight"]
+        dim = brush.spotlight_mask(spots, self.capture.image_rect()) if spots else (None, 0.0)
+        out = capture_mod.compose_export(self.capture, canvas, self._canvas_origin, self._margin_px(),
                                          margin_fill, backdrop,
-                                         source_image=self._display_image if shown else None)
+                                         source_image=self._display_image if shown else None, dim=dim)
         if self.guides.include_in_export and self.guides.shown():
             # The image's own top-left in the export (margins in whole
             # image pixels, as compose_export placed them).
@@ -3497,6 +3816,9 @@ class Overlay(QWidget):
         self._move_cursor(QPointF(pos))
         self.pressure = pressure if pressure > 0 else C.DEFAULT_PRESSURE
         use_eraser = self.mode == "eraser" if eraser is None else (eraser or self.mode == "eraser")
+        if self.mode in CRITIQUE and not use_eraser:
+            self._begin_critique(QPointF(pos))
+            return
         # Brush size is on-screen size; a fitted (shrunk) capture gets a
         # proportionally larger stroke in image pixels.
         shape = self.mode if self.mode in SHAPES and not use_eraser else None
@@ -3531,6 +3853,47 @@ class Overlay(QWidget):
         self._stroke_log_start = max(0, len(self._input_log) - 4)
         self._stroke_foreground = (native_windows.is_foreground(int(self.winId()))
                                    if self.isVisible() and QGuiApplication.platformName() == "windows" else None)
+        self.history.redo_stack.clear()
+        self._refresh_history_buttons()
+
+    CRITIQUE_OUTLINE = 2.5  # on-screen size of a new spotlight edge or callout ring
+
+    def _begin_critique(self, pos):
+        """A press with a critique tool. A marker goes down at once with the
+        next number; a spotlight or callout is dragged like a shape."""
+        if self.mode == "marker":
+            side = self.marker_size / self._view_scale()
+            st = Stroke(self.color, self.brush_size / self._view_scale(), self.opacity, shape="marker")
+            st.variant = self.marker_style
+            st.text = str(self.marker_next)
+            st.extra = {"text": self.marker_text}
+            st.points = [(QPointF(pos.x() - side / 2, pos.y() - side / 2), brush.SHAPE_PRESSURE),
+                         (QPointF(pos.x() + side / 2, pos.y() + side / 2), brush.SHAPE_PRESSURE)]
+            self.marker_next += 1
+            self.history.commit(st)
+            self._commit_stroke_to_canvas(st)
+            self._refresh_history_buttons()
+            self._sync_critique_widgets()
+            self.update()
+            return
+        if self.capture is None:
+            self._toast("Spotlights and callouts work on a capture (R or Shift+R)")
+            return
+        # A thin outline to start with (the Size field adjusts a selected one),
+        # not the brush size: a spotlight edge or callout ring is a frame.
+        st = Stroke(self.color, self.CRITIQUE_OUTLINE / self._view_scale(), 1.0, shape=self.mode)
+        if self.mode == "spotlight":
+            st.variant = self.spot_shape
+            st.extra = {"dim": self.spot_dim, "edge": self.spot_edge}
+        else:
+            st.variant = self.callout_shape
+            st.extra = {"mag": self.callout_mag, "lines": self.callout_lines}
+        st.points = [(QPointF(pos), brush.SHAPE_PRESSURE), (QPointF(pos), brush.SHAPE_PRESSURE)]
+        self.current = st
+        self._live_layer = None
+        self._live_layer_origin = None
+        self.lazy_pos = None
+        self._shape_raw_end = QPointF(pos)
         self.history.redo_stack.clear()
         self._refresh_history_buttons()
 
@@ -3599,7 +3962,10 @@ class Overlay(QWidget):
         stroke.points[-1] = (QPointF(end), brush.SHAPE_PRESSURE)
         layer = brush.render_shape_layer(stroke, self._canvas_dpr())
         self._live_layer, self._live_layer_origin = layer if layer else (None, None)
-        self.update(old.united(self._shape_dirty_rect()))
+        if stroke.shape == "spotlight":
+            self.update()  # the dimming covers the whole image
+        else:
+            self.update(old.united(self._shape_dirty_rect()))
 
     def _shape_dirty_rect(self):
         """Window rect covering the live shape (arrowheads can reach past
@@ -3689,6 +4055,10 @@ class Overlay(QWidget):
             if finished.shape is not None and brush.shape_is_degenerate(finished, 2.0 / self._view_scale()):
                 # A click without a drag: nothing to commit.
                 finished.points = []
+            elif finished.shape == "callout":
+                src = QRectF(finished.points[0][0], finished.points[-1][0]).normalized()
+                finished.extra["dest"] = self._place_callout(src)
+                finished.points = [(src.center(), brush.SHAPE_PRESSURE)]
             self.current = None
             self.lazy_pos = None
             self._live_layer = None
@@ -4190,7 +4560,18 @@ class Overlay(QWidget):
         if canvas.isNull():
             logger.error("Couldn't allocate the drawing canvas (%s). Try --screens primary.", size)
         self._canvas = canvas
-        painter = QPainter(self._canvas)
+        self._paint_history(canvas)
+
+    def _build_canvas(self):
+        """A separate stroke layer like the canvas (an export with another
+        callout source)."""
+        canvas = brush.new_layer(self._canvas.size() / max(1.0, self._canvas.devicePixelRatio()),
+                                 self._canvas.devicePixelRatio())
+        self._paint_history(canvas)
+        return canvas
+
+    def _paint_history(self, canvas):
+        painter = QPainter(canvas)
         try:
             painter.translate(-self._canvas_origin)
             hidden = getattr(self, "_hidden_stroke", None)
@@ -4278,6 +4659,8 @@ class Overlay(QWidget):
                 painter.setClipRect(self._capture_clip())
                 painter.setTransform(self.capture.transform(), combine=True)
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, self.capture.scale != 1.0)
+                if not self._peek and not self.pass_through:
+                    self._paint_spotlights(painter)
             else:
                 self._paint_backdrop(painter)
                 if self.region is not None:
@@ -4355,7 +4738,7 @@ class Overlay(QWidget):
             # sets cursor_pos again and would put the ring in the screenshot.
             self._cursor_drawn = None
             if (not self.pass_through and self.cursor_pos and not self._selecting and not self._capturing
-                    and not self._wants_pan() and self.mode not in ("text", "select")
+                    and not self._wants_pan() and self.mode not in ("text", "select") + CRITIQUE
                     and self.brush_cursor != "hidden"):
                 self._cursor_drawn = self._cursor_rect()
                 painter.save()

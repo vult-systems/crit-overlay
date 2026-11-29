@@ -2,12 +2,12 @@
 
 from collections import deque
 
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QColor, QTransform
 
 
 class Stroke:
-    __slots__ = ("color", "size", "opacity", "eraser", "points", "shape", "text", "font", "erasures", "brush", "dtimes", "tilts", "box_width", "rotation", "__weakref__")
+    __slots__ = ("color", "size", "opacity", "eraser", "points", "shape", "text", "font", "erasures", "brush", "dtimes", "tilts", "box_width", "rotation", "variant", "extra", "__weakref__")
 
     def __init__(self, color, size, opacity, eraser=False, shape=None):
         self.color = QColor(color)
@@ -29,6 +29,12 @@ class Stroke:
         # layout stay unrotated ("local" coordinates); brush.local_transform
         # maps them onto the canvas.
         self.rotation = 0.0
+        # Critique annotations (CRITIQUE): the shape variant ("circle" or
+        # "square" for a marker, "ellipse" or "rect" for a spotlight or
+        # callout) and their own settings (marker text color, spotlight dim
+        # and edge, callout destination rect, magnification and lines).
+        self.variant = None
+        self.extra = {}
         # Annotations only: eraser strokes that erased this annotation, each
         # with the transform from where it was drawn to where the annotation
         # is now. They keep erased parts with the annotation when it is moved
@@ -49,6 +55,8 @@ class Stroke:
         dup.text = self.text
         dup.box_width = self.box_width
         dup.rotation = self.rotation
+        dup.variant = self.variant
+        dup.extra = {k: (QRectF(v) if isinstance(v, QRectF) else v) for k, v in self.extra.items()}
         if self.font is not None:
             dup.font = TextStyle(self.font.family, self.font.weight, self.font.align)
         dup.brush = self.brush
@@ -70,6 +78,9 @@ class TextStyle:
 
 
 SHAPES = ("rect", "ellipse", "line", "arrow")
+# Critique annotations: numbered markers, spotlights (the image dims around
+# them) and magnified detail callouts.
+CRITIQUE = ("marker", "spotlight", "callout")
 
 
 class History:
