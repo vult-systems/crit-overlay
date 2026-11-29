@@ -251,11 +251,17 @@ class ColorPopup(QFrame):
 
     def _current(self):
         o = self._overlay
+        if self._target == "guides":
+            return QColor(o.guides.color)
         return QColor(o.margin_color if self._target == "margin" else o.color)
 
     def _set(self, color, remember=True):
         o = self._overlay
-        if self._target == "margin":
+        if self._target == "guides":
+            o.set_guides(color=QColor(color).name())
+            if remember:
+                o._remember_color(QColor(color))
+        elif self._target == "margin":
             o.set_margin_color(QColor(color).name())
             if remember:
                 o._remember_color(QColor(color))

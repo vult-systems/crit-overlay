@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import analysis
+from . import guides as guides_mod
 from . import brush
 from . import brushes
 from . import mypaint_engine
@@ -251,6 +252,8 @@ class Overlay(QWidget):
         # screen. Recomputed shortly after a change, so scrubbing stays
         # responsive on big captures.
         self.analysis = analysis.Adjustments()
+        self.guides = guides_mod.GuideSettings()   # composition guides (guides.py)
+        self._guides_color_popup = None
         self._display_image = None
         self._display_key = None
         self._view_image_cache = (None, None)
@@ -2134,6 +2137,7 @@ class Overlay(QWidget):
         add("Shift+Delete", self.clear)
         add("M", self.toggle_margin)
         add("Shift+B", self.cycle_backdrop)
+        add("G", self.toggle_guides)
         add("Shift+G", self.toggle_grayscale)
         add("Shift+H", self.toggle_mirror)
         add("Esc", self._escape)
@@ -2659,6 +2663,35 @@ class Overlay(QWidget):
             self._view_image_cache = (key, cached)
         return cached
 
+    # -- composition guides -------------------------------------------------
+
+    def set_guide(self, kind, on):
+        kinds = set(self.guides.kinds)
+        (kinds.add if on else kinds.discard)(kind)
+        self.set_guides(kinds=kinds, visible=True)
+
+    def set_guides(self, **values):
+        for name, value in values.items():
+            setattr(self.guides, name, value)
+        self._sync_canvas_strip()
+        self.update()
+
+    def toggle_guides(self):
+        """G: guides on and off (the rule of thirds the first time)."""
+        if self.capture is None:
+            self._toast("Capture an area first (R or Shift+R)")
+            return
+        if not self.guides.kinds:
+            self.set_guides(kinds={"thirds"}, visible=True)
+        else:
+            self.set_guides(visible=not self.guides.visible)
+        self._toast("Guides on" if self.guides.shown() else "Guides off", 900)
+
+    def _show_guides_color_popup(self, anchor):
+        if self._guides_color_popup is None:
+            self._guides_color_popup = ColorPopup(self, target="guides")
+        self._guides_color_popup.show_below(anchor)
+
     def _finish_region_selection(self, end_pos):
         anchor = self._selection_anchor
         self._cancel_selection_state()
@@ -2847,6 +2880,18 @@ class Overlay(QWidget):
         out = capture_mod.compose_export(self.capture, self._canvas, self._canvas_origin, self._margin_px(),
                                          margin_fill, backdrop,
                                          source_image=self._display_image if shown else None)
+        if self.guides.include_in_export and self.guides.shown():
+            # The image's own top-left in the export (margins in whole
+            # image pixels, as compose_export placed them).
+            top, _r, _b, left = (self.capture.margin_px(self._margin_px()) if self.margin_enabled else (0, 0, 0, 0))
+            painter = QPainter(out)
+            try:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                painter.translate(left / self.capture.dpr, top / self.capture.dpr)
+                guides_mod.paint(painter, self.capture.image_rect(), self.guides, self.guides.thickness,
+                                 cosmetic=False)
+            finally:
+                painter.end()
         if shown and (self.analysis.flip_h or self.analysis.flip_v):
             dpr = out.devicePixelRatio()
             out = QPixmap.fromImage(analysis.mirrored(out.toImage(), self.analysis.flip_h, self.analysis.flip_v))
@@ -3285,7 +3330,8 @@ class Overlay(QWidget):
         self._panning = None
         self._space_held = False
         for popup in (self._color_popup, self._margin_color_popup, self.canvas_strip.dims_popup,
-                      self.canvas_strip.backdrop_menu, self.canvas_strip.analysis_panel.popup):
+                      self.canvas_strip.backdrop_menu, self.canvas_strip.analysis_panel.popup,
+                      self.canvas_strip.guides_panel.popup, self._guides_color_popup):
             if popup is not None and popup.isVisible():
                 popup.close()
         self._pass_through_badge.hide()
@@ -4284,6 +4330,9 @@ class Overlay(QWidget):
                 self._paint_floating(painter, self._floating)
             if self._text_edit is not None and not self._capturing and not self._peek:
                 self._paint_live_text(painter)
+            if self.capture is not None and not self._capturing and not self.pass_through:
+                # Composition guides on the image, in its own coordinates.
+                guides_mod.paint(painter, self.capture.image_rect(), self.guides, self.guides.thickness)
 
             if clipped:
                 painter.restore()
@@ -4635,7 +4684,8 @@ class Overlay(QWidget):
             self.hover_tip.hide()
             self._pass_through_badge.hide()
             for popup in (self._color_popup, self._margin_color_popup, self.canvas_strip.dims_popup,
-                          self.canvas_strip.backdrop_menu, self.canvas_strip.analysis_panel.popup):
+                          self.canvas_strip.backdrop_menu, self.canvas_strip.analysis_panel.popup,
+                      self.canvas_strip.guides_panel.popup, self._guides_color_popup):
                 if popup is not None and popup.isVisible():
                     popup.close()
             saved_cursor = self.cursor_pos

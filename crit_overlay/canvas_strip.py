@@ -27,7 +27,13 @@ from . import constants as C
 from . import icons
 from .color_popup import swatch_icon
 from .analysis_panel import AnalysisPanel
+from .guides_panel import GuidesPanel
 from .ui_widgets import MenuRow, percent_field, place_popup, popup_frame, px_field
+
+def guides_labels(g):
+    from .guides import KINDS, LABELS
+    return [LABELS[k] for k in KINDS if k in g.kinds]
+
 
 def analysis_label(a):
     from .analysis import MODE_LABELS
@@ -125,6 +131,9 @@ class CanvasStrip(QFrame):
         h.addWidget(self.sep2)
         h.addSpacing(4)
         self.view_row, g = group()
+        self.guides_btn = button(self.view_row, g, "guides", "", checkable=True)
+        self.guides_btn.clicked.connect(self._show_guides)
+        self.guides_panel = GuidesPanel(overlay)
         self.analysis_btn = button(self.view_row, g, "analysis", "", checkable=True)
         self.analysis_btn.clicked.connect(self._show_analysis)
         self.analysis_panel = AnalysisPanel(overlay)
@@ -212,6 +221,10 @@ class CanvasStrip(QFrame):
             self.backdrop_btns[value] = b
         pop.setFixedWidth(150)
 
+    def _show_guides(self):
+        self.guides_btn.setChecked(self._overlay.guides.shown())
+        self.guides_panel.show_at(self.guides_btn)
+
     def _show_analysis(self):
         # A checkable button only to show the state; clicking opens the panel.
         self.analysis_btn.setChecked(self._overlay.analysis.is_active())
@@ -268,5 +281,11 @@ class CanvasStrip(QFrame):
             "mirror (Shift+H); hold O for the original")
         if self.analysis_panel.popup.isVisible():
             self.analysis_panel.sync()
+        gd = o.guides
+        self.guides_btn.setChecked(gd.shown())
+        names = ", ".join(guides_labels(gd)) or "none"
+        self.guides_btn.setToolTip(f"Composition guides ({names}). G shows and hides them")
+        if self.guides_panel.popup.isVisible():
+            self.guides_panel.sync()
         self.sync_dims()
         self.adjustSize()
