@@ -160,6 +160,10 @@ MENU_STYLE = f"""
     }}
     QPushButton#MenuRow:hover {{ background: rgba(255,255,255,18); }}
     QPushButton#MenuRow:checked {{ background: rgba(255,255,255,34); }}
+    /* Rows with a check box or radio dot show their state with it alone. */
+    QPushButton#MenuRow[indicator="true"]:checked {{ background: transparent; }}
+    QPushButton#MenuRow[indicator="true"]:checked:hover {{ background: rgba(255,255,255,18); }}
+    QPushButton#MenuRow[sub="true"] {{ padding-left: 34px; color: {TEXT_DIM}; }}
 """
 
 # Numeric fields and the font list in the context bar and menus.

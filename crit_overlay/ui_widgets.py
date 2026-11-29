@@ -418,6 +418,25 @@ class MenuRow(QPushButton):
         self._shortcut = text
         self.update()
 
+    def set_indicator(self, kind, checked):
+        """Show a check box ("check", for options that combine) or a radio
+        dot ("radio", for one choice of several) as the row's icon."""
+        from . import icons
+        if self.property("indicator") is not True:
+            self.setProperty("indicator", True)
+            self.style().unpolish(self)
+            self.style().polish(self)
+        self.setCheckable(True)
+        self.setChecked(checked)
+        self.setIcon(icons.indicator_icon(kind, checked))
+
+    def make_sub(self):
+        """Indent the row under the one it belongs to (dimmer, no icon)."""
+        self.setProperty("sub", True)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        return self
+
     def shortcut_text(self):
         return self._shortcut
 

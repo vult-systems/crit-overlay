@@ -9,7 +9,7 @@ the same glyph can be recolored for hover/checked/disabled states.
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 SIZE = 22
@@ -388,3 +388,66 @@ def build_color_swatch_icon(color, size=SIZE):
     d = size * 0.62
     painter.drawEllipse(QRectF((size - d) / 2, (size - d) / 2, d, d))
     return _finish(pixmap, painter)
+
+
+ACTIVE = "#4dabf7"  # the selection blue: checked indicators and active-state dots
+
+
+def indicator_icon(kind, checked, size=16):
+    """A check box ("check") or radio dot ("radio") for menu rows, crisp at
+    any scale."""
+    icon = QIcon()
+    for dpr in (1.0, 2.0, 3.0):
+        pm = QPixmap(round(size * dpr), round(size * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(2.5, 2.5, size - 5, size - 5)
+        if kind == "radio":
+            p.setPen(QPen(QColor(ACTIVE) if checked else QColor(255, 255, 255, 120), 1.4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(r)
+            if checked:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(ACTIVE))
+                p.drawEllipse(r.adjusted(3, 3, -3, -3))
+        else:
+            if checked:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(ACTIVE))
+                p.drawRoundedRect(r, 3, 3)
+                p.setPen(QPen(QColor(255, 255, 255), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                              Qt.PenJoinStyle.RoundJoin))
+                path = QPainterPath()
+                path.moveTo(r.left() + r.width() * 0.24, r.top() + r.height() * 0.52)
+                path.lineTo(r.left() + r.width() * 0.43, r.top() + r.height() * 0.72)
+                path.lineTo(r.left() + r.width() * 0.77, r.top() + r.height() * 0.30)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(path)
+            else:
+                p.setPen(QPen(QColor(255, 255, 255, 120), 1.4))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(r, 3, 3)
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
+def build_badged_icon(name, size=SIZE):
+    """`name`'s icon with a small accent dot in its top-right corner: the
+    Canvas HUD's way of saying a feature is on."""
+    base = build_icon(name, size=size)
+    icon = QIcon()
+    for dpr in (1.0, 2.0, 3.0):
+        pm = base.pixmap(QSize(size, size), dpr)
+        pm.setDevicePixelRatio(dpr)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        d = size * 0.34
+        p.setPen(QPen(QColor(21, 21, 24), 1.5))
+        p.setBrush(QColor(ACTIVE))
+        p.drawEllipse(QRectF(size - d - 0.5, 0.5, d, d))
+        p.end()
+        icon.addPixmap(pm)
+    return icon

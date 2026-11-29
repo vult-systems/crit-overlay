@@ -1,10 +1,14 @@
-"""The Canvas HUD's image analysis panel: one view mode at a time
-(original, grayscale, value groups, saturation), squint blur, exposure and
-contrast, mirroring, a hold-to-compare button, Reset and whether the
-analysis view goes into exports. A frameless panel like the toolbar's
-menus (ui_widgets.popup_frame)."""
+"""The Canvas HUD's image analysis panel.
 
-from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout
+One view mode at a time (radio dots): original, grayscale, value groups,
+saturation, with the group count right under Value groups and only there.
+Adjustments (squint, exposure, contrast) apply in every mode and have their
+own section and reset. Mirroring flips the whole view; its check boxes say
+whether it is on. Hold to see the original, Include in export, and Reset
+everything. A frameless panel like the toolbar's menus
+(ui_widgets.popup_frame)."""
+
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import analysis
 from . import constants as C
@@ -22,6 +26,24 @@ def _int_field(caption, lo, hi, fmt, step, tooltip, parent, width=112):
                       lambda v, s: int(round(v)) + s * step, tooltip, parent, width=width)
 
 
+def _heading(pop, v, text):
+    cap = QLabel(text, pop)
+    cap.setObjectName("MenuHeading")
+    v.addWidget(cap)
+
+
+def _row(pop, v, *widgets, indent=0):
+    w = QWidget(pop)
+    h = QHBoxLayout(w)
+    h.setContentsMargins(indent, 0, 0, 2)
+    h.setSpacing(4)
+    for x in widgets:
+        h.addWidget(x)
+    h.addStretch(1)
+    v.addWidget(w)
+    return w
+
+
 class AnalysisPanel:
     def __init__(self, overlay):
         o = self._overlay = overlay
@@ -29,60 +51,61 @@ class AnalysisPanel:
         pop.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
         v = QVBoxLayout(pop)
         v.setContentsMargins(8, 8, 8, 8)
-        v.setSpacing(2)
+        v.setSpacing(1)
 
-        def heading(text):
-            cap = QLabel(text, pop)
-            cap.setObjectName("MenuHeading")
-            v.addWidget(cap)
-
-        heading("IMAGE ANALYSIS")
+        _heading(pop, v, "VIEW MODE")
         self.mode_rows = {}
+        self.steps = _int_field("Groups", 2, 10, lambda val: f"{int(val)}", 1, "How many value bands", pop,
+                                width=120)
+        self.steps.flat = True
+        self.steps.valueChanged.connect(lambda val: o.set_analysis(steps=int(val)))
         for mode in analysis.MODES:
-            row = MenuRow(pop, None, analysis.MODE_LABELS[mode])
-            row.setCheckable(True)
+            row = MenuRow(pop, None, analysis.MODE_LABELS[mode], "Shift+G" if mode == "grayscale" else "")
             row.clicked.connect(lambda checked=False, m=mode: o.set_analysis(mode=m))
             v.addWidget(row)
             self.mode_rows[mode] = row
+            if mode == "values":
+                self.steps_sub = _row(pop, v, self.steps, indent=26)
         self.mode_rows["values"].setToolTip("Flat value bands, for a notan or value study")
         self.mode_rows["saturation"].setToolTip("Brighter where colors are more saturated")
 
-        grid = QGridLayout()
-        grid.setSpacing(4)
-        grid.setContentsMargins(0, 4, 0, 4)
-        self.steps = _int_field("Steps", 2, 10, lambda v: f"{int(v)}", 1, "Value groups: how many bands", pop)
-        self.steps.valueChanged.connect(lambda val: o.set_analysis(steps=int(val)))
-        self.blur = _int_field("Squint", 0, 60, lambda v: f"{int(v)}px", 2, "Blur, as if squinting", pop)
+        _heading(pop, v, "ADJUSTMENTS · ALL MODES")
+        self.blur = _int_field("Squint", 0, 60, lambda val: f"{int(val)}px", 2, "Blur, as if squinting", pop)
         self.blur.valueChanged.connect(lambda val: o.set_analysis(blur=float(val)))
-        self.exposure = _int_field("Exposure", -200, 200, lambda v: f"{v / 100:+.1f}", 10,
+        self.exposure = _int_field("Exposure", -200, 200, lambda val: f"{val / 100:+.1f}", 10,
                                    "Exposure in stops", pop)
         self.exposure.valueChanged.connect(lambda val: o.set_analysis(exposure=val / 100.0))
-        self.contrast = _int_field("Contrast", -100, 100, lambda v: f"{int(v):+d}", 5, "Contrast", pop)
+        self.contrast = _int_field("Contrast", -100, 100, lambda val: f"{int(val):+d}", 5, "Contrast", pop)
         self.contrast.valueChanged.connect(lambda val: o.set_analysis(contrast=float(val)))
-        for i, f in enumerate((self.steps, self.blur, self.exposure, self.contrast)):
+        for f in (self.blur, self.exposure, self.contrast):
             f.flat = True
-            grid.addWidget(f, i // 2, i % 2)
-        v.addLayout(grid)
+        _row(pop, v, self.blur, self.exposure)
+        _row(pop, v, self.contrast)
+        self.reset_adjust_row = MenuRow(pop, None, "Reset adjustments")
+        self.reset_adjust_row.setToolTip("Squint, exposure and contrast back to none; the view mode stays")
+        self.reset_adjust_row.clicked.connect(lambda: o.set_analysis(blur=0.0, exposure=0.0, contrast=0.0))
+        v.addWidget(self.reset_adjust_row)
 
-        heading("VIEW")
-        self.mirror_h = MenuRow(pop, icons.build_icon("mirror_h"), "Mirror horizontally", "Shift+H")
-        self.mirror_v = MenuRow(pop, icons.build_icon("mirror_v"), "Mirror vertically")
+        _heading(pop, v, "MIRROR · WHOLE VIEW")
+        self.mirror_h = MenuRow(pop, None, "Mirror horizontally", "Shift+H")
+        self.mirror_v = MenuRow(pop, None, "Mirror vertically")
         for row, name in ((self.mirror_h, "flip_h"), (self.mirror_v, "flip_v")):
-            row.setCheckable(True)
-            row.setToolTip("Flips the whole view: image, margin and annotations")
+            row.setToolTip("Flips the image, margin and annotations together")
             row.clicked.connect(lambda checked=False, n=name: o.set_analysis(**{n: not getattr(o.analysis, n)}))
             v.addWidget(row)
+
+        _heading(pop, v, "COMPARE AND EXPORT")
         self.compare = MenuRow(pop, icons.build_icon("compare"), "Hold to see the original", "O")
         self.compare.setToolTip("Press and hold: the original image while held")
         self.compare.pressed.connect(lambda: o.set_compare_original(True))
         self.compare.released.connect(lambda: o.set_compare_original(False))
         v.addWidget(self.compare)
         self.export_row = MenuRow(pop, None, "Include in export")
-        self.export_row.setCheckable(True)
         self.export_row.setToolTip("Save the analysis view (and mirroring) with F9 instead of the original")
-        self.export_row.clicked.connect(lambda checked: o.set_analysis(include_in_export=checked))
+        self.export_row.clicked.connect(lambda: o.set_analysis(include_in_export=not o.analysis.include_in_export))
         v.addWidget(self.export_row)
-        self.reset_row = MenuRow(pop, None, "Reset")
+        self.reset_row = MenuRow(pop, None, "Reset everything")
+        self.reset_row.setToolTip("Original view, no adjustments, not mirrored")
         self.reset_row.clicked.connect(o.reset_analysis)
         v.addWidget(self.reset_row)
         pop.setFixedWidth(250)
@@ -90,15 +113,17 @@ class AnalysisPanel:
     def sync(self):
         a = self._overlay.analysis
         for mode, row in self.mode_rows.items():
-            row.setChecked(mode == a.mode)
+            row.set_indicator("radio", mode == a.mode)
+        self.steps_sub.setVisible(a.mode == "values")
         for f, value in ((self.steps, a.steps), (self.blur, a.blur), (self.exposure, round(a.exposure * 100)),
                          (self.contrast, a.contrast)):
             f.setValue(value, emit=False)
-        self.steps.setEnabled(a.mode == "values")
-        self.mirror_h.setChecked(a.flip_h)
-        self.mirror_v.setChecked(a.flip_v)
-        self.export_row.setChecked(a.include_in_export)
+        self.reset_adjust_row.setEnabled(bool(a.blur or a.exposure or a.contrast))
+        self.mirror_h.set_indicator("check", a.flip_h)
+        self.mirror_v.set_indicator("check", a.flip_v)
+        self.export_row.set_indicator("check", a.include_in_export)
         self.reset_row.setEnabled(a.is_active())
+        self.popup.adjustSize()
 
     def show_at(self, anchor):
         self.sync()

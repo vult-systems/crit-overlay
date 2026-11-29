@@ -276,6 +276,9 @@ class CanvasStrip(QFrame):
         self.sep2.setVisible(has_capture)
         a = o.analysis
         self.analysis_btn.setChecked(a.is_active())
+        # An accent dot on the icon while the feature is on.
+        self.analysis_btn.setIcon(icons.build_badged_icon("analysis") if a.is_active()
+                                  else icons.build_icon("analysis"))
         self.analysis_btn.setToolTip(
             f"Image analysis: {analysis_label(a)}. Grayscale (Shift+G), value groups, saturation, squint, "
             "mirror (Shift+H); hold O for the original")
@@ -283,6 +286,7 @@ class CanvasStrip(QFrame):
             self.analysis_panel.sync()
         gd = o.guides
         self.guides_btn.setChecked(gd.shown())
+        self.guides_btn.setIcon(icons.build_badged_icon("guides") if gd.shown() else icons.build_icon("guides"))
         names = ", ".join(guides_labels(gd)) or "none"
         self.guides_btn.setToolTip(f"Composition guides ({names}). G shows and hides them")
         if self.guides_panel.popup.isVisible():

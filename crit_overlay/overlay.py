@@ -3005,7 +3005,13 @@ class Overlay(QWidget):
             self.capture.offset += image_view.topLeft() - moved.topLeft()
             if not self.canvas_strip.isHidden():
                 self._place_canvas_strip()
-        self._analysis_timer.start(40)
+        if set(values) & {"blur", "exposure", "contrast"} and not set(values) & {"mode", "steps"}:
+            # Scrubbed: recompute once the drag pauses, so a big capture
+            # stays smooth to scrub.
+            self._analysis_timer.start(30)
+        else:
+            self._analysis_timer.stop()
+            self._refresh_analysis()
         self._sync_canvas_strip()
         self.update()
 
