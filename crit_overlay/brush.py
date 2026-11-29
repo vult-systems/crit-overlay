@@ -384,15 +384,23 @@ def _region_path(kind, rect):
 
 
 def callout_source_rect(stroke):
-    """The region a callout magnifies: centered on its point, the
-    destination's size over the magnification."""
-    c = stroke.points[0][0]
+    """The region a callout magnifies: its own size (extra["src_size"]),
+    centered on its point. The magnified view has the same proportions, so
+    nothing is stretched; zoom is the view's width over this one's."""
     dest = stroke.extra.get("dest")
-    mag = max(1.0, float(stroke.extra.get("mag", 2.0)))
-    if dest is None:  # still being drawn: two points
+    if dest is None or "src_size" not in stroke.extra:  # still being drawn: two points
         return QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
-    w, h = dest.width() / mag, dest.height() / mag
+    c = stroke.points[0][0]
+    w, h = stroke.extra["src_size"]
     return QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
+
+
+def callout_zoom(stroke):
+    dest = stroke.extra.get("dest")
+    src = callout_source_rect(stroke)
+    if dest is None or src.width() <= 1e-9:
+        return 1.0
+    return dest.width() / src.width()
 
 
 def callout_bounds(stroke):

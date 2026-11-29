@@ -5,7 +5,7 @@ import unittest
 
 from tests import qt_env  # must come before other PySide6 imports
 
-from PySide6.QtCore import QPointF, QRect, Qt  # noqa: E402
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion  # noqa: E402
 
 from crit_overlay import brush  # noqa: E402
@@ -203,7 +203,7 @@ class CalloutTests(CritiqueCase):
         c = o.selection.points[0][0]
         target = (c.x() + (handle.x() - c.x()) / 2, c.y() + (handle.y() - c.y()) / 2)
         self.drag_doc((handle.x(), handle.y()), target)
-        self.assertAlmostEqual(o.selection.extra["mag"], 4.0, delta=0.3, msg="a smaller source magnifies more")
+        self.assertAlmostEqual(brush.callout_zoom(o.selection), 4.0, delta=0.3, msg="a smaller source magnifies more")
 
     def test_callout_follows_the_analysis_view(self):
         o = self.o
@@ -218,6 +218,98 @@ class CalloutTests(CritiqueCase):
         d = o.capture.dpr
         c = shot.pixelColor(round(dest.center().x() * d), round(dest.center().y() * d))
         self.assertGreater(c.blue(), 150, "an export of the original magnifies the original")
+
+
+
+class CalloutSizingTests(CritiqueCase):
+    def make(self, a, b):
+        o = self.o
+        o._set_mode("callout")
+        self.drag_doc(a, b)
+        return o.history.strokes[-1]
+
+    def assertNoStretch(self, co):
+        src, dest = brush.callout_source_rect(co), co.extra["dest"]
+        self.assertAlmostEqual(dest.width() / dest.height(), src.width() / src.height(), places=4)
+
+    def test_defaults_are_compact(self):
+        co = self.make((50, 50), (450, 350))  # most of the 600 x 400 image
+        dest = co.extra["dest"]
+        self.assertLessEqual(max(dest.width(), dest.height()), 600 * 0.4 + 0.01)
+        self.assertGreaterEqual(brush.callout_zoom(co), 1.25)
+        self.assertNoStretch(co)
+        o = self.o
+        self.click_doc(300, 200)
+        co = o.history.strokes[-1]
+        self.assertEqual(co.shape, "callout", "a click makes a default region")
+        self.assertAlmostEqual(brush.callout_source_rect(co).width(), 400 * 0.12, delta=0.01)
+        self.assertAlmostEqual(brush.callout_zoom(co), 2.0, delta=0.01)
+
+    def test_view_corner_follows_the_pointer_in_proportion(self):
+        o = self.o
+        for zoom in (1.0, 2.0):
+            co = self.make((100, 150), (140, 180))
+            o._set_mode("select")
+            dest = co.extra["dest"]
+            self.click_doc(dest.center().x(), dest.center().y())
+            if zoom != 1.0:
+                o.zoom_at(o.capture.to_view(dest.center()), zoom)
+            src_before = brush.callout_source_rect(o.selection)
+            target = (dest.right() + dest.width() * 0.5, dest.bottom() + dest.height() * 0.5)
+            self.drag_doc((dest.right(), dest.bottom()), target)
+            got = o.selection.extra["dest"]
+            self.assertAlmostEqual(got.right(), target[0], delta=1.0, msg=f"at {zoom}x")
+            self.assertAlmostEqual(got.bottom(), target[1], delta=1.0)
+            self.assertEqual(got.topLeft(), dest.topLeft(), "the opposite corner stays")
+            self.assertEqual(brush.callout_source_rect(o.selection), src_before, "the region stays")
+            self.assertAlmostEqual(brush.callout_zoom(o.selection), 3.0, delta=0.05)
+            self.assertNoStretch(o.selection)
+            o.frame_capture()
+
+    def test_region_resizes_alone_and_lines_stay_attached(self):
+        o = self.o
+        co = self.make((100, 150), (140, 190))
+        o._set_mode("select")
+        dest = QRectF(co.extra["dest"])
+        self.click_doc(dest.center().x(), dest.center().y())
+        h = sel_mod.handles(o.selection)["src"]
+        c = brush.callout_source_rect(o.selection).center()
+        self.drag_doc((h.x(), h.y()), (c.x() + (h.x() - c.x()) * 1.5, c.y() + (h.y() - c.y()) * 1.5))
+        self.assertEqual(o.selection.extra["dest"], dest, "the view stays")
+        self.assertAlmostEqual(brush.callout_source_rect(o.selection).width(), 60, delta=1)
+        for a, b in brush.callout_lines(o.selection):
+            for point, rect in ((a, brush.callout_source_rect(o.selection)), (b, o.selection.extra["dest"])):
+                # On the ellipse's edge: (x/rx)^2 + (y/ry)^2 == 1.
+                rx, ry = rect.width() / 2, rect.height() / 2
+                ex = ((point.x() - rect.center().x()) / rx) ** 2 + ((point.y() - rect.center().y()) / ry) ** 2
+                self.assertAlmostEqual(ex, 1.0, places=4)
+
+    def test_zoom_and_size_fields_are_independent_and_live(self):
+        o = self.o
+        co = self.make((100, 150), (140, 190))
+        dest = QRectF(co.extra["dest"])
+        o.callout_mag_field.setValue(400)  # the callout just made
+        co = o.history.strokes[-1]
+        self.assertEqual(co.extra["dest"], dest, "Zoom keeps the view")
+        self.assertAlmostEqual(brush.callout_zoom(co), 4.0, places=6)
+        o.callout_size_field.setValue(200)
+        co = o.history.strokes[-1]
+        self.assertAlmostEqual(max(co.extra["dest"].width(), co.extra["dest"].height()), 200 / o._view_scale(), delta=0.01)
+        self.assertAlmostEqual(brush.callout_zoom(co), 4.0, places=6, msg="Size keeps the zoom")
+        self.assertEqual(co.extra["dest"].center(), dest.center())
+        steps = len(o.history.undo_stack)
+        o.callout_size_field.setValue(210)
+        self.assertEqual(len(o.history.undo_stack), steps, "scrubbing is one undo step")
+
+    def test_placed_in_an_asymmetric_margin(self):
+        o = self.o
+        o.set_margin_linked(False)
+        o.set_margin_side("right", 260)
+        o.set_margin_side("left", 0)
+        co = self.make((540, 180), (580, 220))  # at the image's right edge
+        dest = co.extra["dest"]
+        self.assertGreater(dest.left(), 580, "beside it, in the right margin")
+        self.assertTrue(o._doc_outer().contains(dest))
 
 
 class ToolTests(CritiqueCase):

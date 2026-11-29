@@ -152,6 +152,7 @@ class Overlay(QWidget):
         self.callout_shape = "ellipse"   # or "rect"
         self.callout_mag = 2.0
         self.callout_lines = True
+        self._last_critique_made = None  # the tool's settings edit it until another tool is picked
         self._shape_popup = None
         # Unconstrained drag end of the shape being drawn, so pressing or
         # releasing Shift mid-drag can re-apply the constraint.
@@ -1281,7 +1282,11 @@ class Overlay(QWidget):
                                             lambda v, st: int(round(v)) + st * 25,
                                             "Magnification: drag, scroll or click", w, width=88)
         self.callout_mag_field.valueChanged.connect(lambda v: self._set_callout(mag=v / 100.0))
+        self._hoverable(self.callout_mag_field, "Zoom: how much the view magnifies. Keeps the view's size")
         h.addWidget(self.callout_mag_field)
+        self.callout_size_field = px_field("Size", 24, 900, "View size (longer side). Keeps the zoom", w, width=92)
+        self.callout_size_field.valueChanged.connect(lambda v: self._set_callout(size=v))
+        h.addWidget(self.callout_size_field)
         self.callout_lines_btn = QToolButton(w)
         self.callout_lines_btn.setObjectName("Seg")
         self.callout_lines_btn.setText("Lines")
@@ -1930,15 +1935,19 @@ class Overlay(QWidget):
         stroke = self._floating or self.selection
         angle = stroke.rotation if sel_mod.rotatable(stroke) else 0.0
         pad = 3 / self._view_scale()
-        local = sel_mod.local_bounds(stroke).adjusted(-pad, -pad, pad, pad)
-        outline = QPolygonF([self._to_view(p) for p in brush.local_transform(stroke).map(QPolygonF(local))])
+        m = brush.local_transform(stroke)
+        outlines = [QPolygonF([self._to_view(p) for p in m.map(QPolygonF(r.adjusted(-pad, -pad, pad, pad)))])
+                    for r in sel_mod.outline_rects(stroke)]
+        outline = outlines[0]
         painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(angle))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(angle) or self.capture is not None
+                              and (self.capture.flip_h or self.capture.flip_v))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(0, 0, 0, 140), 1))
-        painter.drawPolygon(outline)
-        painter.setPen(QPen(QColor(77, 171, 247, 230), 1, Qt.PenStyle.DashLine))
-        painter.drawPolygon(outline)
+        for poly in outlines:
+            painter.setPen(QPen(QColor(0, 0, 0, 140), 1))
+            painter.drawPolygon(poly)
+            painter.setPen(QPen(QColor(77, 171, 247, 230), 1, Qt.PenStyle.DashLine))
+            painter.drawPolygon(poly)
         points = sel_mod.handles(stroke, self._rotate_distance())
         rotate = points.pop("rotate", None)
         if rotate is not None:
@@ -2314,6 +2323,8 @@ class Overlay(QWidget):
     # hotkey and a toolbar control can't disagree about what's selected.
 
     def _set_mode(self, mode):
+        if mode != getattr(self, "mode", None):
+            self._last_critique_made = None
         if mode != "text":
             self._commit_text()
         if mode != "select":
@@ -2524,19 +2535,60 @@ class Overlay(QWidget):
         self.update()
 
     def _set_callout(self, **values):
-        sel = self._selected_critique("callout")
-        for name, value in values.items():
-            setattr(self, {"shape": "callout_shape", "mag": "callout_mag", "lines": "callout_lines"}[name], value)
-        if sel is not None:
+        """Shape, zoom, view size (longer side, on-screen px) or lines, for
+        the selected callout (or the one just made with the tool) and the
+        next one. Zoom keeps the view's size and changes the region; Size
+        keeps the zoom and changes both about their centers."""
+        target = self._critique_target("callout")
+        for name in ("shape", "mag", "lines"):
+            if name in values:
+                setattr(self, {"shape": "callout_shape", "mag": "callout_mag", "lines": "callout_lines"}[name],
+                        values[name])
+        if target is not None:
             def apply(st):
                 if "shape" in values:
                     st.variant = values["shape"]
-                if "mag" in values:
-                    st.extra["mag"] = values["mag"]
                 if "lines" in values:
                     st.extra["lines"] = values["lines"]
-            self._modify_selection(apply, merge_key="callout_mag" if "mag" in values else None)
+                dest = QRectF(st.extra["dest"])
+                if "mag" in values:
+                    zoom = max(sel_mod.MIN_ZOOM, min(sel_mod.MAX_ZOOM, values["mag"]))
+                    st.extra["src_size"] = (dest.width() / zoom, dest.height() / zoom)
+                if "size" in values:
+                    zoom = brush.callout_zoom(st)
+                    k = (values["size"] / self._view_scale()) / max(dest.width(), dest.height())
+                    c = dest.center()
+                    w, h = dest.width() * k, dest.height() * k
+                    st.extra["dest"] = QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
+                    st.extra["src_size"] = (w / zoom, h / zoom)
+            merge = "callout_mag" if "mag" in values else "callout_size" if "size" in values else None
+            self._modify_critique(target, apply, merge)
         self._sync_critique_widgets()
+
+    def _critique_target(self, shape):
+        """What critique settings edit: the selected annotation of that
+        kind, or with the tool active, the one it just made."""
+        sel = self._selected_critique(shape)
+        if sel is not None:
+            return sel
+        t = self._last_critique_made
+        if self.mode == shape and t is not None and t.shape == shape and self.history.contains(t):
+            return t
+        return None
+
+    def _modify_critique(self, st, fn, merge_key=None):
+        """Apply fn to a copy of committed `st` as one undo step (merged
+        while a field is scrubbed) and show it at once."""
+        if st is self.selection:
+            self._modify_selection(fn, merge_key)
+            return
+        new = st.copy()
+        fn(new)
+        self.history.replace(st, new, merge_key)
+        self._last_critique_made = new
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
 
     def _sync_critique_widgets(self):
         if not hasattr(self, "marker_style_btns"):
@@ -2564,11 +2616,16 @@ class Overlay(QWidget):
         self.spot_dim_field.setValue(round((sp.extra.get("dim", 0.6) if sp is not None else self.spot_dim) * 100),
                                      emit=False)
         self.spot_edge_btn.setChecked(sp.extra.get("edge", True) if sp is not None else self.spot_edge)
+        co = self._critique_target("callout")
         shape = co.variant if co is not None else self.callout_shape
         for name, b in self.callout_shape_btns.items():
             b.setChecked(name == shape)
-        mag = co.extra.get("mag", 2.0) if co is not None else self.callout_mag
+        mag = brush.callout_zoom(co) if co is not None else self.callout_mag
         self.callout_mag_field.setValue(round(mag * 100), emit=False)
+        self.callout_size_field.setEnabled(co is not None)
+        if co is not None:
+            dest = co.extra["dest"]
+            self.callout_size_field.setValue(round(max(dest.width(), dest.height()) * self._view_scale()), emit=False)
         self.callout_lines_btn.setChecked(co.extra.get("lines", True) if co is not None else self.callout_lines)
 
     def _callout_image(self):
@@ -2580,11 +2637,37 @@ class Overlay(QWidget):
             return self._display_image
         return self.capture.image.toImage()
 
-    def _place_callout(self, src):
-        """Turn a dragged source region into a callout: the magnified view
-        beside it, toward the side with the most room inside the canvas
-        (the margin counts), overlapping only when nothing else fits."""
-        mag = self.callout_mag
+    CALLOUT_CLICK = 0.12   # a click's region: this share of the image's shorter side
+    CALLOUT_VIEW_MAX = 0.4  # a new view's longer side: at most this share of the image's
+
+    def _finish_callout(self, st):
+        """Turn the dragged region into a callout (a click takes a default
+        square region there). The view is compact: the chosen zoom (2x to
+        start) unless that would make it larger than CALLOUT_VIEW_MAX of
+        the image, then less zoom, never under 1.25x; past that the region
+        itself is trimmed about its center."""
+        src = QRectF(st.points[0][0], st.points[-1][0]).normalized()
+        image = self.capture.image_rect()
+        if max(src.width(), src.height()) < 4.0 / self._view_scale():
+            side = min(image.width(), image.height()) * self.CALLOUT_CLICK
+            c = src.center()
+            src = QRectF(c.x() - side / 2, c.y() - side / 2, side, side)
+        cap = max(image.width(), image.height()) * self.CALLOUT_VIEW_MAX
+        longest = max(src.width(), src.height())
+        zoom = max(1.25, min(self.callout_mag, cap / longest))
+        if longest * zoom > cap:
+            k = cap / (longest * zoom)
+            c = src.center()
+            src = QRectF(c.x() - src.width() * k / 2, c.y() - src.height() * k / 2, src.width() * k, src.height() * k)
+        st.extra["src_size"] = (src.width(), src.height())
+        st.extra["dest"] = self._place_callout(src, zoom)
+        st.extra.pop("mag", None)
+        st.points = [(src.center(), brush.SHAPE_PRESSURE)]
+
+    def _place_callout(self, src, mag):
+        """The magnified view for a source region: beside it, toward the
+        side with the most room inside the canvas (the margin counts),
+        overlapping only when nothing else fits."""
         w, h = src.width() * mag, src.height() * mag
         area = self._doc_outer() if self.capture is not None else QRectF(self.rect())
         gap = 16 / self._view_scale()
@@ -3873,6 +3956,7 @@ class Overlay(QWidget):
             self.history.commit(st)
             self._commit_stroke_to_canvas(st)
             self._refresh_history_buttons()
+            self._last_critique_made = st
             self._sync_critique_widgets()
             self.update()
             return
@@ -3887,7 +3971,7 @@ class Overlay(QWidget):
             st.extra = {"dim": self.spot_dim, "edge": self.spot_edge}
         else:
             st.variant = self.callout_shape
-            st.extra = {"mag": self.callout_mag, "lines": self.callout_lines}
+            st.extra = {"lines": self.callout_lines}
         st.points = [(QPointF(pos), brush.SHAPE_PRESSURE), (QPointF(pos), brush.SHAPE_PRESSURE)]
         self.current = st
         self._live_layer = None
@@ -4052,13 +4136,11 @@ class Overlay(QWidget):
                 self._mp = None
             shape_rect = self._shape_dirty_rect()
             self._shape_raw_end = None
-            if finished.shape is not None and brush.shape_is_degenerate(finished, 2.0 / self._view_scale()):
+            if finished.shape == "callout":
+                self._finish_callout(finished)
+            elif finished.shape is not None and brush.shape_is_degenerate(finished, 2.0 / self._view_scale()):
                 # A click without a drag: nothing to commit.
                 finished.points = []
-            elif finished.shape == "callout":
-                src = QRectF(finished.points[0][0], finished.points[-1][0]).normalized()
-                finished.extra["dest"] = self._place_callout(src)
-                finished.points = [(src.center(), brush.SHAPE_PRESSURE)]
             self.current = None
             self.lazy_pos = None
             self._live_layer = None
@@ -4067,6 +4149,9 @@ class Overlay(QWidget):
                 self.history.commit(finished)
                 self._commit_stroke_to_canvas(finished)
                 self._refresh_history_buttons()
+                if finished.shape in CRITIQUE:
+                    self._last_critique_made = finished
+                    self._sync_critique_widgets()
                 self._mark_dirty(*(p for p, _ in finished.points))
                 if finished.shape is not None:
                     # The finished shape's own bounds, not just the live

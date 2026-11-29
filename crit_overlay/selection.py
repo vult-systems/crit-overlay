@@ -35,6 +35,14 @@ def outline(stroke):
     return brush.local_transform(stroke).map(QPolygonF(local_bounds(stroke)))
 
 
+def outline_rects(stroke):
+    """The boxes the selection outline draws, in local coordinates: one,
+    or a callout's region and its magnified view separately."""
+    if stroke.shape == "callout" and stroke.extra.get("dest") is not None:
+        return [brush.callout_source_rect(stroke), QRectF(stroke.extra["dest"])]
+    return [local_bounds(stroke)]
+
+
 def center(stroke):
     return brush.local_transform(stroke).map(local_bounds(stroke).center())
 
@@ -177,28 +185,46 @@ def translated(stroke, dx, dy, part=None):
     return _transform_erasures(dup, QTransform.fromTranslate(dx, dy))
 
 
-MIN_MAG, MAX_MAG = 1.0, 12.0
+MIN_ZOOM, MAX_ZOOM = 1.0, 12.0
+MIN_CALLOUT = 6.0  # smallest source or view side, in image px
+
+
+def _projected_scale(pos, fixed, corner):
+    """How far along the fixed-to-corner diagonal the pointer is (1 = the
+    corner itself), so a corner follows the pointer wherever it drifts."""
+    vx, vy = corner.x() - fixed.x(), corner.y() - fixed.y()
+    d = vx * vx + vy * vy
+    if d < 1e-12:
+        return 1.0
+    return ((pos.x() - fixed.x()) * vx + (pos.y() - fixed.y()) * vy) / d
 
 
 def _resized_callout(orig, handle, pos, constrain):
-    """Corners resize the destination about the opposite corner (Shift
-    keeps its proportions); the source handle sets the magnification."""
+    """Each handle changes only its own part, in proportion, so the image
+    in the view is never stretched: a view corner scales the view about
+    the opposite corner, the region's corner scales the region about its
+    center. The other part stays; the zoom (view / region) follows,
+    within MIN_ZOOM..MAX_ZOOM."""
     dup = orig.copy()
     dest = QRectF(orig.extra["dest"])
+    src = brush.callout_source_rect(orig)
     if handle == "src":
-        c = orig.points[0][0]
-        half = max(abs(pos.x() - c.x()) / max(dest.width(), 1e-6), abs(pos.y() - c.y()) / max(dest.height(), 1e-6))
-        dup.extra["mag"] = max(MIN_MAG, min(MAX_MAG, 1.0 / max(2 * half, 1e-6)))
+        c = src.center()
+        s = _projected_scale(pos, c, src.bottomRight())
+        lo = max(MIN_CALLOUT / max(min(src.width(), src.height()), 1e-6), dest.width() / MAX_ZOOM / src.width())
+        hi = dest.width() / MIN_ZOOM / src.width()
+        s = max(lo, min(hi, s))
+        dup.extra["src_size"] = (src.width() * s, src.height() * s)
         return dup
-    fx = dest.right() if "l" in handle else dest.left()
-    fy = dest.bottom() if "t" in handle else dest.top()
-    w, h = abs(pos.x() - fx), abs(pos.y() - fy)
-    if constrain and dest.width() > 1e-6 and dest.height() > 1e-6:
-        s = max(w / dest.width(), h / dest.height())
-        w, h = dest.width() * s, dest.height() * s
-    w, h = max(w, 8.0), max(h, 8.0)
-    left = fx - w if "l" in handle else fx
-    top = fy - h if "t" in handle else fy
+    fixed = QPointF(dest.right() if "l" in handle else dest.left(), dest.bottom() if "t" in handle else dest.top())
+    corner = QPointF(dest.left() if "l" in handle else dest.right(), dest.top() if "t" in handle else dest.bottom())
+    s = _projected_scale(pos, fixed, corner)
+    lo = max(MIN_CALLOUT / max(min(dest.width(), dest.height()), 1e-6), src.width() * MIN_ZOOM / dest.width())
+    hi = src.width() * MAX_ZOOM / dest.width()
+    s = max(lo, min(hi, s))
+    w, h = dest.width() * s, dest.height() * s
+    left = fixed.x() - w if "l" in handle else fixed.x()
+    top = fixed.y() - h if "t" in handle else fixed.y()
     dup.extra["dest"] = QRectF(left, top, w, h)
     return dup
 
