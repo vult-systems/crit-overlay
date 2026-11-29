@@ -19,6 +19,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QPolygonF,
     QInputDevice,
     QPointingDevice,
@@ -35,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import analysis
 from . import brush
 from . import brushes
 from . import mypaint_engine
@@ -243,6 +245,19 @@ class Overlay(QWidget):
         self._margin_hover_side = None  # the handle under the pointer
         self._hud_hover = False
         self._margin_color_popup = None
+        # Image analysis (analysis.py): a non-destructive view of the
+        # capture. _display_image is the processed image (unmirrored, in
+        # document orientation); _view_image_cache the flipped copy drawn on
+        # screen. Recomputed shortly after a change, so scrubbing stays
+        # responsive on big captures.
+        self.analysis = analysis.Adjustments()
+        self._display_image = None
+        self._display_key = None
+        self._view_image_cache = (None, None)
+        self._compare_original = False   # O held, or the HUD's compare button
+        self._analysis_timer = QTimer(self)
+        self._analysis_timer.setSingleShot(True)
+        self._analysis_timer.timeout.connect(self._refresh_analysis)
         # Set by app.py when there is a tray icon to come back from. Without
         # one, Esc exits: a hidden overlay with no tray would be an
         # invisible process nobody can reach (#14).
@@ -734,17 +749,21 @@ class Overlay(QWidget):
 
     def _margin_handle_rects(self):
         """{side: QRectF} in window coordinates, straddling the outer edge."""
-        r = self._margin_outer_view()
-        if r is None:
+        if self.capture is None:
             return {}
+        # Each side's midpoint in document coordinates, then on screen, so
+        # the right handle moves the right margin in a mirrored view too.
+        o = self._doc_outer()
+        c = o.center()
         long_, short = self._MARGIN_HANDLE
-        c = r.center()
-        return {
-            "top": QRectF(c.x() - long_ / 2, r.top() - short / 2, long_, short),
-            "bottom": QRectF(c.x() - long_ / 2, r.bottom() - short / 2, long_, short),
-            "left": QRectF(r.left() - short / 2, c.y() - long_ / 2, short, long_),
-            "right": QRectF(r.right() - short / 2, c.y() - long_ / 2, short, long_),
-        }
+        mids = {"top": QPointF(c.x(), o.top()), "bottom": QPointF(c.x(), o.bottom()),
+                "left": QPointF(o.left(), c.y()), "right": QPointF(o.right(), c.y())}
+        out = {}
+        for side, p in mids.items():
+            v = self.capture.to_view(p)
+            w, h = (long_, short) if side in ("top", "bottom") else (short, long_)
+            out[side] = QRectF(v.x() - w / 2, v.y() - h / 2, w, h)
+        return out
 
     def _margin_handles_allowed(self):
         return (self.capture is not None and self.margin_enabled and not self._ui_hidden and not self.pass_through
@@ -2115,6 +2134,8 @@ class Overlay(QWidget):
         add("Shift+Delete", self.clear)
         add("M", self.toggle_margin)
         add("Shift+B", self.cycle_backdrop)
+        add("Shift+G", self.toggle_grayscale)
+        add("Shift+H", self.toggle_mirror)
         add("Esc", self._escape)
 
     def _toast(self, text, ms=C.TOAST_DURATION_MS):
@@ -2551,6 +2572,93 @@ class Overlay(QWidget):
         self._cycle_backdrop()
         self._toast(f"Backdrop: {self._BACKDROP_LABEL[self.backdrop]}", 900)
 
+    # -- image analysis -------------------------------------------------------
+    #
+    # Original, grayscale, value groups or saturation, with squint blur,
+    # exposure and contrast, all on a copy of the image (analysis.py).
+    # Annotations sit on their own layer and never change. Mirroring flips
+    # the whole view, so annotations, guides and callouts stay on the
+    # features they mark. Exports show the original unless "Include in
+    # export" is on.
+
+    def set_analysis(self, **values):
+        """Change analysis settings (mode, steps, blur, exposure, contrast,
+        flip_h, flip_v, include_in_export) and refresh the view."""
+        a = self.analysis
+        for name, value in values.items():
+            setattr(a, name, value)
+        if self.capture is not None and ("flip_h" in values or "flip_v" in values):
+            # The image stays where it is on screen; only its content (and
+            # the margin and annotations) mirror around its center.
+            image_view = self.capture.transform().mapRect(self.capture.image_rect())
+            self.capture.flip_h, self.capture.flip_v = a.flip_h, a.flip_v
+            moved = self.capture.transform().mapRect(self.capture.image_rect())
+            self.capture.offset += image_view.topLeft() - moved.topLeft()
+            if not self.canvas_strip.isHidden():
+                self._place_canvas_strip()
+        self._analysis_timer.start(40)
+        self._sync_canvas_strip()
+        self.update()
+
+    def reset_analysis(self):
+        include = self.analysis.include_in_export
+        self.set_analysis(mode="original", steps=5, blur=0.0, exposure=0.0, contrast=0.0, flip_h=False,
+                          flip_v=False, include_in_export=include)
+
+    def toggle_grayscale(self):
+        """Shift+G: grayscale on or off (from any analysis mode)."""
+        if self.capture is None:
+            self._toast("Capture an area first (R or Shift+R)")
+            return
+        mode = "original" if self.analysis.mode == "grayscale" else "grayscale"
+        self.set_analysis(mode=mode)
+        self._toast(analysis.MODE_LABELS[mode], 900)
+
+    def toggle_mirror(self):
+        """Shift+H: mirror the view left to right."""
+        if self.capture is None:
+            self._toast("Capture an area first (R or Shift+R)")
+            return
+        self.set_analysis(flip_h=not self.analysis.flip_h)
+        self._toast("Mirrored" if self.analysis.flip_h else "Not mirrored", 900)
+
+    def set_compare_original(self, held):
+        """Hold O (or the HUD's compare button): the original image, for a
+        before/after look at the analysis view."""
+        if held != self._compare_original:
+            self._compare_original = held
+            self.update()
+
+    def _refresh_analysis(self):
+        cap = self.capture
+        if cap is None:
+            self._display_image = None
+            return
+        key = (id(cap), self.analysis.key())
+        if key == self._display_key:
+            return
+        self._display_key = key
+        if self.analysis.is_identity():
+            self._display_image = None
+        else:
+            self._display_image = analysis.apply(cap.image, self.analysis)
+        self._view_image_cache = (None, None)
+        self.update()
+
+    def _view_image(self):
+        """The image as drawn on screen: processed (unless comparing) and
+        mirrored with the view."""
+        cap = self.capture
+        base = cap.image if (self._compare_original or self._display_image is None) else self._display_image
+        if not (cap.flip_h or cap.flip_v):
+            return base
+        key = (id(base), cap.flip_h, cap.flip_v)
+        cached_key, cached = self._view_image_cache
+        if cached_key != key:
+            cached = analysis.mirrored(base, cap.flip_h, cap.flip_v)
+            self._view_image_cache = (key, cached)
+        return cached
+
     def _finish_region_selection(self, end_pos):
         anchor = self._selection_anchor
         self._cancel_selection_state()
@@ -2591,13 +2699,14 @@ class Overlay(QWidget):
             return
         dpr = max(1.0, float(self.devicePixelRatioF()))
         full = QRectF(self.rect())
-        scale, offset = capture_mod.fit(self._doc_outer(), full, dpr)
+        scale, offset = capture_mod.fit(self.capture.flip_rect(self._doc_outer()), full, dpr)
         # Leave room above for the toolbar and below for the canvas strip,
         # unless that would shrink the capture: image pixels 1:1 matter
         # more than the chrome sitting off the margin.
         top, bottom = self._chrome_reserve()
         if top or bottom:
-            r_scale, r_offset = capture_mod.fit(self._doc_outer(), full.adjusted(0, top, 0, -bottom), dpr)
+            r_scale, r_offset = capture_mod.fit(self.capture.flip_rect(self._doc_outer()),
+                                                full.adjusted(0, top, 0, -bottom), dpr)
             if r_scale >= scale - 1e-9:
                 scale, offset = r_scale, r_offset
         self.capture.scale = scale
@@ -2688,6 +2797,9 @@ class Overlay(QWidget):
             self._end_stroke()
         self.region = None
         self.capture = cap
+        cap.flip_h, cap.flip_v = self.analysis.flip_h, self.analysis.flip_v
+        self._display_key = None
+        self._refresh_analysis()
         self._panel_moved_in_capture = False
         self.history.clear()
         self.current = None
@@ -2729,8 +2841,17 @@ class Overlay(QWidget):
         # The backdrop as set, also during pass-through (which only hides
         # it on screen).
         backdrop = self._backdrop_fill(ignore_pass_through=True)
-        return capture_mod.compose_export(self.capture, self._canvas, self._canvas_origin,
-                                          self._margin_px(), margin_fill, backdrop)
+        # The analysis view goes into the export only when asked for: the
+        # processed image and the mirroring, exactly as on screen.
+        shown = self.analysis.include_in_export and self.analysis.is_active()
+        out = capture_mod.compose_export(self.capture, self._canvas, self._canvas_origin, self._margin_px(),
+                                         margin_fill, backdrop,
+                                         source_image=self._display_image if shown else None)
+        if shown and (self.analysis.flip_h or self.analysis.flip_v):
+            dpr = out.devicePixelRatio()
+            out = QPixmap.fromImage(analysis.mirrored(out.toImage(), self.analysis.flip_h, self.analysis.flip_v))
+            out.setDevicePixelRatio(dpr)
+        return out
 
     def _stop_panning(self):
         """Forget Space and any drag in progress. Called when the key or
@@ -2796,6 +2917,10 @@ class Overlay(QWidget):
             self._set_peek(True)
             event.accept()
             return
+        if event.key() == Qt.Key.Key_O and not event.modifiers() and not event.isAutoRepeat():
+            self.set_compare_original(True)
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Space:
             if not event.isAutoRepeat() and self.capture is not None and not self._selecting:
                 self._space_held = True
@@ -2819,6 +2944,8 @@ class Overlay(QWidget):
             self._shift_changed()
         if event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat():
             self._shift_changed()
+        if event.key() == Qt.Key.Key_O and not event.isAutoRepeat():
+            self.set_compare_original(False)
         if event.key() == Qt.Key.Key_H and not event.isAutoRepeat():
             self._set_peek(False)
             event.accept()
@@ -2864,7 +2991,7 @@ class Overlay(QWidget):
             return
         doc = cap.to_doc(view_pos)
         scale = max(self.ZOOM_MIN, min(self.ZOOM_MAX, cap.scale * factor))
-        self._set_view(scale, QPointF(view_pos.x() - doc.x() * scale, view_pos.y() - doc.y() * scale))
+        self._set_view(scale, cap.offset_for(view_pos, doc, scale))
 
     def zoom_by(self, factor):
         self.zoom_at(self._zoom_anchor(), factor)
@@ -2897,8 +3024,8 @@ class Overlay(QWidget):
         doc = cap.to_doc(anchor)
         scale = cap.dpr / self._window_dpr()
         d = self._window_dpr()
-        self._set_view(scale, QPointF(capture_mod.snap(anchor.x() - doc.x() * scale, d),
-                                      capture_mod.snap(anchor.y() - doc.y() * scale, d)))
+        offset = cap.offset_for(anchor, doc, scale)
+        self._set_view(scale, QPointF(capture_mod.snap(offset.x(), d), capture_mod.snap(offset.y(), d)))
 
     def wheelEvent(self, event):
         # Wheel zooms around the cursor, on a capture (a live screen can't
@@ -2970,6 +3097,7 @@ class Overlay(QWidget):
 
     def focusOutEvent_reset_temporary(self):
         self._set_peek(False)
+        self.set_compare_original(False)
         if self._adjust is not None:
             self._adjust_input("release", QPointF())
 
@@ -3157,7 +3285,7 @@ class Overlay(QWidget):
         self._panning = None
         self._space_held = False
         for popup in (self._color_popup, self._margin_color_popup, self.canvas_strip.dims_popup,
-                      self.canvas_strip.backdrop_menu):
+                      self.canvas_strip.backdrop_menu, self.canvas_strip.analysis_panel.popup):
             if popup is not None and popup.isVisible():
                 popup.close()
         self._pass_through_badge.hide()
@@ -3962,7 +4090,11 @@ class Overlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, resampled)
         if self.margin_enabled:
             painter.fillRect(QRectF(outer_dev), region_mod.margin_color(self.margin_color, self.margin_opacity))
-        painter.drawPixmap(QRectF(image_dev), cap.image, QRectF(cap.image.rect()))
+        shown = self._view_image()
+        if hasattr(shown, "toImage"):
+            painter.drawPixmap(QRectF(image_dev), shown, QRectF(shown.rect()))
+        else:
+            painter.drawImage(QRectF(image_dev), shown, QRectF(shown.rect()))
         fill = self._backdrop_fill()
         if fill is not None:
             painter.fillRect(QRectF(image_dev), fill)
@@ -4503,7 +4635,7 @@ class Overlay(QWidget):
             self.hover_tip.hide()
             self._pass_through_badge.hide()
             for popup in (self._color_popup, self._margin_color_popup, self.canvas_strip.dims_popup,
-                          self.canvas_strip.backdrop_menu):
+                          self.canvas_strip.backdrop_menu, self.canvas_strip.analysis_panel.popup):
                 if popup is not None and popup.isVisible():
                     popup.close()
             saved_cursor = self.cursor_pos

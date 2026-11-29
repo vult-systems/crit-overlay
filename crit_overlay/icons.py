@@ -336,7 +336,9 @@ LUCIDE = {
     "exit": "x", "hide": "chevron-down", "settings": "settings",
     "chevron_down": "chevron-down", "chevron_right": "chevron-right",
     "fit": "minimize-2", "actual": "zoom-in", "link": "link-2", "unlink": "unlink-2",
-    "margin_band": "square-square", "close_capture": "image-off", "ruler": "ruler",
+    "margin_band": "square-square", "close_capture": "image-off",
+    "analysis": "contrast", "mirror_h": "arrow-left-right", "mirror_v": "arrow-up-down", "compare": "eye",
+    "guides": "grid-3x3", "marker": "hash", "spotlight": "focus", "callout": "search", "rotate": "rotate-cw", "ruler": "ruler",
 }
 LUCIDE_STROKE = 1.75  # a touch lighter than Lucide's 2, for 20 px on a dark bar
 _svg_cache = {}

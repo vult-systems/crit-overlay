@@ -26,7 +26,20 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QVBoxLay
 from . import constants as C
 from . import icons
 from .color_popup import swatch_icon
+from .analysis_panel import AnalysisPanel
 from .ui_widgets import MenuRow, percent_field, place_popup, popup_frame, px_field
+
+def analysis_label(a):
+    from .analysis import MODE_LABELS
+    parts = [MODE_LABELS[a.mode]]
+    if a.blur:
+        parts.append("squint")
+    if a.exposure or a.contrast:
+        parts.append("adjusted")
+    if a.flip_h or a.flip_v:
+        parts.append("mirrored")
+    return ", ".join(parts)
+
 
 _SIDE_CAPTION = {"top": "Top", "right": "Right", "bottom": "Bottom", "left": "Left"}
 _BACKDROP_LABEL = {None: "Off", "white": "White", "black": "Black"}
@@ -103,6 +116,18 @@ class CanvasStrip(QFrame):
         self.backdrop_opacity_field.setFixedWidth(100)
         self.backdrop_opacity_field.valueChanged.connect(overlay._set_backdrop_opacity)
         g.addWidget(self.backdrop_opacity_field)
+
+        # -- view: image analysis (and composition guides) -------------------
+        self.sep2 = QFrame(self)
+        self.sep2.setObjectName("Sep")
+        self.sep2.setFixedSize(1, 18)
+        h.addSpacing(4)
+        h.addWidget(self.sep2)
+        h.addSpacing(4)
+        self.view_row, g = group()
+        self.analysis_btn = button(self.view_row, g, "analysis", "", checkable=True)
+        self.analysis_btn.clicked.connect(self._show_analysis)
+        self.analysis_panel = AnalysisPanel(overlay)
 
         self._build_dims_panel()
         self._build_backdrop_menu()
@@ -187,6 +212,11 @@ class CanvasStrip(QFrame):
             self.backdrop_btns[value] = b
         pop.setFixedWidth(150)
 
+    def _show_analysis(self):
+        # A checkable button only to show the state; clicking opens the panel.
+        self.analysis_btn.setChecked(self._overlay.analysis.is_active())
+        self.analysis_panel.show_at(self.analysis_btn)
+
     def _show_backdrop_menu(self):
         place_popup(self.backdrop_menu, self.backdrop_btn)
 
@@ -228,5 +258,15 @@ class CanvasStrip(QFrame):
         self.backdrop_opacity_field.setEnabled(o.backdrop is not None)
         for w in widgets:
             w.blockSignals(False)
+        has_capture = o.capture is not None
+        self.view_row.setVisible(has_capture)
+        self.sep2.setVisible(has_capture)
+        a = o.analysis
+        self.analysis_btn.setChecked(a.is_active())
+        self.analysis_btn.setToolTip(
+            f"Image analysis: {analysis_label(a)}. Grayscale (Shift+G), value groups, saturation, squint, "
+            "mirror (Shift+H); hold O for the original")
+        if self.analysis_panel.popup.isVisible():
+            self.analysis_panel.sync()
         self.sync_dims()
         self.adjustSize()

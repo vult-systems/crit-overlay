@@ -64,13 +64,18 @@ def crop_grab(full, rect, dpr):
 
 
 class Capture:
-    __slots__ = ("image", "dpr", "offset", "scale", "source_rect")
+    __slots__ = ("image", "dpr", "offset", "scale", "source_rect", "flip_h", "flip_v")
 
     def __init__(self, image, source_rect):
         self.image = image
         self.dpr = image.devicePixelRatio() or 1.0
         self.offset = QPointF(0, 0)
         self.scale = 1.0
+        # A mirrored view (image analysis): the whole canvas, image, margin
+        # and annotations, flips about the image's center. Document
+        # coordinates don't change, so strokes stay on what they mark.
+        self.flip_h = False
+        self.flip_v = False
         # Where it was selected, in window coordinates (for the log only).
         self.source_rect = source_rect
 
@@ -100,20 +105,42 @@ class Capture:
         def to_device(r):
             tl = self.to_view(r.topLeft())
             br = self.to_view(QPointF(r.x() + r.width(), r.y() + r.height()))
-            return device_rect(QRectF(tl, br), window_dpr)
+            return device_rect(QRectF(tl, br).normalized(), window_dpr)
         return to_device(self.outer_rect(margin)), to_device(self.image_rect())
+
+    def flip(self):
+        """Document to mirrored document (identity unless flipped)."""
+        t = QTransform()
+        s = self.size()
+        if self.flip_h:
+            t.translate(s.width(), 0)
+            t.scale(-1, 1)
+        if self.flip_v:
+            t.translate(0, s.height())
+            t.scale(1, -1)
+        return t
+
+    def flip_rect(self, rect):
+        return self.flip().mapRect(QRectF(rect))
 
     def transform(self):
         t = QTransform()
         t.translate(self.offset.x(), self.offset.y())
         t.scale(self.scale, self.scale)
-        return t
+        return self.flip() * t
+
+    def offset_for(self, view_pos, doc, scale):
+        """The offset that puts document point `doc` at `view_pos` at
+        `scale` (zooming about the cursor, actual pixels)."""
+        f = self.flip().map(QPointF(doc))
+        return QPointF(view_pos.x() - f.x() * scale, view_pos.y() - f.y() * scale)
 
     def to_doc(self, pos):
-        return QPointF((pos.x() - self.offset.x()) / self.scale, (pos.y() - self.offset.y()) / self.scale)
+        inverse, _ok = self.transform().inverted()
+        return inverse.map(QPointF(pos))
 
     def to_view(self, pos):
-        return QPointF(pos.x() * self.scale + self.offset.x(), pos.y() * self.scale + self.offset.y())
+        return self.transform().map(QPointF(pos))
 
 
 def snap(value, dpr):
@@ -140,9 +167,10 @@ def canvas_size(outer):
     return QSize(math.ceil(outer.width()), math.ceil(outer.height()))
 
 
-def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop_fill):
+def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop_fill, source_image=None):
     """The capture as saved by F9: margin (opaque), image, backdrop wash and
     strokes, at the image's own pixel density. No desktop content.
+    `source_image` replaces the captured image (an analysis view), same size.
 
     canvas: stroke layer whose top-left is at `canvas_origin` (document
     coordinates). margin_fill: QColor or None for no margin. backdrop_fill:
@@ -159,7 +187,11 @@ def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop
     try:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         # Device pixels throughout: the image goes in 1:1.
-        painter.drawPixmap(QRectF(l, t, img_w, img_h), capture.image, QRectF(0, 0, img_w, img_h))
+        source = capture.image if source_image is None else source_image
+        if hasattr(source, "toImage"):
+            painter.drawPixmap(QRectF(l, t, img_w, img_h), source, QRectF(0, 0, img_w, img_h))
+        else:
+            painter.drawImage(QRectF(l, t, img_w, img_h), source, QRectF(0, 0, img_w, img_h))
         if backdrop_fill is not None:
             painter.fillRect(QRectF(l, t, img_w, img_h), backdrop_fill)
         if canvas is not None and not canvas.isNull():
