@@ -96,7 +96,7 @@ class SpotlightTests(CritiqueCase):
     def test_spotlights_dim_the_rest_and_export(self):
         o = self.o
         o._set_mode("spotlight")
-        o._set_spot(dim=0.8, edge=False)
+        o._set_spot(dim=0.8, edge=False, multi=True)
         self.drag_doc((50, 50), (150, 150))
         self.drag_doc((400, 200), (550, 350))
         self.assertEqual([s.shape for s in o.history], ["spotlight", "spotlight"])
@@ -107,6 +107,49 @@ class SpotlightTests(CritiqueCase):
         d = o.capture.dpr
         self.assertEqual(shot.pixelColor(round(100 * d), round(100 * d)).getRgb()[:3], GRAB_COLOR.getRgb()[:3])
         self.assertLess(shot.pixelColor(round(300 * d), round(100 * d)).green(), 80)
+
+    def test_single_replaces_and_multiple_adds(self):
+        o = self.o
+        o._set_mode("spotlight")
+        self.assertFalse(o.spot_multi, "Single to start")
+        self.drag_doc((50, 50), (150, 150))
+        first = o.history.strokes[-1]
+        self.drag_doc((300, 100), (400, 200))
+        self.assertEqual(len([st for st in o.history if st.shape == "spotlight"]), 1)
+        self.assertLess(self.shown(100, 100)[1], 120, "the first one is gone")
+        o.undo()
+        self.assertIs(o.history.strokes[-1], first, "one undo step brings it back")
+        o.spot_count_btns[True].click()
+        self.drag_doc((300, 100), (400, 200))
+        self.assertEqual(len([st for st in o.history if st.shape == "spotlight"]), 2)
+
+    def test_overlapping_spotlights_dim_once(self):
+        o = self.o
+        o._set_mode("spotlight")
+        o._set_spot(dim=0.5, edge=False, multi=True)
+        self.drag_doc((50, 50), (200, 200))
+        self.drag_doc((150, 150), (300, 300))
+        self.assertEqual(self.shown(175, 175)[:3], GRAB_COLOR.getRgb()[:3], "the overlap is lit, not dimmed twice")
+        outside = self.shown(450, 100)
+        self.assertAlmostEqual(outside[1], round(200 * 0.5), delta=3, msg="dimmed once, at the set strength")
+
+    def test_settings_edit_live(self):
+        o = self.o
+        o._set_mode("spotlight")
+        o._set_spot(dim=0.4, edge=False)
+        self.drag_doc((50, 50), (150, 150))
+        before = self.shown(300, 100)[1]
+        o.spot_dim_field.setValue(80)
+        self.assertLess(self.shown(300, 100)[1], before - 40, "Dim repaints every spotlight at once")
+        o._set_spot(shape="rect")
+        self.assertEqual(o.history.strokes[-1].variant, "rect", "the one just drawn changes")
+        self.assertEqual(self.shown(55, 55)[:3], GRAB_COLOR.getRgb()[:3], "its corner is lit now")
+        o.spot_edge_btn.click()
+        self.assertTrue(o.history.strokes[-1].extra["edge"])
+        o._set_mode("select")
+        self.click_doc(100, 100)
+        o._set_spot(shape="ellipse")
+        self.assertEqual(o.selection.variant, "ellipse", "and a selected one")
 
     def test_move_resize_rotate_and_undo(self):
         o = self.o

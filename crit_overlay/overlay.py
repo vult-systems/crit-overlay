@@ -149,6 +149,7 @@ class Overlay(QWidget):
         self.spot_shape = "ellipse"      # or "rect"
         self.spot_dim = 0.6
         self.spot_edge = True
+        self.spot_multi = False          # Single: a new spotlight replaces the last
         self.callout_shape = "ellipse"   # or "rect"
         self.callout_mag = 2.0
         self.callout_lines = True
@@ -1254,7 +1255,19 @@ class Overlay(QWidget):
             b.setIconSize(QSize(16, 16))
             b.clicked.connect(lambda checked=False, sh=shape: self._set_spot(shape=sh))
             self.spot_shape_btns[shape] = b
-        self.spot_dim_field = percent_field("Dim", 10, 95, "How dark the rest of the image gets", w)
+        self.spot_count_btns = {}
+        for multi, label, tip in ((False, "Single", "Single: a new spotlight replaces the last one"),
+                                  (True, "Multiple", "Multiple: each new spotlight adds a region")):
+            b = QToolButton(w)
+            b.setObjectName("Seg")
+            b.setText(label)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda checked=False, m=multi: self._set_spot(multi=m))
+            self._hoverable(b, tip)
+            h.addWidget(b)
+            self.spot_count_btns[multi] = b
+        self.spot_dim_field = percent_field("Dim", 10, 95, "How dark the rest of the image gets (all spotlights)", w)
         self.spot_dim_field.setFixedWidth(96)
         self.spot_dim_field.valueChanged.connect(lambda v: self._set_spot(dim=v / 100.0))
         h.addWidget(self.spot_dim_field)
@@ -2519,18 +2532,22 @@ class Overlay(QWidget):
             self._modify_selection(resize, merge_key="marker_size")
 
     def _set_spot(self, **values):
-        sel = self._selected_critique("spotlight")
+        """Spotlight settings. Dim is one strength for the whole
+        composition and repaints at once; shape and edge belong to each
+        region: the selected one (or the one just made with the tool) and
+        the next. Multiple decides whether a new region joins the others or
+        replaces them."""
+        names = {"shape": "spot_shape", "dim": "spot_dim", "edge": "spot_edge", "multi": "spot_multi"}
         for name, value in values.items():
-            setattr(self, {"shape": "spot_shape", "dim": "spot_dim", "edge": "spot_edge"}[name], value)
-        if sel is not None:
+            setattr(self, names[name], value)
+        target = self._critique_target("spotlight")
+        if target is not None and ("shape" in values or "edge" in values):
             def apply(st):
                 if "shape" in values:
                     st.variant = values["shape"]
-                if "dim" in values:
-                    st.extra["dim"] = values["dim"]
                 if "edge" in values:
                     st.extra["edge"] = values["edge"]
-            self._modify_selection(apply, merge_key="spot_dim" if "dim" in values else None)
+            self._modify_critique(target, apply)
         self._sync_critique_widgets()
         self.update()
 
@@ -2610,11 +2627,13 @@ class Overlay(QWidget):
             self.marker_size_field.setValue(round(brush.local_rect(m).height() * self._view_scale()), emit=False)
         else:
             self.marker_size_field.setValue(self.marker_size, emit=False)
+        sp = self._critique_target("spotlight")
         shape = sp.variant if sp is not None else self.spot_shape
         for name, b in self.spot_shape_btns.items():
             b.setChecked(name == shape)
-        self.spot_dim_field.setValue(round((sp.extra.get("dim", 0.6) if sp is not None else self.spot_dim) * 100),
-                                     emit=False)
+        for multi, b in self.spot_count_btns.items():
+            b.setChecked(multi == self.spot_multi)
+        self.spot_dim_field.setValue(round(self.spot_dim * 100), emit=False)
         self.spot_edge_btn.setChecked(sp.extra.get("edge", True) if sp is not None else self.spot_edge)
         co = self._critique_target("callout")
         shape = co.variant if co is not None else self.callout_shape
@@ -2698,7 +2717,7 @@ class Overlay(QWidget):
         spots = self._visible_spotlights()
         if not spots or self.capture is None:
             return
-        path, strength = brush.spotlight_mask(spots, self.capture.image_rect())
+        path, strength = brush.spotlight_mask(spots, self.capture.image_rect(), self.spot_dim)
         if path is None:
             return
         painter.save()
@@ -3278,7 +3297,7 @@ class Overlay(QWidget):
             finally:
                 brush.set_callout_source(self._callout_image())
         spots = [st for st in self.history if st.shape == "spotlight"]
-        dim = brush.spotlight_mask(spots, self.capture.image_rect()) if spots else (None, 0.0)
+        dim = brush.spotlight_mask(spots, self.capture.image_rect(), self.spot_dim)
         out = capture_mod.compose_export(self.capture, canvas, self._canvas_origin, self._margin_px(),
                                          margin_fill, backdrop,
                                          source_image=self._display_image if shown else None, dim=dim)
@@ -3968,7 +3987,7 @@ class Overlay(QWidget):
         st = Stroke(self.color, self.CRITIQUE_OUTLINE / self._view_scale(), 1.0, shape=self.mode)
         if self.mode == "spotlight":
             st.variant = self.spot_shape
-            st.extra = {"dim": self.spot_dim, "edge": self.spot_edge}
+            st.extra = {"edge": self.spot_edge}
         else:
             st.variant = self.callout_shape
             st.extra = {"lines": self.callout_lines}
@@ -4145,7 +4164,16 @@ class Overlay(QWidget):
             self.lazy_pos = None
             self._live_layer = None
             self._live_layer_origin = None
-            if finished.points:
+            replaced = ([st for st in self.history if st.shape == "spotlight"]
+                        if finished.points and finished.shape == "spotlight" and not self.spot_multi else [])
+            if replaced:
+                self.history.change(replaced, [finished])
+                self._rebuild_canvas()
+                self._refresh_history_buttons()
+                self._last_critique_made = finished
+                self._sync_critique_widgets()
+                self.update()
+            elif finished.points:
                 self.history.commit(finished)
                 self._commit_stroke_to_canvas(finished)
                 self._refresh_history_buttons()

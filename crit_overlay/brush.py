@@ -499,16 +499,15 @@ def paint_marker(painter, stroke, color):
     painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
 
-def spotlight_mask(spotlights, area):
-    """(path, alpha): `area` minus every spotlight region (in their rotated
-    places), and how strongly to dim it (the strongest spotlight's)."""
+def spotlight_mask(spotlights, area, strength):
+    """(path, strength): `area` minus the union of every spotlight region
+    (in their rotated places). One fill for all of them, so overlapping
+    spotlights never dim twice or leave seams."""
     holes = QPainterPath()
     holes.setFillRule(Qt.FillRule.WindingFill)
-    strength = 0.0
     for s in spotlights:
         holes.addPath(local_transform(s).map(shape_path(s)))
-        strength = max(strength, float(s.extra.get("dim", 0.6)))
-    if strength <= 0.0:
+    if strength <= 0.0 or not spotlights:
         return None, 0.0
     outer = QPainterPath()
     outer.addRect(QRectF(area))
