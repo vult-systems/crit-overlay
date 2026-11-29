@@ -4069,9 +4069,20 @@ class Overlay(QWidget):
                 self._refresh_history_buttons()
                 self._mark_dirty(*(p for p, _ in finished.points))
                 if finished.shape is not None:
-                    self.update(shape_rect)
+                    # The finished shape's own bounds, not just the live
+                    # preview's: a callout gains its magnified view and
+                    # connecting lines only now, outside what was drawn.
+                    self.update(shape_rect.united(self._stroke_view_rect(finished)))
             else:
                 self.update()
+
+    def _stroke_view_rect(self, stroke):
+        """Window rect covering a shape annotation as drawn (rotation,
+        margins of its layer, a callout's view and lines)."""
+        bounds = QRectF(brush.shape_bounds(stroke))
+        if self.capture is not None:
+            bounds = self.capture.transform().mapRect(bounds)
+        return bounds.toAlignedRect().adjusted(-2, -2, 2, 2)
 
     def _point_over_ui(self, pos):
         # Don't let input create hidden zero-length strokes while the user

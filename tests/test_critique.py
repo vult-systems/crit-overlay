@@ -6,7 +6,7 @@ import unittest
 from tests import qt_env  # must come before other PySide6 imports
 
 from PySide6.QtCore import QPointF, QRect, Qt  # noqa: E402
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap  # noqa: E402
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion  # noqa: E402
 
 from crit_overlay import brush  # noqa: E402
 from crit_overlay import selection as sel_mod  # noqa: E402
@@ -159,6 +159,30 @@ class CalloutTests(CritiqueCase):
         d = o.capture.dpr
         px = shot.pixelColor(round((dest.left() + dest.width() * 0.2) * d), round(dest.center().y() * d))
         self.assertGreater(px.blue(), 150, "in the export at full resolution")
+
+    def test_a_new_callout_is_repainted_whole(self):
+        """The magnified view and its lines appear on release, not only
+        once the pointer happens to repaint them."""
+        o = self.o
+        o._set_mode("callout")
+        dirty = []
+        real_update = o.update
+
+        def spy(*args):
+            dirty.append(QRect(o.rect()) if not args else QRect(args[0]) if len(args) == 1 else QRect(*args))
+            real_update(*args)
+        o.update = spy
+        try:
+            self.drag_doc((100, 150), (140, 190))
+        finally:
+            o.update = real_update
+        co = o.history.strokes[-1]
+        view = o.capture.transform().mapRect(brush.callout_bounds(co)).toAlignedRect()
+        covered = QRegion()
+        for r in dirty:
+            covered = covered.united(QRegion(r))
+        missed = QRegion(view.adjusted(1, 1, -1, -1)).subtracted(covered)
+        self.assertTrue(missed.isEmpty(), "the whole callout was invalidated")
 
     def test_parts_move_independently_and_mag_handle(self):
         o = self.o
