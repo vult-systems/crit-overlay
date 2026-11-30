@@ -63,8 +63,8 @@ from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
-                         FontCombo, MenuRow, ScrubField, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
-                         size_field)
+                         FontCombo, MenuRow, PanelFrame, PanelHeader, ScrubField, angle_field, ToolbarGrip, close_panels,
+                         percent_field, place_popup, px_field, size_field)
 from .color_popup import swatch_icon
 from . import brush_preview
 
@@ -884,15 +884,16 @@ class Overlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         drag = self._margin_drag
         active = drag["side"] if drag is not None else None
+        pal = theme.P
         for side, rect in self._margin_handle_rects().items():
             linked_active = drag is not None and self.margin_linked
-            on = side == active or linked_active
-            painter.setPen(QPen(QColor(0, 0, 0, 120), 3))
+            on = side == active or linked_active or side == self._margin_hover_side
+            painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.shadow, 70)), 3))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             r = min(rect.width(), rect.height()) / 2
             painter.drawRoundedRect(rect, r, r)
-            painter.setPen(QPen(QColor(77, 171, 247), 1.5))
-            painter.setBrush(QColor(77, 171, 247) if on else QColor(255, 255, 255))
+            painter.setPen(QPen(QColor(pal.ink), 1.2))
+            painter.setBrush(QColor(pal.active if on else pal.surface))
             painter.drawRoundedRect(rect, r, r)
         # The width of the side being dragged, or of the handle under the
         # pointer.
@@ -1599,8 +1600,7 @@ class Overlay(QWidget):
     # -- More menu and Preferences ----------------------------------------------
 
     def _menu_popup(self):
-        menu = make_panel(QFrame(None))
-        menu.setObjectName("Toolbar")
+        menu = PanelFrame()
         menu.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
         v = QVBoxLayout(menu)
         v.setContentsMargins(6, 6, 6, 6)
@@ -1668,8 +1668,11 @@ class Overlay(QWidget):
     def _build_prefs(self):
         """Persistent preferences: how the pen feels and how the app starts."""
         pop, v = self._menu_popup()
-        v.setContentsMargins(10, 10, 10, 10)
+        v.setContentsMargins(12, 10, 12, 12)
         v.setSpacing(6)
+        v.addWidget(PanelHeader(pop, "Preferences", "prefs", icons.build_icon("settings", size=16),
+                                "Pen, cursor and startup", level="full"))
+        v.addSpacing(2)
         self._menu_heading(pop, v, "PRESSURE RESPONSE", first=True)
         r = QHBoxLayout()
         r.setSpacing(2)
@@ -1736,7 +1739,7 @@ class Overlay(QWidget):
         v.addWidget(self.autostart_btn)
         self.autostart_btn.hide()  # until app.py says autostart is available
         self.startup_heading.hide()
-        pop.setFixedWidth(250)
+        pop.setFixedWidth(276)
         return pop
 
     def _sync_prefs(self):
@@ -2041,7 +2044,7 @@ class Overlay(QWidget):
         pad = 4 / self._view_scale()
         painter.drawRect(brush.text_rect(te).adjusted(-pad, -pad, pad, pad))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(77, 171, 247, 90))
+        painter.setBrush(QColor(*theme.rgba_tuple(theme.P.active, 120)))
         for rect in self._editor.selection_rects():
             painter.drawRect(rect)
         caret = QPen(QColor(te.color), 2)
@@ -2077,26 +2080,33 @@ class Overlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(angle) or self.capture is not None
                               and (self.capture.flip_h or self.capture.flip_v))
         painter.setBrush(Qt.BrushStyle.NoBrush)
+        pal = theme.P
+        # Ink dashes on a light halo: readable over dark and light artwork.
         for poly in outlines:
-            painter.setPen(QPen(QColor(0, 0, 0, 140), 1))
+            painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.surface, 190)), 3))
             painter.drawPolygon(poly)
-            painter.setPen(QPen(QColor(77, 171, 247, 230), 1, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor(pal.ink), 1, Qt.PenStyle.DashLine))
             painter.drawPolygon(poly)
         points = sel_mod.handles(stroke, self._rotate_distance())
         rotate = points.pop("rotate", None)
+        drag = self._drag
+        rotating = drag is not None and drag["kind"] == "rotate"
         if rotate is not None:
-            # A stem from the top edge to the round rotation handle.
+            # A stem from the top edge to the round rotation handle, amber
+            # while it turns.
             top = (outline[0] + outline[1]) / 2
             v = self._to_view(rotate)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setPen(QPen(QColor(77, 171, 247, 200), 1))
+            painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.surface, 190)), 3))
             painter.drawLine(top, v)
-            painter.setBrush(QColor(255, 255, 255))
-            r = self._HANDLE_PX / 2 + 1
+            painter.setPen(QPen(QColor(pal.ink), 1))
+            painter.drawLine(top, v)
+            painter.setBrush(QColor(pal.active if rotating else pal.surface))
+            r = self._HANDLE_PX / 2 + 1.5
             painter.drawEllipse(v, r, r)
         h = self._HANDLE_PX
-        painter.setPen(QPen(QColor(77, 171, 247), 1))
-        painter.setBrush(QColor(255, 255, 255))
+        painter.setPen(QPen(QColor(pal.ink), 1))
+        painter.setBrush(QColor(pal.surface))
         for point in points.values():
             v = self._to_view(point)
             painter.save()
@@ -2104,8 +2114,7 @@ class Overlay(QWidget):
             painter.rotate(angle)
             painter.drawRect(QRectF(-h / 2, -h / 2, h, h))
             painter.restore()
-        drag = self._drag
-        if drag is not None and drag["kind"] == "rotate" and drag["moved"] and "pos" in drag:
+        if rotating and drag["moved"] and "pos" in drag:
             self._paint_angle_readout(painter, self._to_view(drag["pos"]), stroke.rotation)
         painter.restore()
 
@@ -2114,19 +2123,34 @@ class Overlay(QWidget):
         self._paint_readout(painter, at, f"{angle:.0f}\u00b0")
 
     def _paint_readout(self, painter, at, text):
-        """A small pill beside the pointer (rotation angle, margin width)."""
-        font = QFont("Segoe UI")  # the toolbar's face
-        font.setPixelSize(12)
+        """A small pill beside the pointer (rotation angle, margin width,
+        selection size)."""
+        self._paint_pill(painter, QPointF(at.x() + 16, at.y() + 14), text)
+
+    @staticmethod
+    def _paint_pill(painter, top_left, text, center=False, right=False):
+        """A readout in the tooltip's colors and the interface face, with
+        tabular figures so a changing value doesn't jitter. `center` puts
+        `top_left`'s x at the middle of the pill, `right` at its right."""
+        pal = theme.P
+        font = QFont(theme.FONT_FAMILY)
+        font.setPixelSize(theme.T.value_px + 1)
         font.setWeight(QFont.Weight.DemiBold)
+        if hasattr(QFont, "Tag"):  # Qt 6.7+
+            font.setFeature(QFont.Tag("tnum"), 1)
+        painter.save()
         painter.setFont(font)
-        fm = painter.fontMetrics()
-        box = QRectF(at.x() + 16, at.y() + 14, fm.horizontalAdvance(text) + 14, fm.height() + 6)
+        fm = QFontMetricsF(font)
+        w, h = fm.horizontalAdvance(text) + 16, fm.height() + 8
+        x = top_left.x() - (w / 2 if center else w if right else 0)
+        box = QRectF(x, top_left.y(), w, h)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 20, 23, 240))
-        painter.drawRoundedRect(box, 6, 6)
-        painter.setPen(QColor(244, 244, 246))
+        painter.setBrush(QColor(*theme.rgba_tuple(pal.tooltip_bg, 238)))
+        painter.drawRoundedRect(box, theme.M.radius_chip, theme.M.radius_chip)
+        painter.setPen(QColor(pal.tooltip_ink))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
 
     _ROTATE_HANDLE_PX = 22
 
@@ -3658,20 +3682,9 @@ class Overlay(QWidget):
 
     def _paint_adjust_hud(self, painter):
         a = self._adjust
-        painter.save()
-        text = f"{brushes.format_size(self._active_size())}   {int(round(self._active_opacity() * 100))}%"
-        f = QFont("Segoe UI")
-        f.setPixelSize(12)
-        painter.setFont(f)
-        fm = QFontMetricsF(f)
-        w = fm.horizontalAdvance(text) + 16
-        r = QRectF(a["anchor"].x() - w / 2, a["anchor"].y() + self._ring_diameter() / 2 + 10, w, 22)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 20, 23, 225))
-        painter.drawRoundedRect(r, 6, 6)
-        painter.setPen(QColor(C.TEXT))
-        painter.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
-        painter.restore()
+        text = f"SIZE {brushes.format_size(self._active_size())}   OPACITY {int(round(self._active_opacity() * 100))}%"
+        self._paint_pill(painter, QPointF(a["anchor"].x(), a["anchor"].y() + self._ring_diameter() / 2 + 10),
+                         text, center=True)
 
     # -- temporary tools ------------------------------------------------------------
 
@@ -3759,7 +3772,8 @@ class Overlay(QWidget):
         if self._selection_anchor is None:
             return None
         rect = region_mod.selection_rect(self._selection_anchor, self._selection_point, self.rect())
-        return rect.adjusted(-3, -3, 3, 3)
+        # Room for the corner marks and the size readout under the corner.
+        return rect.adjusted(-140, -4, 4, 44)
 
     def set_margin_enabled(self, enabled):
         before = self.drawable_rect()
@@ -5000,12 +5014,17 @@ class Overlay(QWidget):
                         and self.mode in ("brush", "eraser")):
                     self._paint_size_preview(painter, cursor_view, d)
                 if self.mode == "eraser":
-                    ring_color = QColor(255, 255, 255, 210)
+                    ring_color = QColor(*theme.rgba_tuple(theme.P.surface, 230))
                 else:
                     ring_color = QColor(self.color)
                     ring_color.setAlpha(220)
-                painter.setPen(QPen(ring_color, 1.4))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
+                if self.brush_cursor != "crosshair":
+                    # A soft halo keeps the ring visible on any artwork,
+                    # whatever the brush color.
+                    painter.setPen(QPen(QColor(*theme.rgba_tuple(theme.P.shadow, 90)), 3))
+                    painter.drawEllipse(cursor_view, d / 2, d / 2)
+                painter.setPen(QPen(ring_color, 1.4))
                 if self.brush_cursor == "crosshair":
                     arm = self._CROSSHAIR / 2
                     painter.setPen(QPen(QColor(0, 0, 0, 150), 3))
@@ -5235,20 +5254,18 @@ class Overlay(QWidget):
             lines.append("Pen arriving as a mouse: enable Windows Ink for this app in the tablet driver.")
         r = QRectF(self._diag_rect())
         painter.save()
+        pal = theme.P
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 20, 23, 230))
-        painter.drawRoundedRect(r, 8, 8)
+        painter.setBrush(QColor(*theme.rgba_tuple(pal.tooltip_bg, 235)))
+        painter.drawRoundedRect(r, theme.M.radius_panel, theme.M.radius_panel)
         f = QFont("Consolas")
         f.setStyleHint(QFont.StyleHint.Monospace)
         f.setPixelSize(12)
         painter.setFont(f)
-        painter.setPen(QColor(C.TEXT))
         y = r.top() + 20
         for i, line in enumerate(lines):
-            if i == 0:
-                painter.setPen(QColor(C.TEXT_DIM))
+            painter.setPen(QColor(pal.ink_subtle if i == 0 else pal.tooltip_ink))
             painter.drawText(QPointF(r.left() + 12, y), line)
-            painter.setPen(QColor(C.TEXT))
             y += 21
         painter.restore()
 
@@ -5265,9 +5282,28 @@ class Overlay(QWidget):
         painter.setPen(dash)
         painter.drawRect(outline)
         if selecting:
+            pal = theme.P
+            r = QRectF(rect)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 28))
-            painter.drawRect(QRectF(rect))
+            painter.setBrush(QColor(*theme.rgba_tuple(pal.surface, 28)))
+            painter.drawRect(r)
+            # Amber corner marks, the active color of the visual system.
+            if r.width() >= 8 and r.height() >= 8:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                arm = min(14.0, r.width() / 2, r.height() / 2)
+                corners = ((r.topLeft(), 1, 1), (r.topRight(), -1, 1), (r.bottomLeft(), 1, -1),
+                           (r.bottomRight(), -1, -1))
+                for width, color in ((4, QColor(*theme.rgba_tuple(pal.shadow, 120))), (2, QColor(pal.active))):
+                    pen = QPen(color, width)
+                    pen.setCapStyle(Qt.PenCapStyle.SquareCap)
+                    painter.setPen(pen)
+                    for c, dx, dy in corners:
+                        painter.drawPolyline([QPointF(c.x() + dx * arm, c.y()), c, QPointF(c.x(), c.y() + dy * arm)])
+                # The size being captured, under the corner (inside it at the
+                # bottom of the monitor).
+                text = f"{round(r.width())} × {round(r.height())}"
+                y = r.bottom() + 10 if r.bottom() + 40 < self.height() else r.bottom() - 34
+                self._paint_pill(painter, QPointF(r.right() - 4, y), text, right=True)
         painter.restore()
 
     # -- screenshot -----------------------------------------------------------

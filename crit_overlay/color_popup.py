@@ -10,12 +10,14 @@ QColorDialog is one click away for anything else. It closes on Esc, on losing ac
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
 
 from . import constants as C
-from . import icons
 from . import theme
-from .ui_widgets import make_panel, HexValidator, place_popup
+from .ui_widgets import HexValidator, PanelFrame, PanelHeader, place_popup
+
+# Header title and panel ID for each target.
+_HEADERS = {"brush": ("Color", "color"), "margin": ("Margin color", "margin"), "guides": ("Guide color", "guides")}
 
 _COLUMNS = 8
 SWATCH = 18
@@ -34,6 +36,25 @@ def swatch_icon(color, size=SWATCH, ring=False):
     return QIcon(pm)
 
 
+def add_swatch_icon(size=SWATCH):
+    """An empty swatch slot with a plus: pin the current color."""
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(QColor(theme.P.border_strong), 1, Qt.PenStyle.DashLine)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(QRectF(1.5, 1.5, size - 3, size - 3), 4, 4)
+    p.setPen(QPen(QColor(theme.P.ink_muted), 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    c, a = size / 2, size * 0.2
+    p.drawLine(QPointF(c - a, c), QPointF(c + a, c))
+    p.drawLine(QPointF(c, c - a), QPointF(c, c + a))
+    p.end()
+    return QIcon(pm)
+
+
 class SVPicker(QWidget):
     """Saturation (left to right) and value (bottom to top) for one hue.
     Drag to choose; emits while dragging and once more on release."""
@@ -42,7 +63,8 @@ class SVPicker(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(196, 120)
+        self.setMinimumWidth(196)  # fills the panel's width
+        self.setFixedHeight(120)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.h, self.s, self.v = 0.0, 1.0, 1.0
 
@@ -102,7 +124,8 @@ class HueStrip(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(196, 14)
+        self.setMinimumWidth(196)
+        self.setFixedHeight(14)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.h = 0.0
 
@@ -144,21 +167,23 @@ class HueStrip(QWidget):
         self._at(e.position(), True)
 
 
-class ColorPopup(QFrame):
+class ColorPopup(PanelFrame):
     """target "brush" sets the drawing color; "margin" the capture margin's
     color (same picker, recent colors and favorites; the native dialog
     stays brush-only)."""
 
     def __init__(self, overlay, target="brush"):
-        super().__init__(None)
-        make_panel(self)
+        super().__init__()
         self._overlay = overlay
         self._target = target
-        self.setObjectName("Toolbar")
         self.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setContentsMargins(10, 8, 10, 10)
         outer.setSpacing(6)
+        title, key = _HEADERS.get(target, _HEADERS["brush"])
+        self.header = PanelHeader(self, title, key, swatch_icon(self._current(), 16))
+        outer.addWidget(self.header)
+        outer.addSpacing(2)
 
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -176,7 +201,12 @@ class ColorPopup(QFrame):
         col.addWidget(self.hex)
         tools = QHBoxLayout()
         tools.setSpacing(2)
-        self.custom_btn = self._icon_button("more", "More colors…", self._pick_custom)
+        self.custom_btn = QToolButton(self)
+        self.custom_btn.setObjectName("Link")
+        self.custom_btn.setText("System colors…")
+        self.custom_btn.setAutoRaise(True)
+        self.custom_btn.setToolTip("The Windows color dialog")
+        self.custom_btn.clicked.connect(self._pick_custom)
         tools.addWidget(self.custom_btn)
         tools.addStretch(1)
         col.addLayout(tools)
@@ -201,15 +231,6 @@ class ColorPopup(QFrame):
         self.fav_label, self.fav_row = self._row(outer, "FAVORITES")
 
     # building blocks
-    def _icon_button(self, name, tip, slot):
-        b = QToolButton(self)
-        b.setIcon(icons.build_icon(name))
-        b.setIconSize(QSize(16, 16))
-        b.setAutoRaise(True)
-        b.setToolTip(tip)
-        b.clicked.connect(slot)
-        return b
-
     def _grid(self, outer, title):
         cap = QLabel(title, self)
         cap.setObjectName("SliderCaption")
@@ -282,6 +303,7 @@ class ColorPopup(QFrame):
         p.drawRoundedRect(1, 1, 42, 42, 8, 8)
         p.end()
         self.big.setPixmap(pm)
+        self.header.set_icon(swatch_icon(c, 16))
         self.hex.setText(c.name().upper())
         h, sat, val = c.hsvHueF(), c.hsvSaturationF(), c.valueF()
         h = self.hue.h if h < 0 else h  # greys keep the strip where it was
@@ -297,7 +319,9 @@ class ColorPopup(QFrame):
         for color in o.favorite_colors:
             self.fav_row.addWidget(self._swatch(color, favorite=True))
         add = QToolButton(self)
-        add.setText("+")
+        add.setObjectName("Swatch")
+        add.setIcon(add_swatch_icon())
+        add.setIconSize(QSize(SWATCH, SWATCH))
         add.setAutoRaise(True)
         add.setToolTip("Add the current color to favorites")
         add.clicked.connect(self._pin)
@@ -330,6 +354,7 @@ class ColorPopup(QFrame):
         p.drawRoundedRect(1, 1, 42, 42, 8, 8)
         p.end()
         self.big.setPixmap(pm)
+        self.header.set_icon(swatch_icon(c, 16))
 
     def _pick(self, color):
         self._set(color)

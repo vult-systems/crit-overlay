@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QKeyEvent  # noqa: E402
 from crit_overlay import brush  # noqa: E402
 from crit_overlay import overlay as overlay_mod  # noqa: E402
 from crit_overlay import selection as sel_mod  # noqa: E402
+from crit_overlay import theme  # noqa: E402
 from crit_overlay.models import History, Stroke, TextStyle  # noqa: E402
 from tests.test_capture import CaptureCase  # noqa: E402
 
@@ -363,8 +364,9 @@ class SelectTests(SelectCase):
         o._capturing = True
         hidden = self.painted(handle.x() - 2, handle.y() - 2)
         o._capturing = False
-        self.assertEqual(shown[:3], (255, 255, 255), "handle on screen")
-        self.assertNotEqual(hidden[:3], (255, 255, 255), "no handle while capturing")
+        fill = theme.rgba_tuple(theme.P.surface, 255)[:3]  # handles are the panel surface
+        self.assertEqual(shown[:3], fill, "handle on screen")
+        self.assertNotEqual(hidden[:3], fill, "no handle while capturing")
 
     def test_moved_shape_follows_capture_pan(self):
         o = self.o

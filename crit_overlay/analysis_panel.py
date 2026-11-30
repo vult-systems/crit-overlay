@@ -13,17 +13,28 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from . import analysis
 from . import constants as C
 from . import icons
-from .ui_widgets import MenuRow, ScrubField, place_popup, popup_frame
+from .ui_widgets import MenuRow, PanelHeader, ScrubField, place_popup, popup_frame
+
+PANEL_WIDTH = 250
+TRACK_WIDTH = PANEL_WIDTH - 20   # a slider row across the panel
+SUB_WIDTH = TRACK_WIDTH - 26     # indented under its option
+CAPTION_WIDTH = 62               # rails line up from here
+VALUE_WIDTH = 36                 # to here
 
 
-def _int_field(caption, lo, hi, fmt, step, tooltip, parent, width=112):
+def _int_field(caption, lo, hi, fmt, step, tooltip, parent, width=TRACK_WIDTH, track=True):
+    """An integer setting as a slider track (caption, rail, readout), the
+    same control as the toolbar's and Canvas HUD's sliders."""
     def parse(text):
         try:
             return int(round(float("".join(ch for ch in text if ch in "+-.0123456789") or "x")))
         except ValueError:
             return None
-    return ScrubField(caption, lo, hi, lambda v: int(round(v)), lambda p: int(p), fmt, parse,
-                      lambda v, s: int(round(v)) + s * step, tooltip, parent, width=width)
+    f = ScrubField(caption, lo, hi, lambda v: int(round(v)), lambda p: int(p), fmt, parse,
+                   lambda v, s: int(round(v)) + s * step, tooltip, parent, width=width, track=track)
+    f.flat = True
+    f.caption_width, f.value_width = CAPTION_WIDTH, VALUE_WIDTH
+    return f
 
 
 def _heading(pop, v, text):
@@ -53,11 +64,12 @@ class AnalysisPanel:
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(1)
 
-        _heading(pop, v, "VIEW MODE")
+        v.addWidget(PanelHeader(pop, "View mode", "analysis", icons.build_icon("analysis", size=16)))
+        v.addSpacing(4)
+        _heading(pop, v, "MODE")
         self.mode_rows = {}
         self.steps = _int_field("Groups", 2, 10, lambda val: f"{int(val)}", 1, "How many value bands", pop,
-                                width=120)
-        self.steps.flat = True
+                                width=SUB_WIDTH)
         self.steps.valueChanged.connect(lambda val: o.set_analysis(steps=int(val)))
         for mode in analysis.MODES:
             row = MenuRow(pop, None, analysis.MODE_LABELS[mode], "Shift+G" if mode == "grayscale" else "")
@@ -78,9 +90,7 @@ class AnalysisPanel:
         self.contrast = _int_field("Contrast", -100, 100, lambda val: f"{int(val):+d}", 5, "Contrast", pop)
         self.contrast.valueChanged.connect(lambda val: o.set_analysis(contrast=float(val)))
         for f in (self.blur, self.exposure, self.contrast):
-            f.flat = True
-        _row(pop, v, self.blur, self.exposure)
-        _row(pop, v, self.contrast)
+            _row(pop, v, f, indent=4)
         self.reset_adjust_row = MenuRow(pop, None, "Reset adjustments")
         self.reset_adjust_row.setToolTip("Squint, exposure and contrast back to none; the view mode stays")
         self.reset_adjust_row.clicked.connect(lambda: o.set_analysis(blur=0.0, exposure=0.0, contrast=0.0))
@@ -108,7 +118,7 @@ class AnalysisPanel:
         self.reset_row.setToolTip("Original view, no adjustments, not mirrored")
         self.reset_row.clicked.connect(o.reset_analysis)
         v.addWidget(self.reset_row)
-        pop.setFixedWidth(250)
+        pop.setFixedWidth(PANEL_WIDTH)
 
     def sync(self):
         a = self._overlay.analysis

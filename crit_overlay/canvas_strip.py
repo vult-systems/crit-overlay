@@ -34,8 +34,8 @@ from . import theme
 from .color_popup import swatch_icon
 from .analysis_panel import AnalysisPanel
 from .guides_panel import GuidesPanel
-from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, MenuRow, percent_field, place_popup, popup_frame,
-                         px_field, vsep)
+from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, MenuRow, PanelHeader, percent_field, place_popup,
+                         popup_frame, px_field, vsep)
 
 
 def guides_labels(g):
@@ -99,7 +99,7 @@ class CanvasStrip(ChromeFrame):
         title.setObjectName("HudHeading")
         head.addWidget(title)
         head.addWidget(HatchRule(self, 6), 1, Qt.AlignmentFlag.AlignVCenter)
-        self.meta = QLabel("SYS / 002", self)
+        self.meta = QLabel(theme.panel_id("hud"), self)
         self.meta.setObjectName("HudMeta")
         head.addWidget(self.meta)
         header = QWidget(self)
@@ -210,9 +210,10 @@ class CanvasStrip(ChromeFrame):
         v = QVBoxLayout(pop)
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(4)
+        v.addWidget(PanelHeader(pop, "Margin", "margin", icons.build_icon("margin_band", size=16)))
         head = QHBoxLayout()
-        head.setContentsMargins(0, 0, 0, 0)
-        cap = QLabel("MARGIN", pop)
+        head.setContentsMargins(0, 2, 0, 0)
+        cap = QLabel("WIDTH", pop)
         cap.setObjectName("MenuHeading")
         head.addWidget(cap)
         head.addStretch(1)
@@ -279,9 +280,8 @@ class CanvasStrip(ChromeFrame):
         v = QVBoxLayout(pop)
         v.setContentsMargins(6, 6, 6, 6)
         v.setSpacing(1)
-        cap = QLabel("BACKDROP", pop)
-        cap.setObjectName("MenuHeading")
-        v.addWidget(cap)
+        v.addWidget(PanelHeader(pop, "Backdrop", "backdrop", level="minimal"))
+        v.addSpacing(2)
         self.backdrop_btns = {}
         for value, label in _BACKDROP_LABEL.items():
             b = MenuRow(pop, o._backdrop_icon(value), label)

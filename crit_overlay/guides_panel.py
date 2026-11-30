@@ -11,9 +11,9 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from . import constants as C
 from . import guides
 from . import icons
-from .analysis_panel import _int_field
+from .analysis_panel import CAPTION_WIDTH, PANEL_WIDTH, SUB_WIDTH, TRACK_WIDTH, VALUE_WIDTH, _int_field
 from .color_popup import swatch_icon
-from .ui_widgets import MenuRow, percent_field, place_popup, popup_frame
+from .ui_widgets import MenuRow, PanelHeader, percent_field, place_popup, popup_frame
 
 
 def _heading(pop, v, text):
@@ -44,15 +44,15 @@ class GuidesPanel:
         v = QVBoxLayout(pop)
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(1)
-        _heading(pop, v, "COMPOSITION GUIDES")
+        v.addWidget(PanelHeader(pop, "Composition guides", "guides", icons.build_icon("guides", size=16)))
+        v.addSpacing(4)
         self.visible_row = MenuRow(pop, None, "Show guides", "G")
         self.visible_row.setToolTip("Hide or show every guide at once, keeping which ones are on")
         self.visible_row.clicked.connect(lambda: o.set_guides(visible=not o.guides.visible))
         v.addWidget(self.visible_row)
         self.rows = {}
-        self.divisions = _int_field("Size", 2, 16, lambda val: f"{int(val)} x {int(val)}", 1,
-                                    "Grid: cells across and down", pop, width=120)
-        self.divisions.flat = True
+        self.divisions = _int_field("Cells", 2, 16, lambda val: f"{int(val)} x {int(val)}", 1,
+                                    "Grid: cells across and down", pop, width=SUB_WIDTH)
         self.divisions.valueChanged.connect(lambda val: o.set_guides(divisions=int(val)))
         self.turn_row = MenuRow(pop, icons.build_icon("rotate"), "Turn spiral")
         self.turn_row.setToolTip("Wind the golden spiral into the next corner")
@@ -73,17 +73,16 @@ class GuidesPanel:
         v.addWidget(self.color_row)
         self.width = _int_field("Width", 1, 6, lambda val: f"{int(val)}px", 1, "Line width on screen", pop)
         self.width.valueChanged.connect(lambda val: o.set_guides(thickness=float(val)))
-        self.opacity = percent_field("Opacity", 10, 100, "Guide opacity", pop)
-        self.opacity.setFixedWidth(112)
+        self.opacity = percent_field("Opacity", 10, 100, "Guide opacity", pop, width=TRACK_WIDTH, track=True)
         self.opacity.valueChanged.connect(lambda val: o.set_guides(opacity=val / 100.0))
-        row = QWidget(pop)
-        h = QHBoxLayout(row)
-        h.setContentsMargins(0, 2, 0, 4)
-        h.setSpacing(4)
         for f in (self.width, self.opacity):
             f.flat = True
+            f.caption_width, f.value_width = CAPTION_WIDTH, VALUE_WIDTH
+            row = QWidget(pop)
+            h = QHBoxLayout(row)
+            h.setContentsMargins(4, 0, 0, 0)
             h.addWidget(f)
-        v.addWidget(row)
+            v.addWidget(row)
 
         self.export_row = MenuRow(pop, None, "Include in export")
         self.export_row.setToolTip("Save the guides with F9 (on screen only otherwise)")
@@ -93,7 +92,7 @@ class GuidesPanel:
         self.clear_row.setToolTip("Turn every guide off")
         self.clear_row.clicked.connect(lambda: o.set_guides(kinds=set()))
         v.addWidget(self.clear_row)
-        pop.setFixedWidth(250)
+        pop.setFixedWidth(PANEL_WIDTH)
 
     def sync(self):
         g = self._overlay.guides

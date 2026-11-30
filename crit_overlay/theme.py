@@ -167,6 +167,30 @@ class Type:
 T = Type()
 
 
+# Panel identification: the toolbar is SYS / 001 and the Canvas HUD
+# SYS / 002; the panels each one opens are numbered under it.
+PANEL_IDS = {
+    "toolbar": "001",
+    "brush": "001.1",
+    "eraser": "001.2",
+    "shapes": "001.3",
+    "critique": "001.4",
+    "color": "001.5",
+    "prefs": "001.6",
+    "hud": "002",
+    "margin": "002.1",
+    "backdrop": "002.2",
+    "guides": "002.3",
+    "analysis": "002.4",
+}
+
+
+def panel_id(key, prefix=True):
+    """'SYS / 001.1' (or '001.1' without the prefix) for a panel key."""
+    n = PANEL_IDS[key]
+    return f"SYS / {n}" if prefix else n
+
+
 def set_palette(palette):
     """Switch the palette for widgets built from now on."""
     global P
@@ -256,6 +280,13 @@ def toolbar_style(p=None):
     QFrame#Toolbar QLabel#HudHeading {{ font-size: {T.heading_px}px; font-weight: 600; color: {p.ink}; }}
     QFrame#Toolbar QLabel#HudMeta {{ font-size: {T.meta_px}px; color: {p.ink_muted}; letter-spacing: 0.3px; }}
     QFrame#Toolbar QLabel#BrandMeta {{ font-size: {T.meta_px - 1}px; color: {p.ink_subtle}; letter-spacing: 0.3px; }}
+    QWidget#PanelHeader QLabel#PanelTitle {{ font-size: {T.heading_px}px; font-weight: 600; color: {p.ink}; }}
+    QWidget#PanelHeader[level="compact"] QLabel#PanelTitle {{ font-size: {T.body_px + 1}px; }}
+    QWidget#PanelHeader QLabel#PanelDescriptor {{ font-size: {T.caption_px}px; color: {p.ink_muted}; }}
+    QWidget#PanelHeader QLabel#PanelMeta {{ font-size: {T.meta_px - 1}px; color: {p.ink_subtle}; letter-spacing: 0.3px; }}
+    QWidget#PanelHeader QLabel#PanelCaption {{
+        color: {p.ink_subtle}; font-size: 10px; font-weight: 600; letter-spacing: 1px;
+    }}
     QFrame#Sep {{ background: {p.border}; }}
     QFrame#Rule {{ background: {p.border}; }}
     QSlider {{ min-height: 24px; }}
@@ -312,9 +343,10 @@ def field_style(p=None):
     QComboBox:hover {{ border-color: {p.border_strong}; }}
     QComboBox QAbstractItemView {{ color: {p.ink}; background: {p.surface};
                                    selection-background-color: {p.active}; selection-color: {p.active_ink}; }}
-    QComboBox#FontPick {{ min-width: 0px; padding: 2px 6px 2px 8px; combobox-popup: 0; }}
+    QComboBox#FontPick {{ min-width: 0px; padding: 2px 20px 2px 8px; combobox-popup: 0; }}
     QComboBox#FontPick:disabled {{ color: {p.ink_disabled}; }}
-    QComboBox#FontPick::drop-down {{ border: none; width: 16px; }}
+    QComboBox#FontPick::drop-down {{ border: none; width: 18px; }}
+    QComboBox#FontPick::down-arrow {{ image: none; width: 0px; height: 0px; }}
     QComboBox#FontPick > QFrame {{ background: {p.surface}; border: none; }}
     QComboBox#FontPick QAbstractItemView {{
         padding: 4px; border: 1px solid {p.border}; outline: 0;

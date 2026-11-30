@@ -85,7 +85,9 @@ def close_panels(keep=None):
 def place_popup(popup, anchor_widget, align="left", gap=6):
     """Show `popup` below `anchor_widget`, entirely on the anchor's monitor
     (popups are top-level windows; with monitors at different scales Qt
-    would otherwise let them spill onto a neighbour). One panel at a time."""
+    would otherwise let them spill onto a neighbour). One panel at a time.
+    A PanelFrame is placed by its painted body; its shadow margin may
+    overhang the anchor and the monitor edge."""
     if popup not in _panels:
         make_panel(popup)
     close_panels(keep=popup)
@@ -93,16 +95,17 @@ def place_popup(popup, anchor_widget, align="left", gap=6):
     top_left = anchor_widget.mapToGlobal(QPoint(0, 0))
     anchor = QRect(top_left, anchor_widget.size())
     screen = QGuiApplication.screenAt(anchor.center()) or anchor_widget.screen() or QGuiApplication.primaryScreen()
-    popup.move(clamp_popup(popup.sizeHint().expandedTo(popup.size()), anchor, screen.availableGeometry(),
-                           gap, align))
+    size = popup.sizeHint().expandedTo(popup.size())
+    left, top, right, bottom = popup.margins_for_shadow() if isinstance(popup, PanelFrame) else (0, 0, 0, 0)
+    body = QSize(size.width() - left - right, size.height() - top - bottom)
+    popup.move(clamp_popup(body, anchor, screen.availableGeometry(), gap, align) - QPoint(left, top))
     popup.show()
     popup.raise_()
     popup.activateWindow()
 
 
 def popup_frame():
-    frame = make_panel(QFrame(None))
-    frame.setObjectName("Toolbar")
+    frame = PanelFrame()
     frame.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
     return frame
 
@@ -141,6 +144,10 @@ class ScrubField(QWidget):
         self._hover = False
         # Flat: no box until hovered or scrubbed (the Canvas HUD).
         self.flat = False
+        # Track style: the least room the caption takes, so the rails of a
+        # column of sliders line up.
+        self.caption_width = 0
+        self.value_width = 0
         self.setFixedSize(width, 30)
         self.setCursor(Qt.CursorShape.SizeHorCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -240,8 +247,8 @@ class ScrubField(QWidget):
         cap, val = self._fonts()
         fm_c, fm_v = QFontMetricsF(cap), QFontMetricsF(val)
         widest = max(fm_v.horizontalAdvance(self._fmt(v)) for v in (self.lo, self.hi, self._value))
-        left = 4 + fm_c.horizontalAdvance(self._caption_text()) + 12
-        right = self.width() - 4 - widest - 14
+        left = 4 + max(fm_c.horizontalAdvance(self._caption_text()), self.caption_width) + 12
+        right = self.width() - 4 - max(widest, self.value_width) - 14
         return left, max(left + 24, right)
 
     def _value_at(self, x):
@@ -651,6 +658,122 @@ class HatchRule(QWidget):
         p.end()
 
 
+class PanelFrame(ChromeFrame):
+    """A floating panel window (pickers, menus, Preferences): the same
+    painted body and shadow as the toolbar, as a frameless tool window.
+    The shadow margin is part of the widget, outside its layout."""
+
+    def __init__(self, parent=None):
+        super().__init__(None)
+        make_panel(self)
+        self.setContentsMargins(*self.margins_for_shadow())
+
+    def margins_for_shadow(self):
+        return self.pads(False)
+
+    def setFixedWidth(self, w):
+        """Widths given for the body; the shadow margin is added."""
+        left, _t, right, _b = self.margins_for_shadow()
+        super().setFixedWidth(w + left + right)
+
+
+class _IconTile(QWidget):
+    """The full header's mark: the panel's icon in a small inset tile."""
+
+    def __init__(self, parent, icon, size=28):
+        super().__init__(parent)
+        self._icon = icon
+        self.setFixedSize(size, size)
+
+    def set_icon(self, icon):
+        self._icon = icon
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(theme.P.border), 1))
+        p.setBrush(QColor(theme.P.surface_alt))
+        p.drawRoundedRect(r, theme.M.radius_chip, theme.M.radius_chip)
+        if self._icon is not None:
+            s = theme.M.icon_small
+            self._icon.paint(p, QRect((self.width() - s) // 2, (self.height() - s) // 2, s, s))
+        p.end()
+
+
+class PanelHeader(QWidget):
+    """The header of a contextual panel, from the toolbar's and Canvas HUD's
+    visual language. Three levels, by how substantial the panel is:
+
+    - "full": icon tile, title over a descriptor, panel ID; a hatch rule
+      under it (Preferences).
+    - "compact": icon, title, a hatch band to the panel ID, one line
+      (pickers and the Canvas HUD's panels).
+    - "minimal": a caption and the panel ID (small one-row pickers).
+
+    `key` names the panel in theme.PANEL_IDS.
+    """
+
+    def __init__(self, parent, title, key, icon=None, descriptor="", level="compact"):
+        super().__init__(parent)
+        self.setObjectName("PanelHeader")
+        self.setProperty("level", level)
+        self.level = level
+        self._icon_label = None
+        self._tile = None
+        self.title = QLabel(title.upper() if level == "minimal" else title, self)
+        self.title.setObjectName("PanelCaption" if level == "minimal" else "PanelTitle")
+        self.meta = QLabel(theme.panel_id(key, prefix=level == "full"), self)
+        self.meta.setObjectName("PanelMeta")
+        if level == "full":
+            v = QVBoxLayout(self)
+            v.setContentsMargins(0, 0, 0, 2)
+            v.setSpacing(8)
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            self._tile = _IconTile(self, icon)
+            row.addWidget(self._tile, 0, Qt.AlignmentFlag.AlignVCenter)
+            text = QVBoxLayout()
+            text.setSpacing(0)
+            text.addWidget(self.title)
+            self.descriptor = QLabel(descriptor, self)
+            self.descriptor.setObjectName("PanelDescriptor")
+            text.addWidget(self.descriptor)
+            row.addLayout(text, 1)
+            row.addWidget(self.meta, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+            v.addLayout(row)
+            v.addWidget(HatchRule(self, theme.M.hatch_height))
+            return
+        h = QHBoxLayout(self)
+        h.setSpacing(8)
+        if level == "compact":
+            h.setContentsMargins(2, 0, 2, 2)
+            self.setFixedHeight(24)
+            if icon is not None:
+                self._icon_label = QLabel(self)
+                s = theme.M.icon_small
+                self._icon_label.setFixedSize(s, s)
+                self._icon_label.setPixmap(icon.pixmap(QSize(s, s), 3.0))
+                h.addWidget(self._icon_label)
+            h.addWidget(self.title)
+            h.addWidget(HatchRule(self, theme.M.hatch_height + 1), 1, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            h.setContentsMargins(4, 0, 4, 2)
+            self.setFixedHeight(18)
+            h.addWidget(self.title)
+            h.addStretch(1)
+        h.addWidget(self.meta)
+
+    def set_icon(self, icon):
+        """Change the mark (the color panel shows the current color)."""
+        if self._tile is not None:
+            self._tile.set_icon(icon)
+        elif self._icon_label is not None:
+            s = theme.M.icon_small
+            self._icon_label.setPixmap(icon.pixmap(QSize(s, s), 3.0))
+
+
 class ChipButton(QToolButton):
     """An understated dropdown: optional icon, optional caption, and a caret.
 
@@ -734,13 +857,19 @@ class ChipButton(QToolButton):
                              if self.isChecked() else theme.P.border), 1))
             x = r.left() - 0.5
             p.drawLine(QPointF(x, 6), QPointF(x, self.height() - 6))
-        pen = QPen(color, 1.2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        p.setPen(pen)
-        cx, cy = r.center().x(), r.center().y()
-        p.drawPolyline([QPointF(cx - 4, cy - 2), QPointF(cx, cy + 2), QPointF(cx + 4, cy - 2)])
+        paint_caret(p, r.center(), color)
         p.end()
+
+
+def paint_caret(painter, center, color):
+    """The understated dropdown caret of chips and pickers."""
+    pen = QPen(QColor(color), 1.2)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    cx, cy = center.x(), center.y()
+    painter.drawPolyline([QPointF(cx - 4, cy - 2), QPointF(cx, cy + 2), QPointF(cx + 4, cy - 2)])
 
 
 def vsep(parent, height=None):
@@ -778,6 +907,14 @@ class FontCombo(QComboBox):
         view = self.view()
         view.setMinimumWidth(max(self.width(), view.sizeHintForColumn(0) + 32))
         super().showPopup()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        color = theme.P.ink_muted if self.isEnabled() else theme.P.ink_disabled
+        paint_caret(p, QPointF(self.width() - 11, self.height() / 2), color)
+        p.end()
 
     def add_face(self, label, family, weight, data=None):
         self.addItem(label, data)

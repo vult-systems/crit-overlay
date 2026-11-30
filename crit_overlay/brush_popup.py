@@ -9,13 +9,14 @@ Preferences.
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout
 
 from . import theme
 from . import brush_preview
 from . import brushes
 from . import constants as C
-from .ui_widgets import make_panel, place_popup
+from . import icons
+from .ui_widgets import PanelFrame, PanelHeader, place_popup
 
 TILE_INK = theme.P.ink  # previews in the theme ink, so brushes compare on shape and texture
 
@@ -35,22 +36,19 @@ def _button(parent, text, tooltip, slot):
     return btn
 
 
-class BrushPopup(QFrame):
+class BrushPopup(PanelFrame):
     def __init__(self, overlay):
-        super().__init__(None)
-        make_panel(self)
+        super().__init__()
         self._overlay = overlay
-        self.setObjectName("Toolbar")
         self.setStyleSheet(C.TOOLBAR_STYLE)
         dpr = max(1.0, float(overlay.devicePixelRatioF()))
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 10, 10, 10)
-        outer.setSpacing(6)
+        outer.setContentsMargins(10, 8, 10, 10)
+        outer.setSpacing(8)
         self.buttons = {}
-        cap = QLabel("BRUSHES", self)
-        cap.setObjectName("SliderCaption")
-        outer.addWidget(cap)
+        self.header = PanelHeader(self, "Brushes", "brush", icons.build_icon("preset", size=16))
+        outer.addWidget(self.header)
         row = QHBoxLayout()
         row.setSpacing(4)
         for key, preset in brushes.PRESETS.items():
@@ -113,22 +111,26 @@ class BrushPopup(QFrame):
         place_popup(self, widget)
 
 
-class EraserPopup(QFrame):
+class EraserPopup(PanelFrame):
     def __init__(self, overlay):
-        super().__init__(None)
-        make_panel(self)
+        super().__init__()
         self._overlay = overlay
-        self.setObjectName("Toolbar")
         self.setStyleSheet(C.TOOLBAR_STYLE)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 6, 6, 6)
+        outer.setSpacing(4)
+        outer.addWidget(PanelHeader(self, "Eraser", "eraser", level="minimal"))
+        layout = QHBoxLayout()
         layout.setSpacing(2)
+        outer.addLayout(layout)
         self.buttons = {}
         for style, label, tip in (("hard", "Hard", "Clean, solid edge"),
                                   ("soft", "Soft", "Feathered edge; light pressure erases partly")):
             btn = _button(self, label, tip, lambda checked=False, s=style: self._pick(s))
+            btn.setObjectName("Seg")
             layout.addWidget(btn)
             self.buttons[style] = btn
+        layout.addStretch(1)
 
     def _pick(self, style):
         self._overlay._set_eraser_style(style)
