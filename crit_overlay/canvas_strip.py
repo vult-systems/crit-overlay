@@ -327,7 +327,7 @@ class CanvasStrip(ChromeFrame):
         self.toggle.setChecked(o.margin_enabled)
         self.link_btn.setChecked(o.margin_linked)
         self.link_btn.setIcon(icons.build_icon("link" if o.margin_linked else "unlink", size=16, weight="bold",
-                                               active_color=theme.P.active_ink))
+                                               active_color=theme.P.ink))  # a neutral chip when on
         self.link_btn.setToolTip("Linked: every side the same width (click to size each side on its own)"
                                  if o.margin_linked else
                                  "Unlinked: each side on its own (click to link them)")

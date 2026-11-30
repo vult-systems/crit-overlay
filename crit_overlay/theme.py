@@ -8,8 +8,9 @@ never hard-code one. The light palette is the approved art direction
 what is active. A dark palette uses the same tokens, so it is a different
 Palette, not a second implementation; metrics and type are shared.
 
-Style sheets and painters read the current palette (`P`). Only the light
-one is wired up for now.
+Style sheets and painters read the current palette (`P`), chosen once at
+startup from the Appearance preference (use_appearance) before any widget
+is built. Changing it applies at the next start.
 """
 
 from dataclasses import dataclass, replace
@@ -50,6 +51,7 @@ class Palette:
     tooltip_ink: str
     hover_a: int          # ink overlay alpha for hover
     pressed_a: int        # ink overlay alpha for pressed
+    shadow_scale: float = 1.0  # panel shadow strength (dark surfaces need more to lift)
 
     def ink_rgba(self, alpha):
         return rgba(self.ink, alpha)
@@ -92,31 +94,49 @@ LIGHT = Palette(
     pressed_a=24,
 )
 
-# The same roles over a warm charcoal: ink and surface trade places, amber
-# is deepened so it doesn't glare, hatch and hairlines stay low-contrast.
+# The same roles over deep graphite, each set for its job rather than
+# inverted:
+# - Surfaces are near-neutral graphite with a trace of the light theme's
+#   warmth. Hover lifts (surface_alt, lighter); inset and selected sink
+#   (surface_inset, darker than the panel), as pressing does in the light
+#   theme.
+# - Ink is the light theme's warm off-white, not pure white, so text is
+#   crisp without glare; muted and subtle step down evenly, and the hatch
+#   sits between border and subtle so the technical rules stay readable
+#   but quiet.
+# - Amber stays the product's active color, a touch deeper so it doesn't
+#   glow; it still carries dark ink, as in the light theme.
+# - Tooltips and canvas readouts stay dark pills (as in the light theme),
+#   lifted above the panels with a lighter graphite.
+# - Shadows are stronger: on dark surfaces a light-theme shadow vanishes.
 DARK = replace(
     LIGHT,
     name="dark",
-    surface="#21201f",
-    surface_alt="#2a2928",
-    surface_inset="#323130",
-    border="#3b3a38",
-    border_strong="#55524f",
-    hatch="#4a4846",
-    ink="#eeebe8",
-    ink_muted="#b4b0ac",
-    ink_subtle="#8a8682",
-    ink_disabled="#5a5754",
-    active="#e3b45a",
-    active_hover="#edc06a",
-    active_ink="#1c1b1a",
-    track="#6d6a67",
-    focus="#e3b45a",
-    tooltip_bg="#eeebe8",
-    tooltip_ink="#21201f",
+    surface="#1e1e1f",
+    surface_alt="#28282a",
+    surface_inset="#151516",
+    border="#353537",
+    border_strong="#4d4d50",
+    hatch="#4a4a4d",
+    ink="#ecebe8",
+    ink_muted="#a9a7a4",
+    ink_subtle="#7d7c7a",
+    ink_disabled="#4c4c4d",
+    active="#f0c060",
+    active_hover="#f6cc74",
+    active_ink="#1e1e1f",
+    accent="#ec3d3d",
+    track="#5a5a5d",
+    focus="#f0c060",
+    tooltip_bg="#38383b",
+    tooltip_ink="#f1f0ed",
     hover_a=20,
-    pressed_a=32,
+    pressed_a=34,
+    shadow_scale=2.6,
 )
+
+PALETTES = {"light": LIGHT, "dark": DARK}
+APPEARANCES = tuple(PALETTES)  # Preferences: Light, Dark
 
 P = LIGHT
 
@@ -197,6 +217,14 @@ def set_palette(palette):
     P = palette
 
 
+def use_appearance(name):
+    """Set the palette for an appearance name ("light", "dark"); unknown
+    names get light. Called once at startup, before the interface is built
+    (Overlay, from the saved setting)."""
+    set_palette(PALETTES.get(name, LIGHT))
+    return P.name
+
+
 # -- style sheets -----------------------------------------------------------------
 
 def toolbar_style(p=None):
@@ -214,6 +242,10 @@ def toolbar_style(p=None):
         border-radius: {M.radius_panel}px;
     }}
     QFrame#Toolbar[chrome="true"] {{ background: transparent; border: none; }}
+    QToolTip {{
+        font-family: {FONT_STACK}; font-size: {T.body_px}px; color: {p.tooltip_ink};
+        background: {p.tooltip_bg}; border: 1px solid {p.tooltip_bg}; padding: 4px 6px;
+    }}
     QToolButton {{
         color: {p.ink};
         background: transparent;
@@ -224,6 +256,9 @@ def toolbar_style(p=None):
     QToolButton:hover {{ background: {hover}; }}
     QToolButton:pressed {{ background: {pressed}; }}
     QToolButton:checked {{ background: {p.active}; color: {p.active_ink}; }}
+    /* Outranks the panel-wide text color above: text on amber takes the
+       ink for amber (the same color in the light palette, not in dark). */
+    QFrame#Toolbar QToolButton:checked {{ color: {p.active_ink}; }}
     QToolButton:checked:hover {{ background: {p.active_hover}; }}
     QToolButton:disabled {{ color: {p.ink_disabled}; }}
     QToolButton:checked:disabled {{ background: {p.surface_alt}; }}
@@ -246,6 +281,7 @@ def toolbar_style(p=None):
        firmer edge. On, for a view aid (guides, analysis): ChipButton paints
        an amber tile behind the icon, the chip itself stays neutral. */
     QToolButton#HudChip:checked {{ background: transparent; color: {p.ink}; }}
+    QFrame#Toolbar QToolButton#HudChip:checked {{ color: {p.ink}; }}
     QToolButton#HudChip:checked:hover {{ background: {hover}; }}
     QFrame#Toolbar QToolButton#HudChip[onstyle="inset"]:checked {{
         background: {p.surface_inset}; border-color: {p.border_strong};
@@ -263,7 +299,7 @@ def toolbar_style(p=None):
     QToolButton#Tile {{ padding: 6px; border-radius: {M.radius_control + 2}px; }}
     QToolButton#Link {{ color: {p.ink_muted}; padding: 3px 6px; }}
     QToolButton#Disclosure {{ color: {p.ink_muted}; padding: 4px 2px; font-weight: 600; }}
-    QToolButton#Disclosure:checked {{ background: transparent; color: {p.ink}; }}
+    QFrame#Toolbar QToolButton#Disclosure:checked {{ background: transparent; color: {p.ink}; }}
     QToolButton#Disclosure:hover {{ background: {hover}; }}
     QFrame#Toolbar QLabel#SliderCaption, QFrame#Toolbar QLabel#MenuHeading {{
         color: {p.ink_subtle};
@@ -467,7 +503,7 @@ def paint_chrome(painter, body, tab=None, p=None, radius=None):
     base = QColor(p.shadow)
     for i, a in enumerate((26, 16, 10, 6)):
         grow = 0.5 + i * 1.25
-        base.setAlpha(a)
+        base.setAlpha(min(255, round(a * p.shadow_scale)))
         painter.setBrush(base)
         painter.drawPath(chrome_path(body.adjusted(-grow, -grow + M.shadow_drop, grow, grow + M.shadow_drop),
                                      radius + grow, None))

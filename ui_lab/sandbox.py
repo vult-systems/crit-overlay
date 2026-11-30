@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPixmap, QRadialGradient
 from crit_overlay import overlay as overlay_module
 from crit_overlay import ui_widgets
@@ -33,9 +33,14 @@ WIDTHS = (
 
 
 class Sandbox:
-    def __init__(self):
+    def __init__(self, appearance="light"):
         self._tmp = tempfile.TemporaryDirectory(prefix="crit-ui-lab-")
         settings = Path(self._tmp.name) / "settings.ini"
+        # The appearance goes in through the settings file, so the overlay
+        # applies it exactly as the app does at startup.
+        ini = QSettings(str(settings), QSettings.Format.IniFormat)
+        ini.setValue("ui/appearance", appearance)
+        ini.sync()
         with mock.patch.object(overlay_module, "AppConfig", lambda: AppConfig(settings)):
             o = self.overlay = overlay_module.Overlay(screen_mode="primary")
         # The overlay is never shown: keep it from placing its chrome on a

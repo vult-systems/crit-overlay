@@ -409,9 +409,6 @@ def build_color_swatch_icon(color, size=SIZE):
     return _finish(pixmap, painter)
 
 
-ACTIVE = theme.P.active  # amber: checked indicators and active-state dots
-
-
 def indicator_icon(kind, checked, size=16):
     """A check box ("check") or radio dot ("radio") for menu rows, crisp at
     any scale."""
@@ -434,7 +431,7 @@ def indicator_icon(kind, checked, size=16):
         else:
             if checked:
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(ACTIVE))
+                p.setBrush(QColor(theme.P.active))
                 p.drawRoundedRect(r, 3, 3)
                 p.setPen(QPen(QColor(theme.P.active_ink), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                               Qt.PenJoinStyle.RoundJoin))
@@ -465,7 +462,7 @@ def build_badged_icon(name, size=SIZE, weight="regular"):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         d = size * 0.34
         p.setPen(QPen(QColor(theme.P.surface), 1.5))
-        p.setBrush(QColor(ACTIVE))
+        p.setBrush(QColor(theme.P.active))
         p.drawEllipse(QRectF(size - d - 0.5, 0.5, d, d))
         p.end()
         icon.addPixmap(pm)

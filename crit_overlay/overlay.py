@@ -121,6 +121,8 @@ class Overlay(QWidget):
 
         self._config = AppConfig()
         saved = self._config.load()
+        # Appearance first: every widget below is built from this palette.
+        self.appearance = theme.use_appearance(saved["appearance"])
 
         self.setWindowTitle(f"{C.APP_NAME} v{C.APP_VERSION}")
         self.setWindowFlags(
@@ -1070,9 +1072,11 @@ class Overlay(QWidget):
     # More menu; persistent preferences in a small Preferences popup. Tab
     # hides the toolbar.
 
-    def _tool_button(self, parent, icon_name, tooltip, checkable=False, layout=None, size=None):
+    def _tool_button(self, parent, icon_name, tooltip, checkable=False, layout=None, size=None, amber=False):
+        """amber: a tool (amber when active). Otherwise an option in the
+        properties row, which shows selected as a neutral inset."""
         btn = QToolButton(parent)
-        btn.setIcon(icons.build_icon(icon_name, active_color=theme.P.active_ink))
+        btn.setIcon(icons.build_icon(icon_name, active_color=theme.P.active_ink if amber else theme.P.ink))
         btn.setIconSize(QSize(C.ICON_SIZE, C.ICON_SIZE))
         if size:
             btn.setFixedSize(size, size)
@@ -1143,7 +1147,7 @@ class Overlay(QWidget):
         v.addLayout(top)
 
         def tool(icon_name, tooltip, checkable=False):
-            return self._tool_button(panel, icon_name, tooltip, checkable, top, size=theme.M.tool_button)
+            return self._tool_button(panel, icon_name, tooltip, checkable, top, size=theme.M.tool_button, amber=True)
 
         # The drag tab sits on the top edge, centered (placed in resizeEvent
         # of the panel via _place_grip); not part of the rows.
@@ -1673,7 +1677,27 @@ class Overlay(QWidget):
         v.addWidget(PanelHeader(pop, "Preferences", "prefs", icons.build_icon("settings", size=16),
                                 "Pen, cursor and startup", level="full"))
         v.addSpacing(2)
-        self._menu_heading(pop, v, "PRESSURE RESPONSE", first=True)
+        self._menu_heading(pop, v, "APPEARANCE", first=True)
+        r = QHBoxLayout()
+        r.setSpacing(2)
+        self.appearance_buttons = {}
+        for name in theme.APPEARANCES:
+            b = QToolButton(pop)
+            b.setObjectName("Seg")
+            b.setText(name.capitalize())
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(f"{name.capitalize()} interface. Applies the next time {C.APP_NAME} starts")
+            b.clicked.connect(lambda checked=False, n=name: self._set_appearance(n))
+            r.addWidget(b)
+            self.appearance_buttons[name] = b
+        r.addStretch(1)
+        v.addLayout(r)
+        self.appearance_note = QLabel(f"Applies when {C.APP_NAME} next starts", pop)
+        self.appearance_note.setObjectName("Hint")
+        self.appearance_note.hide()
+        v.addWidget(self.appearance_note)
+        self._menu_heading(pop, v, "PRESSURE RESPONSE")
         r = QHBoxLayout()
         r.setSpacing(2)
         self.pressure_buttons = {}
@@ -1745,6 +1769,20 @@ class Overlay(QWidget):
     def _sync_prefs(self):
         for name, b in self.pressure_buttons.items():
             b.setChecked(name == self.pressure_curve)
+        for name, b in self.appearance_buttons.items():
+            b.setChecked(name == self.appearance)
+        # The interface keeps the palette it started with until a restart.
+        self.appearance_note.setVisible(self.appearance != theme.P.name)
+
+    def _set_appearance(self, name):
+        """Save the appearance for the next start. The running interface
+        was built from one palette and keeps it (theme.use_appearance)."""
+        if name not in theme.APPEARANCES:
+            return
+        self.appearance = name
+        self._save_settings()
+        self._sync_prefs()
+        self.prefs_popup.adjustSize()
 
     def _show_prefs(self):
         self._sync_prefs()
@@ -2474,6 +2512,7 @@ class Overlay(QWidget):
             favorite_colors=self.favorite_colors,
             toolbar_positions=self._toolbar_positions,
             brush_cursor=self.brush_cursor,
+            appearance=self.appearance,
         )
 
     # State setters. Every mutable tool property goes through one of these,

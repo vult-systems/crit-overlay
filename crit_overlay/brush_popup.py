@@ -18,8 +18,6 @@ from . import constants as C
 from . import icons
 from .ui_widgets import PanelFrame, PanelHeader, place_popup
 
-TILE_INK = theme.P.ink  # previews in the theme ink, so brushes compare on shape and texture
-
 
 def label_for(key):
     return brushes.LABELS.get(key, key)
@@ -77,7 +75,12 @@ class BrushPopup(PanelFrame):
         btn.setAutoRaise(True)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        btn.setIcon(QIcon(brush_preview.preview(key, TILE_INK, w, h, dpr)))
+        # In the theme ink, so brushes compare on shape and texture; the
+        # selected tile is amber, so its stroke takes the ink for amber.
+        icon = QIcon(brush_preview.preview(key, theme.P.ink, w, h, dpr))
+        icon.addPixmap(brush_preview.preview(key, theme.P.active_ink, w, h, dpr), QIcon.Mode.Normal,
+                       QIcon.State.On)
+        btn.setIcon(icon)
         btn.setIconSize(QSize(w, h))
         btn.setText(label)
         btn.setToolTip(label)

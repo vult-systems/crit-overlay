@@ -47,10 +47,11 @@ def lab_style(p=None):
     QListWidget#LabNav::item:disabled {{ color: {p.ink_subtle}; font-size: 10px; font-weight: 600;
                                         letter-spacing: 1px; padding-top: 12px; }}
     QWidget#LabBar {{ background: {p.surface}; border-bottom: 1px solid {p.border}; }}
-    QLabel#LabTitle {{ font-size: {theme.T.heading_px}px; font-weight: 600; }}
+    QLabel#LabTitle {{ font-size: {theme.T.heading_px}px; font-weight: 600; color: {p.ink}; }}
     QLabel#LabMeta {{ font-size: {theme.T.meta_px}px; color: {p.ink_muted}; letter-spacing: 0.3px; }}
     QToolButton#LabButton {{ border: 1px solid {p.border}; border-radius: {theme.M.radius_chip}px;
-                             padding: 4px 10px; background: {p.surface}; }}
+                             padding: 4px 10px; background: {p.surface}; color: {p.ink}; }}
+    QCheckBox {{ color: {p.ink}; }}
     QToolButton#LabButton:hover {{ background: {p.surface_alt}; border-color: {p.border_strong}; }}
     QToolButton#LabButton:checked {{ background: {p.surface_inset}; border-color: {p.border_strong}; }}
     QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
@@ -93,11 +94,13 @@ class Backdrop(QWidget):
 
 
 class LabWindow(QMainWindow):
-    def __init__(self, page=0, background="Mockup", auto=False, width=None):
+    def __init__(self, page=0, background="Mockup", auto=False, width=None, appearance="light"):
         super().__init__()
         self.setWindowTitle("CritOverlay UI Lab")
+        # First: the sandbox's overlay sets the palette everything else is built from.
+        self.sandbox = Sandbox(appearance)
+        self.appearance = theme.P.name
         self.setWindowIcon(icons.build_icon("settings"))
-        self.sandbox = Sandbox()
         self.pages = [None] * len(PAGES)
         self._width = width
 
@@ -181,6 +184,18 @@ class LabWindow(QMainWindow):
             b.setAutoExclusive(True)
             b.setChecked(name == background)
             b.clicked.connect(lambda checked=False, n=name: self.backdrop.set_mode(n))
+            h.addWidget(b)
+        h.addSpacing(8)
+        # Appearance: a reload into the other palette, keeping the page,
+        # width, background and auto reload.
+        for name in theme.APPEARANCES:
+            b = QToolButton(bar)
+            b.setObjectName("LabButton")
+            b.setText(name.capitalize())
+            b.setCheckable(True)
+            b.setChecked(name == self.appearance)
+            b.setToolTip(f"Show the real components in the {name} appearance (reloads)")
+            b.clicked.connect(lambda checked=False, n=name: self._set_appearance(n))
             h.addWidget(b)
         h.addSpacing(8)
         self.widths = QComboBox(bar)
@@ -279,10 +294,15 @@ class LabWindow(QMainWindow):
         if self.auto.isChecked():
             self._reload_timer.start()  # editors save in bursts
 
-    def reload(self):
+    def _set_appearance(self, name):
+        if name != self.appearance:
+            self.reload(appearance=name)
+
+    def reload(self, appearance=None):
         g = self.geometry()
         args = [sys.executable, "-m", "ui_lab", "--page", str(self.stack.currentIndex()),
-                "--background", self.backdrop.mode, "--geometry", f"{g.x()},{g.y()},{g.width()},{g.height()}"]
+                "--background", self.backdrop.mode, "--geometry", f"{g.x()},{g.y()},{g.width()},{g.height()}",
+                "--appearance", appearance or self.appearance]
         if self.auto.isChecked():
             args.append("--auto")
         if self._width:

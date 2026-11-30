@@ -84,20 +84,26 @@ TABLET_MOUSE_GUARD_S = 0.35
 PANEL_MARGIN_TOP = 16
 RECENT_COLORS = 10
 FAVORITE_COLORS = 10
-# Text on the dark readouts painted over the canvas (size/opacity while
-# adjusting, diagnostics). The chrome's colors are theme tokens.
-TEXT = "#e7e7ea"
-TEXT_DIM = "#8b8b93"
 ICON_SIZE = _theme.M.icon_tool
 TOAST_GAP = 10
 TOAST_DURATION_MS = 1600
 STARTUP_HINT_MS = 3200
 
 # Interface styles come from the design tokens in theme.py (stdlib only,
-# so the launcher can still import this module before Qt loads).
-TOOLBAR_STYLE = _theme.toolbar_style()
-MENU_STYLE = _theme.menu_style()
-# Numeric fields and the font list in the context bar and menus.
-FIELD_STYLE = _theme.field_style()
-TOAST_STYLE = _theme.toast_style()
-PASS_THROUGH_BADGE_STYLE = _theme.badge_style()
+# so the launcher can still import this module before Qt loads). Built
+# when read, from the current palette, so the appearance chosen at startup
+# (theme.set_palette) reaches every widget: C.TOOLBAR_STYLE and so on.
+# FIELD_STYLE: numeric fields and the font list in the context bar and menus.
+_STYLES = {
+    "TOOLBAR_STYLE": _theme.toolbar_style,
+    "MENU_STYLE": _theme.menu_style,
+    "FIELD_STYLE": _theme.field_style,
+    "TOAST_STYLE": _theme.toast_style,
+    "PASS_THROUGH_BADGE_STYLE": _theme.badge_style,
+}
+
+
+def __getattr__(name):
+    if name in _STYLES:
+        return _STYLES[name]()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

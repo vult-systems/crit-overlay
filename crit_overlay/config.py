@@ -16,6 +16,7 @@ from PySide6.QtGui import QColor
 
 from . import constants as C
 from . import paths
+from . import theme as _theme
 
 logger = logging.getLogger(f"{C.ORG_NAME}.config")
 
@@ -164,6 +165,8 @@ class AppConfig:
             "favorite_colors": self._colors("brush/favorite_colors", C.FAVORITE_COLORS),
             "toolbar_positions": self._positions(),
             "brush_cursor": self._pick("ui/brush_cursor", "outline", C.BRUSH_CURSORS),
+            # New in the redesign; files without it keep the light look.
+            "appearance": self._pick("ui/appearance", "light", _theme.APPEARANCES),
         }
 
     def _positions(self):
@@ -228,7 +231,7 @@ class AppConfig:
              text_family=None, text_size=C.DEFAULT_TEXT_SIZE, text_weight=400, text_align="left",
              eraser_size=None, brush_preset=None, brush_pressure=None, pressure_curve=None,
              eraser_style=None, eraser_opacity=None, recent_colors=None, favorite_colors=None,
-             toolbar_positions=None, brush_cursor=None):
+             toolbar_positions=None, brush_cursor=None, appearance=None):
         self._settings.setValue("brush/color", QColor(color).name())
         self._settings.setValue("brush/size", round(float(size), 2))
         if eraser_size is not None:
@@ -247,6 +250,8 @@ class AppConfig:
             self._settings.setValue("brush/favorite_colors", ",".join(favorite_colors))
         if brush_cursor:
             self._settings.setValue("ui/brush_cursor", brush_cursor)
+        if appearance:
+            self._settings.setValue("ui/appearance", appearance)
         if toolbar_positions is not None:
             import json
             self._settings.setValue("ui/toolbar_positions",

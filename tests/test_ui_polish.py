@@ -61,6 +61,20 @@ class PolishTests(CaptureCase):
         super().setUp()
         self.o._set_opacity(100)
 
+    def test_appearance_preference_saves_for_the_next_start(self):
+        from crit_overlay import theme
+        from crit_overlay.config import AppConfig
+        o = self.o
+        o._sync_prefs()
+        self.assertTrue(o.appearance_buttons["light"].isChecked())
+        self.assertTrue(o.appearance_note.isHidden())
+        o.appearance_buttons["dark"].click()
+        o._flush_settings()
+        self.assertEqual(o.appearance, "dark")
+        self.assertEqual(theme.P.name, "light", "the running interface keeps its palette")
+        self.assertFalse(o.appearance_note.isHidden(), "says it applies at the next start")
+        self.assertEqual(AppConfig(o._config.path).load()["appearance"], "dark")
+
     def test_scrub_drag_wheel_and_entry(self):
         o = self.o
         o._set_mode("brush")

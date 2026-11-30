@@ -72,6 +72,14 @@ class ConfigTests(unittest.TestCase):
         self.assertIsNone(loaded["backdrop"])
         self.assertEqual(loaded["backdrop_opacity"], 0.1)
 
+    def test_appearance_round_trips_and_falls_back(self):
+        self.assertEqual(AppConfig(self.path).load()["appearance"], "light", "default")
+        AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0, backdrop=None,
+                                  backdrop_opacity=0.5, appearance="dark")
+        self.assertEqual(AppConfig(self.path).load()["appearance"], "dark")
+        self.path.write_text("[ui]\nappearance=purple\n", encoding="utf-8")
+        self.assertEqual(AppConfig(self.path).load()["appearance"], "light", "unknown value")
+
     def test_compat_section_survives_a_save(self):
         self.path.write_text("[compat]\ninput=mouse\n", encoding="utf-8")
         AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0, backdrop=None, backdrop_opacity=0.5)
@@ -119,6 +127,8 @@ class MigrationTests(unittest.TestCase):
             "pressure_curve": "normal", "eraser_style": "hard", "eraser_opacity": 1.0,
             "recent_colors": [], "favorite_colors": [], "toolbar_positions": {},
             "brush_cursor": "outline",
+            # Redesign: older files keep the light appearance.
+            "appearance": "light",
         })
         q = QSettings(str(self.path), QSettings.Format.IniFormat)
         self.assertEqual(int(q.value("meta/settings_version")), SETTINGS_VERSION)

@@ -848,7 +848,9 @@ class ChipButton(QToolButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = self._caret_rect()
-        on_amber = self.isChecked() and not self._tile()
+        # Only a plain chip turns amber when checked; HUD chips stay neutral
+        # (an amber tile behind the icon, or an inset).
+        on_amber = self.isChecked() and self.objectName() != "HudChip"
         color = QColor(theme.P.active_ink if on_amber else theme.P.ink_muted)
         if not self.isEnabled():
             color = QColor(theme.P.ink_disabled)
