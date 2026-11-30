@@ -8,8 +8,8 @@ Crit Overlay is a transparent drawing overlay for Windows 10/11. It is built wit
 python third_party/libmypaint/build_libmypaint.py --if-needed   # stage mypaint.dll first (VS 2022 C++ tools + CMake)
 python -m unittest discover -s tests -t .                  # unit tests (offscreen Qt, fake monitors)
 python -m pip install --require-hashes --only-binary=:all: -r packaging/requirements-lint.txt
-python -m pyflakes crit_overlay packaging tests             # lint, as CI runs it
-python -W error -m compileall -q -f crit_overlay packaging tests
+python -m pyflakes crit_overlay packaging tests ui_lab      # lint, as CI runs it
+python -W error -m compileall -q -f crit_overlay packaging tests ui_lab
 python packaging/check_docs.py                              # Markdown links and anchors
 python -m crit_overlay --selftest                           # real run from source; exit 0 = pass
 python -m ui_lab                                            # UI Lab: live gallery of the real widgets (dev only, not shipped)
@@ -24,6 +24,7 @@ packaging\build.bat                                         # locked build + ver
 
 - `.github/workflows/ci.yml` runs on pull requests, pushes to `main` and by hand. The required check is `ci`. What runs depends on the changed files:
   - docs only (`docs/`, top-level `*.md`, `LICENSE`): the docs link check;
+  - `ui_lab/` (development only, never packaged) also: lint;
   - `tests/` also: lint, the `native` libmypaint build (cached, shared as an artifact) and the unit tests (windows-2025/2022, Python 3.13.17 and 3.12 with the locked PySide6, Python 3.9 with PySide6 6.7.3);
   - anything else also: `packaging\build.bat` with self-tests on both runners, plus an informational reproducibility comparison.
   - A push to `main` reruns nothing when its pull request fully validated the identical tree (recorded as a `ci-validated-<tree>` artifact).

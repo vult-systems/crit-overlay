@@ -2,18 +2,23 @@
 backgrounds, and reload.
 
 Reload (F5, or automatically when a source file changes) restarts the
-lab process on the same page, size and background. A fresh process is
-the only reload that is always right: style sheets, icons and constants
+lab process on the same page, size, background and width. A fresh process
+is the only reload that is always right: style sheets, icons and constants
 are computed at import, and widgets hold references to the old classes.
+
+Screenshot (Ctrl+Shift+S) saves the whole current page, on its background,
+as a PNG under Pictures\\CritOverlay UI Lab and copies it to the clipboard.
 """
 
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
-from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+from PySide6.QtCore import QFileSystemWatcher, QPoint, QRectF, QStandardPaths, Qt, QTimer
+from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
                                QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from crit_overlay import constants as C
@@ -21,11 +26,12 @@ from crit_overlay import icons, theme
 from crit_overlay.ui_widgets import HatchRule
 
 from .pages import PAGES
-from .sandbox import Sandbox, sample_image
+from .sandbox import WIDTHS, Sandbox, sample_image
 
 ROOT = Path(__file__).resolve().parent.parent
 WATCHED = (ROOT / "crit_overlay", ROOT / "ui_lab")
 BACKGROUNDS = ("Mockup", "Surface", "Dark", "Artwork")
+REFRESH_MS = 300  # how often the open page re-reads the sandbox state
 
 
 def lab_style(p=None):
@@ -51,7 +57,8 @@ def lab_style(p=None):
     QLabel#LabPageTitle {{ font-size: 20px; font-weight: 600; color: {p.ink}; }}
     QLabel#LabBlurb {{ color: {p.ink_muted}; }}
     QLabel#LabCaption {{ color: {p.ink_muted}; font-size: {theme.T.caption_px}px; }}
-"""
+    QStatusBar {{ background: {p.surface}; color: {p.ink_muted}; border-top: 1px solid {p.border}; }}
+""" + theme.field_style(p)
 
 
 class Backdrop(QWidget):
@@ -67,27 +74,32 @@ class Backdrop(QWidget):
         self.mode = mode
         self.update()
 
-    def paintEvent(self, e):
-        p = QPainter(self)
+    def paint(self, p, rect):
+        """The background over `rect` (also used for screenshots)."""
         if self.mode == "Artwork":
             if self._art is None:
                 self._art = sample_image(1600, 1000)
             src = QRectF(self._art.rect())
-            scale = max(self.width() / src.width(), self.height() / src.height())
+            scale = max(rect.width() / src.width(), rect.height() / src.height())
             p.drawImage(QRectF(0, 0, src.width() * scale, src.height() * scale), self._art, src)
         else:
-            p.fillRect(self.rect(), QColor({"Mockup": "#c4c4c4", "Surface": theme.P.surface_alt,
-                                            "Dark": "#1e1e1e"}[self.mode]))
+            p.fillRect(rect, QColor({"Mockup": "#c4c4c4", "Surface": theme.P.surface_alt,
+                                     "Dark": "#1e1e1e"}[self.mode]))
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        self.paint(p, self.rect())
         p.end()
 
 
 class LabWindow(QMainWindow):
-    def __init__(self, page=0, background="Mockup", auto=False):
+    def __init__(self, page=0, background="Mockup", auto=False, width=None):
         super().__init__()
         self.setWindowTitle("CritOverlay UI Lab")
         self.setWindowIcon(icons.build_icon("settings"))
         self.sandbox = Sandbox()
         self.pages = [None] * len(PAGES)
+        self._width = width
 
         root = QWidget(self)
         root.setObjectName("LabRoot")
@@ -135,6 +147,11 @@ class LabWindow(QMainWindow):
 
         QShortcut(QKeySequence("F5"), self, activated=self.reload)
         QShortcut(QKeySequence("Ctrl+R"), self, activated=self.reload)
+        QShortcut(QKeySequence("Ctrl+Shift+S"), self, activated=self.screenshot)
+        self._refresh_timer = QTimer(self, interval=REFRESH_MS, timeout=self._refresh)
+        self._refresh_timer.start()
+        if width is not None:
+            self.sandbox.set_width(width)
         self._watcher = QFileSystemWatcher(self)
         self._reload_timer = QTimer(self, singleShot=True, interval=350, timeout=self.reload)
         self._watcher.fileChanged.connect(self._source_changed)
@@ -166,6 +183,19 @@ class LabWindow(QMainWindow):
             b.clicked.connect(lambda checked=False, n=name: self.backdrop.set_mode(n))
             h.addWidget(b)
         h.addSpacing(8)
+        self.widths = QComboBox(bar)
+        self.widths.setToolTip("Lay out the toolbar and Canvas HUD as on a monitor this wide (logical px)")
+        for value, label in WIDTHS:
+            self.widths.addItem(label, value)
+        self.widths.setCurrentIndex(max(0, self.widths.findData(self._width)))
+        self.widths.currentIndexChanged.connect(lambda i: self._set_width(self.widths.itemData(i)))
+        h.addWidget(self.widths)
+        shot = QToolButton(bar)
+        shot.setObjectName("LabButton")
+        shot.setText("Screenshot")
+        shot.setToolTip("Save this page as a PNG and copy it (Ctrl+Shift+S)")
+        shot.clicked.connect(self.screenshot)
+        h.addWidget(shot)
         self.auto = QCheckBox("Auto reload", bar)
         self.auto.setToolTip("Reload when a file in crit_overlay or ui_lab is saved")
         self.auto.toggled.connect(self._watch)
@@ -188,6 +218,52 @@ class LabWindow(QMainWindow):
             area.setWidget(self.pages[index])
         self.stack.setCurrentIndex(index)
         self.pages[index].shown()
+        self.pages[index].refresh()
+
+    def current_page(self):
+        return self.pages[self.stack.currentIndex()]
+
+    def _refresh(self):
+        page = self.current_page()
+        # Not while a button is held: a scrub or drag is still changing state.
+        if page is not None and self.isVisible() and QGuiApplication.mouseButtons() == Qt.MouseButton.NoButton:
+            page.refresh()
+
+    def _set_width(self, width):
+        self._width = width
+        self.sandbox.set_width(width)
+        page = self.current_page()
+        if page is not None:
+            page.shown()
+            page.refresh()
+
+    # -- screenshot -----------------------------------------------------------------------
+
+    def screenshot(self):
+        """The whole current page (not just what is scrolled into view) on
+        its background, at the screen's scale: saved and copied."""
+        page = self.current_page()
+        if page is None:
+            return None
+        dpr = self.devicePixelRatioF()
+        pm = QPixmap(round(page.width() * dpr), round(page.height() * dpr))
+        pm.setDevicePixelRatio(dpr)
+        p = QPainter(pm)
+        self.backdrop.paint(p, page.rect())
+        page.render(p, QPoint())
+        p.end()
+        folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)) \
+            / "CritOverlay UI Lab"
+        folder.mkdir(parents=True, exist_ok=True)
+        slug = re.sub(r"[^a-z0-9]+", "-", page.title.lower()).strip("-")
+        width = f"-{self._width}" if self._width else ""
+        path = folder / f"{slug}-{self.backdrop.mode.lower()}{width}-{time.strftime('%Y%m%d-%H%M%S')}.png"
+        if not pm.save(str(path)):
+            self.statusBar().showMessage(f"Couldn't save {path}", 8000)
+            return None
+        QGuiApplication.clipboard().setPixmap(pm)
+        self.statusBar().showMessage(f"Saved and copied: {path}", 8000)
+        return path
 
     # -- reload -------------------------------------------------------------------------
 
@@ -209,6 +285,8 @@ class LabWindow(QMainWindow):
                 "--background", self.backdrop.mode, "--geometry", f"{g.x()},{g.y()},{g.width()},{g.height()}"]
         if self.auto.isChecked():
             args.append("--auto")
+        if self._width:
+            args += ["--width", str(self._width)]
         subprocess.Popen(args, cwd=str(ROOT))
         self.close()
 

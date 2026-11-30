@@ -123,7 +123,7 @@ class Options:
 def build_arg_parser():
     p = _Parser(
         prog="CritOverlay",
-        description=f"{C.APP_NAME} {C.APP_VERSION}: transparent drawing overlay.",
+        description=f"{C.APP_NAME} {C.APP_VERSION}: {C.APP_DESCRIPTOR}, a transparent drawing overlay.",
         add_help=True,
     )
     p.add_argument("--debug", action="store_true", default=None, help="verbose logging (and console output if there is a console)")

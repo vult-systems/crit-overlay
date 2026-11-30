@@ -37,6 +37,7 @@ root = Path(SPECPATH).resolve().parent
 
 _constants = (root / "crit_overlay" / "constants.py").read_text(encoding="utf-8")
 APP_VERSION = re.search(r'^APP_VERSION = "([^"]+)"', _constants, re.M).group(1)
+APP_DESCRIPTOR = re.search(r'^APP_DESCRIPTOR = "([^"]+)"', _constants, re.M).group(1)
 _v = [int(x) for x in re.findall(r"\d+", APP_VERSION)[:3]] + [0]
 _v = tuple((_v + [0, 0, 0, 0])[:4])
 
@@ -145,7 +146,7 @@ version_info = VSVersionInfo(
         StringFileInfo([
             StringTable("040904B0", [
                 StringStruct("CompanyName", "CritOverlay"),
-                StringStruct("FileDescription", "Crit Overlay drawing overlay"),
+                StringStruct("FileDescription", f"CritOverlay - {APP_DESCRIPTOR}"),
                 StringStruct("FileVersion", APP_VERSION),
                 StringStruct("InternalName", "CritOverlay"),
                 StringStruct("LegalCopyright", "MIT License"),

@@ -11,6 +11,8 @@ def main(argv=None):
     parser.add_argument("--page", type=int, default=0, help="page to open (0 is the first)")
     parser.add_argument("--background", default="Mockup", help="Mockup, Surface, Dark or Artwork")
     parser.add_argument("--auto", action="store_true", help="reload when a source file is saved")
+    parser.add_argument("--width", type=int, default=None,
+                        help="lay out as on a monitor this many logical px wide (e.g. 1280)")
     parser.add_argument("--geometry", default="", help=argparse.SUPPRESS)
     args, qt_args = parser.parse_known_args(argv)
 
@@ -22,7 +24,8 @@ def main(argv=None):
     font.setPixelSize(theme.T.body_px)
     app.setFont(font)
     from .window import BACKGROUNDS, LabWindow
-    window = LabWindow(args.page, args.background if args.background in BACKGROUNDS else "Mockup", args.auto)
+    window = LabWindow(args.page, args.background if args.background in BACKGROUNDS else "Mockup", args.auto,
+                       args.width)
     try:
         x, y, w, h = (int(n) for n in args.geometry.split(","))
         window.setGeometry(x, y, w, h)

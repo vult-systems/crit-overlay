@@ -18,6 +18,19 @@ from crit_overlay.config import AppConfig
 
 MODES = ("select", "brush", "eraser", "rect", "ellipse", "line", "arrow", "text", "marker", "spotlight", "callout")
 
+# Simulated monitor widths (logical px) for constrained layouts. None is
+# the real monitor the lab runs on.
+WIDTHS = (
+    (None, "Monitor"),
+    (2560, "2560  ·  1440p 100%"),
+    (1920, "1920  ·  1080p 100%"),
+    (1536, "1536  ·  1080p 125%"),
+    (1280, "1280  ·  1080p 150%"),
+    (1024, "1024  ·  projector"),
+    (960, "960  ·  1080p 200%"),
+    (768, "768  ·  1080p 250%"),
+)
+
 
 class Sandbox:
     def __init__(self):
@@ -30,6 +43,25 @@ class Sandbox:
         for name in ("_place_chrome", "_place_canvas_strip", "_position_toast", "_position_pass_through_badge"):
             setattr(o, name, lambda *a, **k: None)
         o._settings_save_timer.stop()
+        self.width = None
+        self._monitor_rect = o._anchor_local_rect
+
+    # -- simulated monitor width ------------------------------------------------------------
+
+    def set_width(self, width):
+        """Fit the toolbar and HUD as on a monitor `width` logical px wide
+        (None: the real one), through the app's own fitting."""
+        self.width = width
+        o = self.overlay
+        if width is None:
+            o.__dict__.pop("_anchor_local_rect", None)
+        else:
+            o._anchor_local_rect = lambda: QRect(0, 0, width, round(width * 10 / 16))
+        o._fit_panel_width()
+        o._sync_canvas_strip()
+
+    def monitor_width(self):
+        return self.width or self._monitor_rect().width()
 
     # -- sample state ---------------------------------------------------------------
 

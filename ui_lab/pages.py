@@ -57,6 +57,13 @@ class Page(QWidget):
     def shown(self):
         pass
 
+    def refresh(self):
+        """Bring this page's controls in step with the sandbox. Called on
+        show and a few times a second while the page is open, so it only
+        reads state and updates controls that changed."""
+        for seg in self.findChildren(Seg):
+            seg.refresh()
+
     def flow(self, spacing=16):
         host = QWidget(self)
         f = FlowLayout(host, spacing)
@@ -76,26 +83,47 @@ def tool_button(icon_name, checked=False, enabled=True, checkable=True):
     return b
 
 
-def seg_group(parent, labels, on_pick, current=None):
-    """A row of the app's segmented buttons (#Seg), one checked."""
-    w = QWidget(parent)
-    h = QHBoxLayout(w)
-    h.setContentsMargins(0, 0, 0, 0)
-    h.setSpacing(2)
-    group = QButtonGroup(w)
-    group.setExclusive(True)
-    for value, label in labels:
-        b = QToolButton(w)
-        b.setObjectName("Seg")
-        b.setText(label)
-        b.setCheckable(True)
-        b.setChecked(value == current)
-        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        b.clicked.connect(lambda checked=False, v=value: on_pick(v))
-        group.addButton(b)
-        h.addWidget(b)
-    h.addStretch(1)
-    return w
+class Seg(QWidget):
+    """A row of the app's segmented buttons (#Seg). With `state`, a getter
+    for the value it shows, refresh() keeps it in step with the sandbox
+    however that changed (this control, the real widgets, another page)."""
+
+    def __init__(self, parent, labels, on_pick, current=None, state=None):
+        super().__init__(parent)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(2)
+        self._group = QButtonGroup(self)
+        self._buttons = {}
+        self._state = state
+        for value, label in labels:
+            b = QToolButton(self)
+            b.setObjectName("Seg")
+            b.setText(label)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda checked=False, v=value: on_pick(v))
+            self._group.addButton(b)
+            self._buttons[value] = b
+            h.addWidget(b)
+        h.addStretch(1)
+        self.set(state() if state else current)
+
+    def set(self, value):
+        """Check `value`'s button; none for a value it has no button for."""
+        self._group.setExclusive(False)
+        for v, b in self._buttons.items():
+            if b.isChecked() != (v == value):
+                b.setChecked(v == value)
+        self._group.setExclusive(True)
+
+    def refresh(self):
+        if self._state is not None:
+            self.set(self._state())
+
+
+def seg_group(parent, labels, on_pick, current=None, state=None):
+    return Seg(parent, labels, on_pick, current, state)
 
 
 # -- foundations ------------------------------------------------------------------------
@@ -348,11 +376,13 @@ class ToolbarPage(Page):
              "clicking an active tool opens its real picker.")
 
     def build(self):
+        o = self.o
         frame, v = card(self, "State")
         v.addWidget(row(QLabel("Tool"), seg_group(frame, [(m, m.capitalize()) for m in MODES],
-                                                    self.sandbox.set_mode, self.o.mode), spacing=12))
+                                                    self.sandbox.set_mode, state=lambda: o.mode), spacing=12))
         v.addWidget(row(QLabel("Capture"), seg_group(frame, ((False, "None"), (True, "Sample capture")),
-                                                       self.sandbox.set_capture, False), spacing=12))
+                                                       self.sandbox.set_capture,
+                                                       state=lambda: o.capture is not None), spacing=12))
         self.body.addWidget(frame)
         self.slot = QVBoxLayout()
         self.body.addLayout(self.slot)
@@ -374,17 +404,25 @@ class HudPage(Page):
         strip.fit = lambda available: original_fit(0 if self._compact else available)
         frame, v = card(self, "State")
 
-        def control(label, options, pick, current):
+        def control(label, options, pick, state):
             v.addWidget(row(QLabel(label), seg_group(frame, options, lambda val: (pick(val), o._sync_canvas_strip()),
-                                                       current), spacing=12))
-        control("Capture", ((False, "None"), (True, "Sample capture")), self.sandbox.set_capture, False)
-        control("Margin", ((False, "Off"), (True, "On")), o.set_margin_enabled, o.margin_enabled)
-        control("Backdrop", ((None, "Off"), ("white", "White"), ("black", "Black")), o._set_backdrop, o.backdrop)
+                                                       state=state), spacing=12))
+        control("Capture", ((False, "None"), (True, "Sample capture")), self.sandbox.set_capture,
+                lambda: o.capture is not None)
+        control("Margin", ((False, "Off"), (True, "On")), o.set_margin_enabled, lambda: o.margin_enabled)
+        control("Backdrop", ((None, "Off"), ("white", "White"), ("black", "Black")), o._set_backdrop,
+                lambda: o.backdrop)
+        # Guides and view mode have more states than these switches; any
+        # other combination shows as neither (set in the real panels).
+        thirds = guides_mod.KINDS[1]
         control("Guides", ((False, "Off"), (True, "Thirds")),
-                lambda on: o.set_guides(kinds={guides_mod.KINDS[1]} if on else set(), visible=True), False)
+                lambda on: o.set_guides(kinds={thirds} if on else set(), visible=True),
+                lambda: {frozenset(): False, frozenset({thirds}): True}.get(frozenset(o.guides.kinds))
+                if o.guides.visible else None)
         control("View mode", ((False, "Original"), (True, "Grayscale")),
-                lambda on: o.set_analysis(mode="grayscale" if on else "original"), False)
-        control("Width", ((False, "Full"), (True, "Compact")), self._set_compact, False)
+                lambda on: o.set_analysis(mode="grayscale" if on else "original"),
+                lambda: {"original": False, "grayscale": True}.get(o.analysis.mode))
+        control("HUD", ((False, "Fit to width"), (True, "Force compact")), self._set_compact, lambda: self._compact)
         self.body.addWidget(frame)
         self.slot = QVBoxLayout()
         self.body.addLayout(self.slot)
@@ -409,8 +447,10 @@ class PanelsPage(Page):
         self._strip.hide()
         self.panels = []
 
-        def add(caption, frame, sync=None):
-            self.panels.append((frame, sync))
+        def add(caption, frame, sync=None, live=True):
+            # live: cheap to sync, so it follows the sandbox while shown.
+            # The color pickers rebuild their swatches on sync: show only.
+            self.panels.append((frame, sync, live))
             f.addWidget(specimen(host, caption, embed(frame, host)))
 
         add("Brushes  001.1", BrushPopup(o), lambda p: p.sync())
@@ -419,7 +459,7 @@ class PanelsPage(Page):
         add("Shapes  001.3", ShapePopup(o), lambda p: [b.setChecked(s == o.mode) for s, b in p.buttons.items()])
         add("Critique  001.4", CritiquePopup(o), lambda p: [b.setChecked(s == o.mode) for s, b in p.buttons.items()])
         for target, caption in (("brush", "Color  001.5"), ("margin", "Margin color"), ("guides", "Guide color")):
-            add(caption, ColorPopup(o, target), lambda p: p.sync())
+            add(caption, ColorPopup(o, target), lambda p: p.sync(), live=False)
         guides = GuidesPanel(o)
         add("Composition guides  002.3", guides.popup, lambda p, g=guides: g.sync())
         analysis = AnalysisPanel(o)
@@ -430,11 +470,17 @@ class PanelsPage(Page):
         add("More menu", fresh(o, o._build_more_menu))
 
     def shown(self):
-        for frame, sync in self.panels:
+        for frame, sync, _live in self.panels:
             if sync is not None:
                 sync(frame)
             frame.adjustSize()
         self.updateGeometry()
+
+    def refresh(self):
+        super().refresh()
+        for frame, sync, live in self.panels:
+            if live and sync is not None:
+                sync(frame)
 
 
 class LayoutPage(Page):
