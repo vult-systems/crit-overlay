@@ -45,16 +45,16 @@ open the log folder.
 **"Only one monitor is covered" / "I can't draw on the projector."**
 This is by design. The overlay covers exactly one monitor, because Qt can't
 place one window accurately across monitors with display scaling (see
-[COMPATIBILITY.md](COMPATIBILITY.md#why-one-monitor-at-a-time)). Click the
-**monitor button** on the toolbar or press **F7** to move it to the next
+[COMPATIBILITY.md](COMPATIBILITY.md#why-one-monitor-at-a-time)). Press **F7** or
+choose *Next monitor* in the toolbar's More menu to move it to the next
 monitor (also tray > Move to Next Monitor). Your annotations move with it.
 
 **The toolbar is on the wrong monitor at startup.** It starts on the monitor
 under the mouse. Use `--screens primary` (or `screens = primary` in an INI)
 to always start on the primary monitor.
 
-**No monitor button on the toolbar.** It only appears when Windows reports
-more than one monitor. In Win+P "Duplicate" mode there is only one.
+**No Next monitor item in the More menu.** It only appears when Windows
+reports more than one monitor. In Win+P "Duplicate" mode there is only one.
 
 **After unplugging a projector the overlay jumped to another monitor.** If
 the monitor it's on disappears, it moves to the primary monitor. Plugging a
@@ -73,42 +73,43 @@ If it does happen:
 ## Centered capture
 
 **It asks for an area every time it appears.** That's the capture workflow.
-Drag a rectangle to capture it, or click once to draw over the whole
-monitor. After an F9 screenshot, Ctrl+Alt+D comes back to the saved session
+Drag a rectangle to capture it, press Shift+R for the whole monitor, or
+click once to draw over the live screen. After an F9 screenshot, Ctrl+Alt+D comes back to the saved session
 instead.
 
-**My full-monitor drawing disappeared after I captured an area.**
-Capturing replaces whatever was drawn before, including full-monitor
-drawings. Save with F9 before capturing; there's no undo for it.
+**My drawing disappeared after I captured an area.** Capturing replaces
+whatever was drawn before, including drawings on the live screen. Save with
+F9 before capturing.
 
 **The capture vanished when I pressed F8.** Pass-through hides the image
-and margin so you can see the apps you're clicking on. Your strokes stay.
+and margin so you can see the apps you're clicking on. Your annotations stay.
 F8 again (or the badge) brings the capture back.
 
-**No margin around the capture.** The margin is off until you turn it on in
-the region menu ("Margin: on") or change its thickness, color or opacity.
-Its controls are greyed out until there's a capture.
+**No margin around the capture.** The margin is off until you turn it on
+with M or the margin button in the Canvas HUD under the capture, or drag
+one of its edge handles.
 
 **The capture looks smaller than what I selected.** With its margin it
-didn't fit on the monitor, so it's shown scaled down (the region menu says
-"shown at N%"). The saved image is still full resolution. A thinner margin
-gives it more room.
+didn't fit on the monitor, so it's shown scaled down. Ctrl+1 shows actual
+pixels and the mouse wheel zooms. The saved image is always full
+resolution.
 
-**Esc threw my notes away.** With a capture, Esc discards it and starts a
-new selection. Save with F9 first; to step away and keep it, use the
-toolbar's hide button, the tray icon or Ctrl+Alt+D instead.
+**Esc hid the overlay instead of cancelling.** Esc backs out one step at a
+time (a panel, a drag, a shape in progress, the selection) and hides when
+there's nothing left to back out of. It never discards a capture;
+Ctrl+Alt+D brings it back.
 
-**Space doesn't move the capture.** The overlay needs keyboard focus: click
+**Space doesn't pan the capture.** The overlay needs keyboard focus: click
 the capture once, then hold Space and drag.
 
 **Strokes don't start, or stop partway, in part of the screen.** Drawing is
-limited to the capture and its margin. Choose *Full monitor* in the
-toolbar's region menu (or press R and click once) to draw anywhere; that
+limited to the capture and its margin. Choose *Close capture* in the
+toolbar's More menu (or press R and click once) to draw anywhere; that
 discards the capture.
 
 **The screenshot is smaller than the monitor.** With a capture, F9 saves
-just the image and its margin. Go to the full monitor for a whole-monitor
-screenshot.
+just the image and its margin. Close the capture for a whole-monitor
+screenshot, or capture the whole monitor with Shift+R.
 
 ## Pen and tablet problems
 

@@ -1,43 +1,177 @@
 # Using Crit Overlay
 
-This guide describes the released v1.5.0 behavior. The prototype on the `exp/shape-tools` branch ([PR #32](https://github.com/vult-systems/crit-overlay/pull/32)) changes parts of it, including Esc, the toolbar layout and where the margin and monitor controls live.
-
 ## Controls
+
+**Tools**
 
 | Key | Action |
 |---|---|
-| B | Brush |
-| E | Eraser |
-| I | Eyedropper (one pick, then back to your previous tool) |
-| Alt+click | Sample a color without leaving Brush or Eraser |
-| Ctrl+Z | Undo |
-| Ctrl+Shift+Z | Redo |
-| [ / ] | Brush size down / up |
-| R | Capture a new area (drag a rectangle; a plain click draws on the full monitor instead). Replaces the current capture |
-| Space + drag | Move the capture, with its margin and notes |
-| F7 | Move the overlay to the next monitor (same as the toolbar's monitor button) |
+| V | Select: move, resize, rotate and restyle annotations |
+| B | Brush (click the toolbar button again to choose a brush) |
+| E | Eraser (click again for hard or soft) |
+| U | Shapes: rectangle, ellipse, line, arrow (press again to cycle) |
+| T | Text (Ctrl+Enter commits, Esc cancels) |
+| K | Critique tools: numbered marker, spotlight, detail callout (press again to cycle) |
+| [ / ] | Size down / up |
+| Alt + right-drag | Size (sideways) and opacity (up and down) on the canvas, for brushes, erasers and shapes |
+| Shift | While drawing or dragging a handle: constrain shapes, lines and angles (rotation snaps to 15°) |
+
+**Editing**
+
+| Key | Action |
+|---|---|
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, paste the selected annotation |
+| Ctrl+D | Duplicate the selection |
+| Delete | Delete the selection |
+| Arrow keys | Nudge the selection (Shift for bigger steps) |
+| Shift+Delete | Clear all annotations (Ctrl+Z brings them back) |
+| Shift+N | Restart marker numbering at 1 |
+
+**Capture and view**
+
+| Key | Action |
+|---|---|
+| R | Capture an area (drag a rectangle; a plain click draws on the live screen instead). Replaces the current capture |
+| Shift+R | Capture the whole monitor |
+| Space + drag | Pan the capture, with its margin and notes |
+| Mouse wheel | Zoom around the cursor (on a capture) |
+| Ctrl+0 / Ctrl+1 | Fit the capture to the screen / actual pixels |
+| Ctrl+= / Ctrl+- | Zoom in / out |
+| M | Margin on or off |
+| Shift+B | Backdrop: off, white, black |
+| G | Show or hide composition guides |
+| Shift+G | Grayscale |
+| Shift+H | Mirror the view |
+| Hold O | Show the original image (analysis off) |
+| Hold H | Show the image without annotations |
+| Tab | Hide or show the toolbar (drawing and shortcuts keep working) |
+
+**App**
+
+| Key | Action |
+|---|---|
+| F7 | Move the overlay to the next monitor |
 | F8 | Toggle pass-through |
 | F9 | Save: the capture with its margin and notes, otherwise the monitor under the cursor. Then hides to the tray and opens the image |
-| Esc | With a capture: discard it and select a new area. Otherwise hide the overlay to the tray (full-monitor drawings are kept) |
+| Esc | Back out one step (close a panel, cancel a drag or a shape, deselect). Otherwise hide to the tray, keeping the capture and history |
 | Ctrl+Alt+D | Show or hide the overlay from any app (global; [configurable](#tray-hotkey-and-startup)) |
+| Ctrl+Shift+I | Pen input diagnostic (pressure, tilt, device) |
 
 F8 and F9 are Qt shortcuts, so they need the overlay to have keyboard
 focus. Once you click into another app during pass-through, use the badge at
 the top of the screen to get back.
 
-Left-clicking the tray icon hides and shows the overlay. Its right-click
-menu has pass-through, screenshot, move to next monitor, Start with
-Windows, a Troubleshooting submenu (diagnostics report, log folder), and
-Exit.
+## Toolbar and Canvas HUD
+
+The **toolbar** floats over the overlay and docks above a new capture. Drag
+its grip to move it (remembered per monitor; double-click the grip to
+reset). Its top row holds the tools, undo and redo, Clear all, the capture
+group (area, whole monitor, save) and the **More** menu. The row under it
+shows the current tool's properties: brush and size, opacity, color, font,
+rotation and so on.
+
+The **More** menu has Close capture (back to drawing on the live screen),
+Fit and Actual pixels, the screenshots folder, pass-through, Hide
+interface, Next monitor, Preferences and Exit. **Preferences** holds the
+pen pressure response (Soft, Normal, Firm), the brush cursor, the
+stabilizer, the input diagnostic and Start with Windows.
+
+The **Canvas HUD** sits under a capture (at the bottom of the screen
+without one). It holds the margin, the backdrop, composition guides and
+image analysis.
+
+## Annotations
+
+- **Brushes** use the libmypaint engine: Studio Pen, Pencil, Ink, Marker
+  and Soft Brush, plus hard and soft erasers. Pressure drives size and
+  opacity (each brush has its own pressure settings), and tilt-aware
+  brushes respond to pen tilt. Erasers remove strokes from the image and
+  the margin alike.
+- **Shapes and text** stay editable. With **Select** (V), click one to
+  move it, drag a corner to resize, drag the round handle (or type an
+  angle) to rotate, and change its color, size or font from the properties
+  row. Text side handles set a wrap width. Edits keep the stacking order and
+  anything erased across them.
+- **Fonts:** IBM Plex Sans (default), IBM Plex Mono, Barlow Condensed,
+  Kalam, Architects Daughter and Permanent Marker, with their real weights.
+- Freehand strokes can't be selected; erase or undo them instead. One
+  annotation is selected at a time.
+
+## Critique tools
+
+Press **K** or use the critique button on the toolbar.
+
+- **Numbered markers** count up as you place them. Shift+N restarts at 1.
+  Markers work anywhere.
+- **Spotlights** dim everything outside the shapes you draw. *Single* keeps
+  one spotlight; *Multiple* lets several share one dim. They can be moved,
+  resized and rotated with Select.
+- **Detail callouts** magnify part of the image in a separate view, with
+  independent Zoom and Size. Drag the source or the view to place them.
+- All three export at full resolution. Spotlights and callouts need a
+  capture.
+
+## Guides and image analysis
+
+Both are in the Canvas HUD and need a capture. Neither changes the image.
+
+- **Composition guides** (G): grid, rule of thirds, golden ratio and golden
+  spiral, center lines and diagonals. Guides combine; each has its own
+  settings, and they share a color, width and opacity.
+- **Image analysis:** one view at a time (original, grayscale, value groups,
+  saturation), plus squint, exposure and contrast adjustments and a
+  mirrored view. Hold **O** to compare with the original.
+- Guides and analysis show on screen only, unless you tick *Include in
+  export*. Their settings last until you quit.
+
+## Capture and margin
+
+Each time the overlay appears it asks for an area, the way a snipping tool
+does:
+
+- **Drag a rectangle** with the pen or mouse around what you want to mark
+  up, such as a render in a viewer or a reference image. It's captured as a
+  still image and centered on the monitor, with the desktop dimmed around
+  it. Where you selected it doesn't matter. **Shift+R** captures the whole
+  monitor in one step.
+- **Click once** instead of dragging to draw live over the whole monitor.
+  **Esc** during the selection hides the overlay. Capturing an area
+  discards drawings made on the live screen, so save those with F9 first.
+- **Zoom and pan:** the mouse wheel zooms around the cursor, Space + drag
+  pans, Ctrl+0 fits the capture to the screen and Ctrl+1 shows actual
+  pixels. Zoom is display only: annotations are stored in the image's own
+  coordinates, and the saved file keeps the capture's full resolution.
+- **Margin** (M, or the margin controls in the Canvas HUD): a band around
+  the capture for handwritten notes. Drag its edge handles on the canvas,
+  or open the ruler for exact widths, all sides linked or each on its own.
+  Any color, with its own opacity. Adjusting it turns it on.
+- **Backdrop** (Shift+B): a white or black wash over the image, under your
+  annotations, so notes stand out on busy pages. Its strength is set in the
+  Canvas HUD.
+- **F9** saves the image, margin and annotations at the resolution the
+  image was captured at. Nothing else goes in: no toolbar, cursor or
+  desktop. The margin is saved solid in its color, even if it's translucent
+  on screen. The overlay then hides to the tray, the image opens in your
+  default viewer, and Explorer opens with the file selected. **Ctrl+Alt+D**
+  brings back the same capture with its notes and undo history.
+- **Esc** never discards a capture. **R** or **Shift+R** replaces it;
+  *Close capture* in the More menu goes back to the live screen.
+- **Pass-through (F8)** with a capture hides the image and margin and
+  shows only your annotations, so you can see what you click on underneath.
+- Image and margin edges line up on whole screen pixels at any display
+  scaling and any zoom, so there's no seam between them.
+- Margin, backdrop, brush, text and pressure settings are saved. A capture
+  lasts until you replace it, close it or quit.
 
 ### Tray, hotkey and startup
 
-- **Hiding isn't quitting.** Esc (with no capture), the toolbar's last
-  button, Alt+F4 and a saved screenshot hide the overlay; strokes, undo
-  history, the capture, margin, backdrop and pass-through are all still
-  there when it comes back. With a capture, showing it again comes back to
-  that capture; without one, it starts a new area selection.
-  While hidden it uses no CPU and gives back the memory it isn't using.
+- **Hiding isn't quitting.** Esc, Exit in the More menu, Alt+F4 and a saved
+  screenshot hide the overlay; annotations, undo history, the capture,
+  margin, backdrop and pass-through are all still there when it comes back.
+  With a capture, showing it again comes back to that capture; without one,
+  it starts a new area selection. While hidden it uses no CPU and gives back
+  the memory it isn't using.
 - **Exit** from the tray menu ends the app. On a machine with no
   notification area (some locked-down kiosks), Esc exits instead, since
   there'd be no way back.
@@ -49,9 +183,14 @@ Exit.
   notification, and the tray icon works as usual.
 - **One copy at a time.** Starting it again while it runs (even hidden)
   just brings the running overlay to the front.
-- **Start with Windows** (tray menu, off by default) puts a shortcut in
-  your Startup folder that starts it hidden in the tray at logon. No
-  registry changes; untick it, or delete the shortcut, to undo.
+- **Start with Windows** (Preferences or the tray menu, off by default) puts
+  a shortcut in your Startup folder that starts it hidden in the tray at
+  logon. No registry changes; untick it, or delete the shortcut, to undo.
+
+Left-clicking the tray icon hides and shows the overlay. Its right-click
+menu has pass-through, screenshot, move to next monitor, Start with
+Windows, a Troubleshooting submenu (diagnostics report, log folder), and
+Exit.
 
 ## Monitors
 
@@ -64,59 +203,16 @@ monitor always lines up and renders at that monitor's real resolution.
 
 - It starts on the monitor under the mouse (`--screens primary` to always
   start on the primary monitor).
-- The **monitor button** on the toolbar, **F7**, or the tray menu moves it
-  to the next monitor, left to right. The button only appears when more
-  than one monitor is connected; its tooltip shows which one you're on.
+- **F7**, *Next monitor* in the More menu, or the tray menu moves it to the
+  next monitor, left to right.
 - Your annotations move with it, so you can mark up on the laptop and then
   move the drawing to the projector.
 - Plugging a projector in leaves the overlay where it is, and a toast says F7
   switches. If the monitor the overlay is on is unplugged, it moves to the
   primary monitor. Resolution or scaling changes keep it on the same monitor.
 - With a capture, F7 moves it to the next monitor and centers it there.
-- Full-monitor screenshots (F9) capture the monitor under the cursor, as
-  before.
-
-## Centered capture and margin
-
-Each time the overlay appears it asks for an area, the way a snipping tool
-does:
-
-- **Drag a rectangle** with the pen or mouse around what you want to mark
-  up, such as a render in a viewer or a reference image. It's captured as a
-  still image and centered on the monitor, with the desktop dimmed around
-  it. Where you selected it doesn't matter.
-- **Click once** instead of dragging to draw live over the whole monitor, as
-  in earlier versions. **Esc** during the selection hides the overlay.
-  Capturing an area discards drawings made on the full monitor, so save
-  those with F9 first.
-- **Space + drag** moves the whole capture: image, margin and notes
-  together.
-- A capture too big for the monitor with its margin is shrunk to fit on
-  screen. That's display only: the image keeps its full resolution, and so
-  does the saved file. The brush stays the same size on screen.
-- The **backdrop** (and its intensity slider) tints the captured image,
-  under your strokes.
-- **Annotation margin**: click the **region button** on the toolbar (the
-  dashed frame next to the backdrop button). It sets a band around the
-  capture for handwritten notes, with its own thickness, white or black
-  color and opacity, separate from the backdrop intensity. It's off until
-  you turn it on ("Margin: on") or adjust any of its controls. Changing the
-  thickness recenters the capture. You can draw in it, and the eraser takes
-  strokes off it the same way it does on the image.
-- **F9** saves the image, margin and notes, at the resolution the image was
-  captured at. Nothing else goes in: no toolbar, cursor or desktop. The
-  margin is saved solid in its color, even if it's translucent on screen.
-  The overlay then hides to the tray, the image opens in your default
-  viewer, and Explorer opens with the file selected. **Ctrl+Alt+D** brings
-  back the same capture with its notes and undo history.
-- **Esc** discards the capture and its notes and starts a new selection
-  straight away. **R** does the same at any time. *Full monitor* in the
-  region menu discards it and goes to live full-monitor drawing.
-- **Pass-through (F8)** with a capture hides the image and margin and
-  shows only your strokes, so you can see what you click on underneath.
-- Image and margin edges line up on whole screen pixels at any display
-  scaling and any fit, so there's no seam between them.
-- Margin settings are saved. A capture lasts until you discard it or quit.
+- Full-monitor screenshots (F9 without a capture) capture the monitor under
+  the cursor.
 
 ## Options
 
@@ -142,8 +238,11 @@ Command-line flags, or the same keys in a `[compat]` section of
 
 - Logs: `%LOCALAPPDATA%\CritOverlay\logs\crit_overlay.log`, rotated and
   capped around 4 MB. Crash reports, `faulthandler.log` and diagnostics
-  reports go in the same folder.
-- Settings: `%APPDATA%\CritOverlay\Crit Overlay.ini`.
+  reports go in the same folder. The first strokes after each show are
+  logged (input device and pressure range, no image content) to help
+  diagnose pen problems.
+- Settings: `%APPDATA%\CritOverlay\Crit Overlay.ini`. Settings from v1.x
+  carry over.
 - Screenshots: `Pictures\CritOverlay\`, or
   `%LOCALAPPDATA%\CritOverlay\Screenshots\` if Pictures can't be written to.
 

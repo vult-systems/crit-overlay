@@ -4,11 +4,13 @@ This page separates what has actually been run from what is expected to
 work. **Tested** means the app was run in that configuration and the stated
 result observed. **Assumed** means it follows from vendor documentation or
 from the code, but nobody has run it. Move a row from Assumed to Tested only
-after running the [manual checklist](#manual-validation-required-before-release)
+after running the [manual checklist](#manual-validation-outstanding-for-v200)
 there.
 
-Last updated for **v1.5.0-rc.5**: PySide6 / Qt 6.8.3, PyInstaller 6.22.3,
-bundled Python **3.13.17**.
+Last updated for **v2.0.0**: PySide6 / Qt 6.8.3, PyInstaller 6.22.3,
+bundled Python **3.13.17**, libmypaint 1.6.1. The Tested rows were run on
+v1.5.0 release candidates unless they say otherwise; v2.0.0's own hardware
+checks are outstanding (#33).
 
 ## Supported platform
 
@@ -16,7 +18,7 @@ bundled Python **3.13.17**.
 |---|---|
 | OS | Windows 10 1809 or later, Windows 11. 64-bit only. (Qt 6.8's own minimum is Windows 10 1809; Python 3.13 supports Windows 10+.) |
 | Privileges | Standard user. Never requests elevation (`asInvoker` manifest). |
-| Runtimes | None to install. Python, Qt and the MSVC runtime (`VCRUNTIME140*.dll`, `MSVCP140*.dll`) are bundled. |
+| Runtimes | None to install. Python, Qt, the MSVC runtime (`VCRUNTIME140*.dll`, `MSVCP140*.dll`), the brush engine (`mypaint.dll`, static C runtime), fonts and icons are bundled. |
 | Network | None used. Qt's network module and the TUIO network-input plugin are stripped from the bundle. |
 | Rendering | QWidget/QPainter raster painting on the CPU. No OpenGL, Direct3D or Vulkan context is created, so GPU drivers only matter for desktop composition (DWM). |
 | Monitors | The overlay covers **one monitor at a time** on every configuration (see below). Any number of monitors at any mix of scale factors. |
@@ -39,7 +41,7 @@ is gone, so behaviour is the same everywhere. Tracked in #2.
 
 All on one machine: a university-managed laptop, standard (non-admin)
 account. Automated runs use `--selftest`, which moves the overlay across
-every monitor with the toolbar's monitor button, draws on each, and
+every monitor with the Next monitor command, draws on each, and
 exercises the toolbar and pass-through (see `crit_overlay/selftest.py`).
 
 | Area | Configuration | Result |
@@ -90,98 +92,69 @@ exercises the toolbar and pass-through (see `crit_overlay/selftest.py`).
 | Qt 6 DCC apps on the lab image | Maya 2025, Houdini 20.5, Nuke 15 setting `QT_PLUGIN_PATH` | Variables are cleared at startup; tested with a fake plugin, not a real Qt 6 install |
 | Drawing region with a real pen | | Selection and drawing go through the same input paths as normal strokes (tested with synthetic events); real pen use is on the manual checklist |
 | Region screenshot on Windows 10 | | Uses the same `QScreen.grabWindow` call as the existing full-monitor screenshot, with a sub-rectangle |
-| Centered capture with a real pen | | Selection, Space+drag and strokes go through the same input paths as before (unit-tested with synthetic mouse and pen events on the fake 150% + 100% monitors, including Space+pen panning and a pen release over the toolbar); real pen use is manual checklist item 14 |
+| Centered capture with a real pen | | Selection, Space+drag and strokes go through the same input paths as before (unit-tested with synthetic mouse and pen events on the fake 150% + 100% monitors, including Space+pen panning and a pen release over the toolbar); real pen use is #33 item 9 |
 | Capture edges at fractional scaling | | Unit-tested at 150% with an odd-sized selection, at a fit scale below 100%, with a 125% capture on a 150% monitor, and in the export: every pixel either side of each edge is image or margin. `QScreen.grabWindow` rounding up a sub-rect's size was measured on a real 150% monitor (Qt 6.8.3); the capture crops a full-monitor grab instead. Not yet checked visually on 175%/200% hardware |
-| F9 opens the viewer, then Explorer in front | | From the code: `os.startfile`, then `explorer /select` 1.2 s later, with `AllowSetForegroundWindow` before each. Unit tests check the order with the launches mocked; whether Explorer actually ends up in front is manual checklist item 14 |
+| F9 opens the viewer, then Explorer in front | | From the code: `os.startfile`, then `explorer /select` 1.2 s later, with `AllowSetForegroundWindow` before each. Unit tests check the order with the launches mocked; whether Explorer actually ends up in front is #33 item 9 |
 | Building with Python 3.12 | | Lock installs (all wheels pure Python or abi3); only 3.13 actually built |
+| v2.0.0 brushes with a real pen | Cintiq Pro 27 at 150%, any Windows Ink tablet | Unit tests and the self-test check that every brush paints, with synthetic input only. Pressure after show, capture and monitor switch depends on the overlay taking the foreground, which hasn't been checked with a pen (#33 item 1) |
+| v2.0.0 editing and critique tools with a real pen | Select handles, text, margin edge handles, markers, spotlights, callouts, guides, analysis at 100% and 150% | Unit-tested with synthetic mouse and pen events on fake 150% + 100% monitors; never used with a pen (#33 items 5 to 8) |
+| v2.0.0 on a clean or managed machine | | The build's static audit covers `mypaint.dll` (imports only `KERNEL32` and `ADVAPI32`); fonts and icons load from the bundle. Not run outside the build machine and CI (#33 items 13, 14) |
 
-## Known limitations (v1.5.0)
+## Known limitations (v2.0.0)
 
-v1.5.0 is feature-frozen at v1.5.0-rc.5 (see `CLAUDE.md`). These ship as
-they are; each is either by design or tracked for after v1.5.0 (#19).
-"From the code" means it follows from reading the code but hasn't been run.
+These ship as they are; each is either by design or tracked (#19 for
+technical debt, #33 for v2.0.0 refinements). "From the code" means it
+follows from reading the code but hasn't been run.
 
 | Limitation | Effect and workaround | Tracking |
 |---|---|---|
-| One monitor at a time | By design: Qt can't place one window accurately across monitors with different scaling. F7, the toolbar's monitor button or the tray moves it. | [Why one monitor at a time](#why-one-monitor-at-a-time) |
+| Hardware checks outstanding | v2.0.0 was published before its pen and multi-monitor checks; see below. | #33 |
+| One monitor at a time | By design: Qt can't place one window accurately across monitors with different scaling. F7, the More menu or the tray moves it. | [Why one monitor at a time](#why-one-monitor-at-a-time) |
 | Pens only through Windows Ink | With a Wacom driver's "Use Windows Ink" off, strokes have no pressure and the eraser tip isn't detected. Turn Windows Ink on for `CritOverlay.exe` in the driver's per-application settings. | #5 |
 | Unsigned executables | SmartScreen warns on downloaded copies; AppLocker/WDAC need a hash or path rule, redone for each release. | #6 |
-| Old settings pin defaults | Every exit (and now every hide to the tray) writes all brush and margin values, so changed defaults never reach anyone who has run the app before. | #1 |
-| Tray icon hidden on Windows 11 | New tray icons go to the hidden-icons overflow (^) until dragged onto the taskbar. Ctrl+Alt+D works either way. Seen on the test machine. | #19 |
-| Tray notifications can be suppressed | The "hotkey already in use" and "still running" notices are Windows notifications; with notifications or Do Not Disturb off, only the log records a hotkey conflict. The notices weren't seen on screen during testing. | #19 |
+| Old settings pin defaults | Every exit and hide writes all brush and margin values, so changed defaults never reach anyone who has run the app before. | #1 |
+| Session-only critique settings | Critique, guide and analysis settings reset when the app quits. | #33 |
+| Selection | One annotation at a time; freehand strokes can't be selected. | #33 |
+| Callouts and erasing | Erased parts of a callout don't follow when only its source or view is moved. | #33 |
+| Rotation and mirroring | Markers and callouts don't rotate. Text reads mirrored in a mirrored view. The spotlight dim strength isn't part of undo. | #33 |
+| Font picker | Long font names are cut off in the closed picker. | #33 |
+| Tray icon hidden on Windows 11 | New tray icons go to the hidden-icons overflow (^) until dragged onto the taskbar. Ctrl+Alt+D works either way. | #19 |
+| Tray notifications can be suppressed | The "hotkey already in use" and "still running" notices are Windows notifications; with notifications or Do Not Disturb off, only the log records a hotkey conflict. | #19 |
 | Upgrading while it runs | Starting a new version while an older copy is running only brings the old copy back. Exit from the tray first. From the code. | #19 |
-| Tray > Screenshot while hidden | With a capture, the saved image includes the annotations (it's composed from the layers). Without one, it saves the monitor without them, since the overlay isn't on screen; show the overlay first. From the code; same as v1.4.2 for the full-monitor case. | #19 |
-| Capturing discards full-monitor drawings | Dragging a new area replaces whatever was drawn, including drawings made on the full monitor, with no undo. Save with F9 first. By design (#23). | #23 |
-| No live drawing region | Area selection always captures; the live region from rc.2 (#10) can't be set from the UI. Its code remains, and `--selftest` still checks that path on every monitor rather than the capture. | #26 |
-| Hotkey while an elevated app has focus | Untested. Use the tray icon if Ctrl+Alt+D doesn't respond there. | #4 item 15 |
+| Tray > Screenshot while hidden | With a capture, the saved image includes the annotations (it's composed from the layers). Without one, it saves the monitor without them, since the overlay isn't on screen; show the overlay first. From the code. | #19 |
+| Capturing discards live-screen drawings | Capturing an area replaces whatever was drawn on the live screen. Save with F9 first. By design (#23). | #23 |
+| No live drawing region | Area selection always captures; the live region from v1.5.0-rc.2 (#10) can't be set from the UI. Its code remains, and `--selftest` still checks that path on every monitor. | #26 |
+| Hotkey while an elevated app has focus | Untested. Use the tray icon if Ctrl+Alt+D doesn't respond there. | #33 item 16 |
 | Startup watchdog exit code | A launch stopped by the watchdog exits with an arbitrary code (low byte 1). The next launch's message and `faulthandler.log` are what to go by. | #19 |
 | Python 3.9 source runs | Still work for old lab installs, but 3.9 gets no security fixes. The release build bundles 3.13. | #8 |
 
-## Manual validation required before release
+## Manual validation outstanding for v2.0.0
 
-The automated checks can't cover these. None are done for v1.5.0-rc.5
-(tracked in #4). Each needs
-a person at the machine, and they're the release gate. Record the machine
-(Windows build, GPU, monitors with scale, pen model) next to each result.
+The automated checks can't cover these. v2.0.0 was published as the stable
+release with all of them outstanding, by the owner's decision; they're
+tracked in #33, which has the full checklist. Each needs a person at the
+machine. Record the machine (Windows build, GPU, monitors with scale, pen
+model) next to each result, and move the matching Assumed rows above to
+Tested.
 
-**Real input** (the automated tests only draw synthetic strokes)
-1. Draw with a pen on the Cintiq (or any Windows Ink tablet). Pressure
-   varies width, the eraser tip erases, strokes start exactly under the pen
-   tip near all four edges of each monitor.
-2. Draw with a mouse. No doubled strokes, a click leaves a dot.
-3. Pen-tap every toolbar button and drag every slider with the pen.
-4. Alt+click and the eyedropper pick colours from the app underneath.
-
-**Monitors**
-5. On a laptop + projector (or second monitor) with **different scaling**:
-   start the app, check the toolbar appears on the monitor under the mouse,
-   then use the toolbar's monitor button and F7 to reach every monitor.
-   Strokes must land exactly under the cursor on each.
-6. **Hot-plug a real projector** while running: plug in (toast says F7
-   switches, overlay stays), move to it, unplug it (overlay returns to the
-   primary monitor; no crash; log shows "Monitor disconnected").
-7. Switch the projector between Duplicate and Extend (Win+P) while running.
-8. Change a monitor's scale in Settings while the overlay is on it.
-9. Sleep and resume, or undock and redock, with the app running.
-
-**Pass-through**
-10. F8 on, click and type in the app underneath, click the badge to return.
-    Repeat on a second monitor, and with the monitor switched while pass-
-    through is on.
-
-**Release build on a clean machine**
-11. A Windows 10 22H2 machine that has never had Python or Qt installed:
-    extract the zip, run `Run Diagnostics.bat`, then use the app.
-12. A managed lab machine: the same, plus F9 screenshot (check where it
-    lands if Pictures is protected) and settings persisting across a
-    logoff.
-13. Upgrade path: on a machine with v1.4.2 settings, confirm brush
-    settings carry over.
-
-**Centered capture** (#23; replaces the drawing-region check from rc.2)
-14. On each monitor (including a scaled one), with the pen: drag an area
-    over an image. It's centered with the desktop dimmed around it. Draw
-    on the image and in the margin, and check pressure. Changing the
-    margin's thickness, color or opacity turns it on and updates it while
-    dragging (#13); thickness recenters it, and there's no seam along any
-    edge or corner, also with the margin translucent. Hold Space and drag
-    with the pen and with the mouse: image, margin and strokes move
-    together. Capture nearly the whole monitor with a thick margin: it
-    shrinks to fit, and the saved PNG is still full resolution. F8 shows
-    only the strokes; F8 again brings the capture back. F9: the overlay
-    hides, the image opens in the default viewer, then Explorer opens in
-    front with the file selected. Ctrl+Alt+D brings back the same capture
-    with undo working. Esc discards it and starts a new selection; Esc
-    again hides. F7 with a capture centers it on the next monitor.
-
-**Tray and hotkey** (#14)
-15. On a managed lab machine: Esc hides, Ctrl+Alt+D brings it back from
-    inside the lab's main apps (including any running as administrator),
-    and tray > Exit quits. Tick Start with Windows, log off and on: it
-    starts hidden in the tray (or record that the profile resets the
-    Startup folder). Check the tray notification when another app owns
-    Ctrl+Alt+D. With the overlay hidden and no capture, tray > Screenshot,
-    then show it again: the toolbar is there (#25).
+- **Pen and brushes:** pressure on the first stroke after launch, show,
+  capture, monitor switch and picking a brush; no hesitation at pen-down;
+  tilt; strokes start under the pen tip near every edge; the eraser tip
+  erases; mouse strokes aren't doubled.
+- **Interface with the pen:** every toolbar button, panel and slider;
+  panels close on Esc, an outside click and another app; toolbar docking
+  and per-monitor position; Select handles, text, margin edge handles and
+  the critique tools at 100% and 150% and after a monitor switch.
+- **Capture and export:** area and whole-monitor capture on each monitor,
+  pan and zoom, a full-resolution PNG with no seam at any edge, F9 opening
+  the viewer and then Explorer in front, Ctrl+Alt+D resuming with undo.
+- **Monitors:** mixed scaling with F7, projector hot-plug, Duplicate and
+  Extend, a scale change while running, sleep and resume.
+- **Pass-through:** F8, work in the app underneath, the badge to return.
+- **Clean and managed machines:** a Windows 10 22H2 machine without
+  Python or Qt, a managed lab machine (F9 location, settings across a
+  logoff), the upgrade path from v1.4.2 and v1.5.0-rc settings, and the
+  tray and hotkey inside the lab's apps.
 
 ## Automated release check
 
@@ -190,10 +163,9 @@ polluted and non-ASCII-path environments, and fails the build otherwise.
 On a machine with several monitors, the build's self-test also tours every
 monitor.
 
-CI (`.github/workflows/ci.yml`) runs lint, the unit tests, and
-`build.bat` on Windows Server 2022 and 2025 runners for every pull request
-that changes code or packaging. A version tag gets a draft release only if
+CI (`.github/workflows/ci.yml`) builds `mypaint.dll` once, then runs lint,
+the unit tests, and `build.bat` on Windows Server 2022 and 2025 runners for
+every pull request that changes code or packaging. A version tag gets a draft release only if
 that commit's tree passed all of it (see
 [BUILDING.md](BUILDING.md#releasing)). CI runners are single-monitor
 servers without pens, so they don't replace the manual checklist above.
-That checklist remains the gate for a stable release.

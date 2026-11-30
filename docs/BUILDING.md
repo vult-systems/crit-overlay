@@ -24,7 +24,13 @@ Requirements on the build machine:
   `winget install Python.Python.3.13 --scope user`.
   `build.bat` uses `py -3.13`; set `CRIT_PYTHON` to a `python.exe` path to
   use a different one.
-- PyPI access, or a wheelhouse (below). No compiler, no admin rights.
+- PyPI access, or a wheelhouse (below). No admin rights.
+- **Visual Studio 2022 C++ build tools and CMake**, for the brush engine.
+  `build.py` runs `third_party\libmypaint\build_libmypaint.py --if-needed`,
+  which downloads the hash-pinned libmypaint, json-c and mypaint-brushes
+  sources once and stages `mypaint.dll` in `crit_overlay\mypaint\` (not
+  committed). Once it's staged, later builds skip this step. See
+  [third_party/libmypaint/README.md](../third_party/libmypaint/README.md).
 
 `packaging\venv_setup.py` puts the toolchain into `.venv-build\`, separate
 from any other Python packages on the machine. It recreates the venv when a
@@ -89,6 +95,7 @@ the changed files can affect them:
 | Job | What | Runs when the change touches |
 |---|---|---|
 | docs | `packaging/check_docs.py`: relative links and `#anchors` in every Markdown file | anything |
+| native | `build_libmypaint.py` on windows-2025: builds `mypaint.dll` once and passes the staged `crit_overlay/mypaint/` to the test and build jobs as an artifact, so both builds ship the same DLL. Cached by a hash of `third_party/libmypaint/`. | as lint, and for release builds |
 | lint | pyflakes (hash-pinned in `packaging/requirements-lint.txt`) and a compile with warnings as errors | anything outside `docs/`, top-level `*.md` and `LICENSE` |
 | test | Unit tests on windows-2025 and windows-2022: Python 3.13.17 and 3.12 with the locked PySide6 6.8.3, and Python 3.9 with PySide6 6.7.3 (oldest source configuration) | as lint |
 | build | `packaging\build.bat` itself (with `CRIT_PYTHON` and `CRIT_NO_PAUSE=1`) on windows-2025 and windows-2022: locked toolchain, static DLL audit, self-tests, zip and `SHA256SUMS.txt`, uploaded as artifacts. Starts after lint and tests pass. | as lint, except changes only under `tests/` |
@@ -121,7 +128,7 @@ monitors, pens, or managed lab machines. That stays a manual gate (below).
    after release candidates gets its own `## vX.Y.Z` section. Merge the
    commit to `main` through a pull request with CI green.
 2. Tag that commit on `main` and push the tag:
-   `git tag -a v1.5.0-rc.2 -m "..."` and `git push origin v1.5.0-rc.2`.
+   `git tag -a v2.0.0 -m "..."` and `git push origin v2.0.0`.
 3. `.github/workflows/release.yml` first checks that the tag matches
    `APP_VERSION`, that it is `vX.Y.Z` or `vX.Y.Z-rc.N`, that the tagged
    commit is on `main`, and that the changelog has the section. It then
@@ -143,9 +150,10 @@ monitors, pens, or managed lab machines. That stays a manual gate (below).
    publish it by hand.
    - **Release candidate:** publish as a pre-release, without making it
      the latest release.
-   - **Stable release:** publish only after the [manual
-     validation](COMPATIBILITY.md#manual-validation-required-before-release)
-     checklist passes on real hardware and a lab machine.
+   - **Stable release:** publish after the [manual
+     validation](COMPATIBILITY.md#manual-validation-outstanding-for-v200)
+     checklist passes on real hardware and a lab machine, or when the owner
+     decides to ship with it outstanding and tracked (as for v2.0.0, #33).
 
 Release assets come from CI, not from a local build. A local
 `packaging\build.bat` is still the way to test the build and to run the
@@ -170,7 +178,7 @@ it and installs with `--no-index`. The hashes still have to match.
    PyInstaller, setuptools).
 2. `py -3.13 packaging\update_lock.py` regenerates the lock with hashes.
 3. Run `packaging\build.bat` (it reinstalls the venv from the new lock).
-4. Run the [release checklist](COMPATIBILITY.md#manual-validation-required-before-release) and
+4. Run the [release checklist](COMPATIBILITY.md#manual-validation-outstanding-for-v200) and
    update the Tested table.
 
 The build Python range is `SUPPORTED_BUILD_PYTHONS` in
@@ -217,12 +225,17 @@ crit_overlay/
   diagnostics.py        --diagnose report
   selftest.py           --selftest
   overlay.py            the drawing widget
-  brush.py              shapes, text and layer helpers (stroke dynamics before the prototype)
+  brush.py              shapes, text and layer helpers
   icons.py              toolbar icons, drawn in code
   color_popup.py        the color swatch popup
   capture.py            centered capture: crop, fit, pixel-aligned geometry, export
   region.py             drawing region and margin geometry, region screenshots
-  canvas_strip.py       Canvas HUD: margin and backdrop controls
+  canvas_strip.py       Canvas HUD: margin, backdrop, guides and analysis buttons
+  guides.py             composition guides (geometry and painting)
+  guides_panel.py       guides panel in the Canvas HUD
+  analysis.py           non-destructive image analysis (Qt only)
+  analysis_panel.py     analysis panel in the Canvas HUD
+  critique_popup.py     critique tool picker (markers, spotlights, callouts)
   models.py             strokes and undo history
   config.py             saved settings
   logging_setup.py      rotating file logger
@@ -233,7 +246,6 @@ crit_overlay/
   pass_through_badge.py the way back out of pass-through
   native_windows.py     Win32 calls (click-through, working set, foreground, system info)
   icon.py               app icon, drawn in code
-  # Prototype (exp/shape-tools):
   brushes.py            brush presets, size mapping, stroke layer cache
   mypaint_engine.py     libmypaint through ctypes
   brush_popup.py        brush picker and eraser panel
@@ -244,7 +256,7 @@ crit_overlay/
   shape_popup.py        shape picker
   ui_widgets.py         scrub fields, floating panels, menu rows
   fonts/, lucide/       bundled fonts and icons, with their licenses
-third_party/libmypaint/ build script and glue for the brush engine (prototype)
+third_party/libmypaint/ build script and glue for the brush engine
 packaging/              build script, PyInstaller spec, lock file, verifier
 docs/                   compatibility, deployment, troubleshooting, building
 tests/                  unit tests: python -m unittest discover -s tests -t .
