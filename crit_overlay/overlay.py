@@ -1,19 +1,26 @@
 import logging
+import math
 import os
 import subprocess
 import time
+from collections import deque
 from datetime import datetime
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal, QEvent
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal, QEvent
 from PySide6.QtGui import (
     QAction,
     QColor,
     QCursor,
+    QFont,
+    QFontMetricsF,
+    QIcon,
     QGuiApplication,
     QKeySequence,
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
+    QPolygonF,
     QInputDevice,
     QPointingDevice,
 )
@@ -25,10 +32,15 @@ from PySide6.QtWidgets import (
     QLabel,
     QSlider,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
+from . import analysis
+from . import guides as guides_mod
 from . import brush
+from . import brushes
+from . import mypaint_engine
 from . import capture as capture_mod
 from . import compat
 from . import constants as C
@@ -36,12 +48,22 @@ from . import icons
 from . import native_windows
 from . import paths
 from . import region as region_mod
+from . import selection as sel_mod
+from . import text_fonts
+from .brush_popup import BrushPopup
 from .color_popup import ColorPopup
 from .config import AppConfig
-from .models import History, Stroke
+from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
+from .critique_popup import CritiquePopup
 from .native_windows import set_click_through
 from .pass_through_badge import PassThroughBadge
-from .region_popup import RegionPopup
+from .canvas_strip import CanvasStrip
+from .shape_popup import SHAPE_LABELS, ShapePopup
+from .text_edit import TextEditor
+from .ui_widgets import (FontCombo, MenuRow, ScrubField, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
+                         size_field)
+from .color_popup import swatch_icon
+from . import brush_preview
 
 logger = logging.getLogger(f"{C.ORG_NAME}.overlay")
 
@@ -60,6 +82,7 @@ _ZERO_PRESSURE_EVENTS = 6
 
 class Overlay(QWidget):
     status_changed = Signal(str)
+    autostart_toggled = Signal(bool)
     # Emitted when Esc or the toolbar hides the overlay to the tray, so the
     # tray can say once where it went.
     hidden_to_tray = Signal()
@@ -108,21 +131,100 @@ class Overlay(QWidget):
 
         self.history = History(C.MAX_STROKE_HISTORY)
         self.current = None
-        # Incremental buffer for the stroke being drawn. Rebuilding the
-        # whole stroke's smoothed path and offscreen layer on every
-        # paintEvent cost more per frame the longer the stroke got. See
-        # _extend_live_layer().
+        # Live preview of the stroke being drawn: libmypaint's surface so far
+        # (_feed_mypaint), composited by paintEvent at the stroke's opacity.
         self._live_layer = None
         self._live_layer_origin = None
-        self._live_baked_index = 0
 
         self.mode = "brush"
-        self._pre_eyedropper_mode = "brush"
+        # The shape the toolbar's shape button selects (see _set_mode).
+        self._last_shape = "rect"
+        # Critique tools (session settings; see models.CRITIQUE).
+        self._last_critique = "marker"
+        self._critique_popup = None
+        self.marker_style = "circle"     # or "square"
+        self.marker_size = 28            # on-screen px, like the brush
+        self.marker_next = 1             # the number the next marker gets
+        self.marker_text = "auto"        # number color: auto, light, dark
+        self.spot_shape = "ellipse"      # or "rect"
+        self.spot_dim = 0.6
+        self.spot_edge = True
+        self.spot_multi = False          # Single: a new spotlight replaces the last
+        self.callout_shape = "ellipse"   # or "rect"
+        self.callout_mag = 2.0
+        self.callout_lines = True
+        self._last_critique_made = None  # the tool's settings edit it until another tool is picked
+        self._shape_popup = None
+        # Unconstrained drag end of the shape being drawn, so pressing or
+        # releasing Shift mid-drag can re-apply the constraint.
+        self._shape_raw_end = None
+        # Text tool. _text_edit is the text being typed (a Stroke with shape
+        # "text"), drawn live and committed to history like any stroke.
+        self.text_family = saved["text_family"]
+        self.text_size = saved["text_size"]
+        self.text_weight = saved["text_weight"]
+        self.text_align = saved["text_align"]
+        self._text_edit = None
+        self._editor = None          # TextEditor for _text_edit
+        self._text_clicks = (0.0, 0)  # (time, count) of clicks inside the text being edited
+        self._text_original = None   # committed text being re-edited
+        self._text_dragging = False  # dragging a text selection
+        # Select tool. selection is a committed shape or text annotation.
+        # While it is dragged, _floating is its moved/resized preview and
+        # the canvas is rebuilt without _hidden_stroke (the original).
+        self.selection = None
+        self._floating = None
+        self._hidden_stroke = None
+        self._drag = None
+        self._last_select_press = (0.0, None)
+        self._annotation_clipboard = None
+        self._paste_count = 0
         self.color = QColor(saved["color"])
         # Named brush_size (not `size`) so it never shadows QWidget.size().
         self.brush_size = saved["size"]
         self.opacity = saved["opacity"]
         self.smoothing = saved["smoothing"]
+        # Brushes (brushes.py; libmypaint draws every freehand stroke): the
+        # preset, per-preset pressure controls, a separate eraser size.
+        self.eraser_size = saved["eraser_size"]
+        self.brush_preset = saved["brush_preset"]
+        self.brush_pressure = dict(saved["brush_pressure"])  # key -> (size, opacity)
+        self._brush_popup = None
+        self._input_has_pressure = False
+        self._size_preview_until = 0.0
+        self.pressure_curve = saved["pressure_curve"]
+        self.eraser_opacity = saved["eraser_opacity"]
+        self.recent_colors = list(saved["recent_colors"])
+        self.favorite_colors = list(saved["favorite_colors"])
+        self.eraser_style = saved["eraser_style"]
+        self._eraser_popup = None
+        self._tilt = (0.0, 0.0)      # last pen tilt, libmypaint units
+        self._mp = None              # mypaint_engine.StrokePainter while drawing
+        self._mp_last_time = 0.0
+        self._mp_has_pressure = False
+        self._stroke_pressure = 1.0  # pressure at the latest point of the stroke being drawn
+        # Input diagnostic (Ctrl+Shift+I): what the last input event really
+        # carried, to check a pen end to end.
+        self.show_input_diag = False
+        self._diag = {}
+        self._seen_devices = set()
+        # Recent input events, for logging the sequence of a stroke that
+        # came without pressure next to one that had it.
+        self._input_log = deque(maxlen=96)
+        self._pen_seen = False
+        self._strokes_to_log = 5      # summaries for the first strokes after each show
+        self._stroke_log_start = 0
+        self._stroke_foreground = None
+        self._pen_gestures_logged = False
+        # The brush cursor is a transient overlay: where it was last painted
+        # (window rect), so every move clears exactly that and nothing else
+        # lingers. Style: outline (the brush's size), crosshair, hidden.
+        self.brush_cursor = saved["brush_cursor"]
+        self._cursor_drawn = None
+        # The capture and history set aside while selecting a new area, so
+        # Esc (or a failed grab) can bring them back; dropped when the new
+        # capture or full-monitor drawing actually starts.
+        self._stashed_session = None
         self.backdrop = saved["backdrop"]
         self.backdrop_opacity = saved["backdrop_opacity"]
         self.pass_through = False
@@ -131,8 +233,9 @@ class Overlay(QWidget):
         # the margin settings are saved.
         self.region = None
         self.margin_enabled = saved["margin_enabled"]
-        self.margin_size = saved["margin_size"]
-        self.margin_color = saved["margin_color"]
+        self.margins = list(saved["margins"])  # top, right, bottom, left (logical px)
+        self.margin_linked = saved["margin_linked"]
+        self.margin_color = saved["margin_color"]  # #RRGGBB
         self.margin_opacity = saved["margin_opacity"]
         self._selecting = False
         self._selection_anchor = None
@@ -149,7 +252,31 @@ class Overlay(QWidget):
         # Set when F9 hides the overlay after saving: the next show resumes
         # the session instead of starting a new selection.
         self._resume_on_show = False
-        self._region_popup = None
+        # The user dragged the toolbar since this capture opened: leave it
+        # there instead of docking it above the canvas.
+        self._panel_moved_in_capture = False
+        # Margin edge handles: shown while the HUD is hovered or the
+        # pointer is near the margin's outer edge; a drag moves one side.
+        self._margin_drag = None   # {"side", "start", "orig"} while dragging
+        self._margin_hover = False
+        self._margin_hover_side = None  # the handle under the pointer
+        self._hud_hover = False
+        self._margin_color_popup = None
+        # Image analysis (analysis.py): a non-destructive view of the
+        # capture. _display_image is the processed image (unmirrored, in
+        # document orientation); _view_image_cache the flipped copy drawn on
+        # screen. Recomputed shortly after a change, so scrubbing stays
+        # responsive on big captures.
+        self.analysis = analysis.Adjustments()
+        self.guides = guides_mod.GuideSettings()   # composition guides (guides.py)
+        self._guides_color_popup = None
+        self._display_image = None
+        self._display_key = None
+        self._view_image_cache = (None, None)
+        self._compare_original = False   # O held, or the HUD's compare button
+        self._analysis_timer = QTimer(self)
+        self._analysis_timer.setSingleShot(True)
+        self._analysis_timer.timeout.connect(self._refresh_analysis)
         # Set by app.py when there is a tray icon to come back from. Without
         # one, Esc exits: a hidden overlay with no tray would be an
         # invisible process nobody can reach (#14).
@@ -199,9 +326,24 @@ class Overlay(QWidget):
         self._backdrop_rebuild_timer.timeout.connect(self._apply_debounced_backdrop_rebuild)
 
         self._color_popup = None
+        text_fonts.load()
+        self._ui_hidden = False
+        self._adjust = None          # Alt+right-drag size/opacity, {"anchor", "size", "opacity"}
+        self._peek = False           # H held: annotations hidden (before/after)
+        self._mid_pan = False        # middle-button pan in progress
+        self._toolbar_positions = dict(saved.get("toolbar_positions", {}))
         self.panel = self._build_panel()
+        self.prefs_popup = self._build_prefs()
+        self.more_menu = self._build_more_menu()
+        self._fix_panel_width()
+        self._sync_text_bar()
+        self.panel.installEventFilter(self)
         self._refresh_monitor_button()
         self.panel.adjustSize()
+        self.canvas_strip = CanvasStrip(self)
+        self.canvas_strip.hide()
+        self._refresh_region_button()
+        self._sync_canvas_strip()
         self._refresh_history_buttons()
 
         self.toast_label = QLabel("", self)
@@ -302,6 +444,10 @@ class Overlay(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if QGuiApplication.platformName() == "windows":
+            if native_windows.disable_pen_gestures(int(self.winId())) and not self._pen_gestures_logged:
+                self._pen_gestures_logged = True
+                logger.info("Pen press-and-hold, flicks and pen feedback off for the overlay")
         self._alignment_retries = 1
         self._alignment_timer.start(250)
         if self._resume_on_show:
@@ -388,6 +534,7 @@ class Overlay(QWidget):
             self.status_changed.emit(f"Monitor connected. F7 switches monitors ({n} of {total})")
 
     def move_to_next_screen(self):
+        self._commit_text()
         target = compat.next_monitor(self._ordered_screens(), self._target_screen)
         if target is None:
             self.status_changed.emit("Only one monitor connected")
@@ -412,6 +559,7 @@ class Overlay(QWidget):
         else:
             self.raise_()
             self.activateWindow()
+            self.claim_foreground("monitor switch")
         self.status_changed.emit(f"Monitor {n} of {total}")
 
     def _refresh_monitor_button(self):
@@ -475,16 +623,294 @@ class Overlay(QWidget):
     def _anchor_local_rect(self):
         return self._anchor_screen().geometry().translated(-self.geometry().topLeft())
 
+    def _monitor_key(self):
+        s = self._anchor_screen()
+        g = s.geometry()
+        return f"{s.name()}@{g.x()},{g.y()},{g.width()}x{g.height()}"
+
+    def _clamp_panel(self, x, y, local):
+        x = max(local.x() + 4, min(x, local.x() + local.width() - self.panel.width() - 4))
+        y = max(local.y() + 4, min(y, local.y() + local.height() - self.panel.height() - 4))
+        return x, y
+
     def _place_chrome(self):
         local = self._anchor_local_rect()
-        panel_x = local.x() + max(16, (local.width() - self.panel.width()) // 2)
-        panel_y = local.y() + C.PANEL_MARGIN_TOP
+        saved = self._toolbar_positions.get(self._monitor_key())
+        docked = self._panel_over_capture(local)
+        if docked is not None:
+            panel_x, panel_y = docked
+        elif saved is not None:
+            panel_x, panel_y = self._clamp_panel(local.x() + saved[0], local.y() + saved[1], local)
+        else:
+            panel_x = local.x() + max(16, (local.width() - self.panel.width()) // 2)
+            panel_y = local.y() + C.PANEL_MARGIN_TOP
         self.panel.move(panel_x, panel_y)
-        self._toast_anchor = (local, panel_y + self.panel.height() + C.TOAST_GAP)
+        below = panel_y + self.panel.height()
+        self._toast_anchor = (local, below + C.TOAST_GAP)
         if self.toast_label.isVisible():
             self._position_toast()
         if hasattr(self, "_pass_through_badge"):
             self._position_pass_through_badge()
+
+    _CHROME_GAP = 10  # logical px between the canvas and the toolbar or strip
+
+    def _capture_view_rect(self):
+        """The capture's image plus margin on screen (a QRect), or None."""
+        if getattr(self, "capture", None) is None:
+            return None
+        return self.capture.transform().mapRect(QRectF(self._doc_outer())).toAlignedRect()
+
+    def _panel_over_capture(self, local):
+        """(x, y) docking the toolbar above the capture, centered on it, or
+        None to use the saved or default position: no capture, the user
+        moved the toolbar during this capture, or no room above it (then
+        the default top position, which the fit keeps clear when it can)."""
+        outer = self._capture_view_rect()
+        if outer is None or self._panel_moved_in_capture:
+            return None
+        y = outer.top() - self._CHROME_GAP - self.panel.height()
+        if y < local.y() + 4:
+            return None
+        x = outer.center().x() - self.panel.width() // 2
+        return self._clamp_panel(x, y, local)
+
+    def _chrome_reserve(self):
+        """(top, bottom) logical px the capture fit keeps free for the docked
+        toolbar and the canvas strip, beyond the fit's own padding."""
+        if getattr(self, "panel", None) is None or self._panel_moved_in_capture:
+            return 0, 0
+        pad = capture_mod.FIT_PADDING
+        # Fixed heights (the panel's is set once, the strip's is constant),
+        # so the fit never shifts when a widget gets polished or resized.
+        top = self.panel.height() + 2 * self._CHROME_GAP - pad
+        bottom = CanvasStrip.HEIGHT + 2 * self._CHROME_GAP - pad
+        return max(0, top), max(0, bottom)
+
+    # -- canvas strip ------------------------------------------------------
+
+    def _canvas_strip_wanted(self):
+        return (not self._ui_hidden and not self.pass_through and not self._grabbing and not getattr(self, "_capturing", False)
+                and not self._selecting)
+
+    def _sync_canvas_strip(self):
+        strip = getattr(self, "canvas_strip", None)
+        if strip is None:
+            return
+        strip.sync()
+        show = self._canvas_strip_wanted()
+        if show:
+            strip.adjustSize()
+            self._place_canvas_strip()
+        strip.setVisible(show)
+
+    def _place_canvas_strip(self):
+        """Under the canvas, centered on it; above it, or along the bottom of
+        the monitor, when there is no room. Never over the toolbar if
+        another spot is free. Not moved while it is being used: a scrub
+        that changes the margin also moves the canvas edge."""
+        strip = getattr(self, "canvas_strip", None)
+        if strip is None:
+            return
+        if strip.underMouse() and QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            QTimer.singleShot(150, self._place_canvas_strip)
+            return
+        outer = self._capture_view_rect()
+        local = self._anchor_local_rect()
+        if outer is None:
+            if self.region is None:
+                # Full monitor: bottom center, out of the way.
+                x = local.x() + (local.width() - strip.width()) // 2
+                strip.move(x, local.bottom() - strip.height() - 16)
+                strip.raise_()
+                return
+            outer = self.drawable_rect()
+        w, h, gap = strip.width(), strip.height(), self._CHROME_GAP
+        x = max(local.x() + 4, min(outer.center().x() - w // 2, local.right() - w - 4))
+        candidates = [
+            QPoint(x, outer.bottom() + 1 + gap),
+            QPoint(x, outer.top() - gap - h),
+            QPoint(x, local.bottom() - h - 12),
+        ]
+        panel = self.panel.geometry() if not self.panel.isHidden() else QRect()
+        art = self._artwork_view_rect() or QRect()
+
+        def cost(c):
+            r = QRect(c, strip.size())
+            if not local.contains(r):
+                return 1 << 30
+            # Covering the image is worst, then the toolbar.
+            i, j = r.intersected(art), r.intersected(panel)
+            return (0 if i.isEmpty() else i.width() * i.height() * 4) + (0 if j.isEmpty() else j.width() * j.height())
+
+        best = min(candidates, key=cost)  # the first wins ties
+        if cost(best) >= 1 << 30:
+            best = QPoint(x, max(local.y() + 4, min(best.y(), local.bottom() - h - 4)))
+        strip.move(best)
+        strip.raise_()
+
+    # -- margin edge handles --------------------------------------------------
+    #
+    # One handle at the middle of each outer margin edge. They show while
+    # the Canvas HUD is hovered or the pointer is within reach of the edge
+    # (never while drawing), and a drag sets that side's width, or every
+    # side while linked. The image stays where it is: document coordinates
+    # are anchored to it, so only the margin's edge moves, and the stroke
+    # layer is rebuilt for the new extent on release.
+
+    _MARGIN_REACH = 16   # view px from the outer edge that show the handles
+    _MARGIN_HANDLE = (30, 8)  # long and short side, view px
+    _MARGIN_GRAB = 6     # extra view px around a handle that still grabs it
+
+    def _margin_outer_view(self):
+        if self.capture is None:
+            return None
+        return self.capture.transform().mapRect(self._doc_outer())
+
+    def _margin_handle_rects(self):
+        """{side: QRectF} in window coordinates, straddling the outer edge."""
+        if self.capture is None:
+            return {}
+        # Each side's midpoint in document coordinates, then on screen, so
+        # the right handle moves the right margin in a mirrored view too.
+        o = self._doc_outer()
+        c = o.center()
+        long_, short = self._MARGIN_HANDLE
+        mids = {"top": QPointF(c.x(), o.top()), "bottom": QPointF(c.x(), o.bottom()),
+                "left": QPointF(o.left(), c.y()), "right": QPointF(o.right(), c.y())}
+        out = {}
+        for side, p in mids.items():
+            v = self.capture.to_view(p)
+            w, h = (long_, short) if side in ("top", "bottom") else (short, long_)
+            out[side] = QRectF(v.x() - w / 2, v.y() - h / 2, w, h)
+        return out
+
+    def _margin_handles_allowed(self):
+        return (self.capture is not None and self.margin_enabled and not self._ui_hidden and not self.pass_through
+                and not self._grabbing and not self._capturing and not self._selecting
+                and self._text_edit is None and self.current is None and self._drag is None)
+
+    def _margin_handles_shown(self):
+        return self._margin_drag is not None or (
+            self._margin_handles_allowed() and (self._margin_hover or self._hud_hover))
+
+    def _set_hud_hover(self, on):
+        if on != self._hud_hover:
+            self._hud_hover = on
+            self.update()
+
+    def _margin_handle_at(self, pos):
+        g = self._MARGIN_GRAB
+        for side, rect in self._margin_handle_rects().items():
+            if rect.adjusted(-g, -g, g, g).contains(QPointF(pos)):
+                return side
+        return None
+
+    def _margin_input(self, kind, pos):
+        """Margin handle input in window coordinates. kind: hover, press,
+        move, release, cancel. Returns True when it took the input."""
+        if kind == "hover":
+            near = False
+            if self._margin_handles_allowed():
+                r = self._margin_outer_view()
+                reach = self._MARGIN_REACH
+                outside = r.adjusted(-reach, -reach, reach, reach).contains(pos)
+                inside = r.adjusted(reach, reach, -reach, -reach).contains(pos)
+                near = outside and not inside
+            side = self._margin_handle_at(pos) if near else None
+            if near != self._margin_hover or side != self._margin_hover_side:
+                self._margin_hover = near
+                self._margin_hover_side = side
+                self.update()
+            return False
+        if kind == "press":
+            if not self._margin_handles_shown():
+                return False
+            side = self._margin_handle_at(pos)
+            if side is None:
+                return False
+            self._margin_drag = {"side": side, "start": self._to_doc(pos), "orig": list(self.margins),
+                                 "pos": QPointF(pos)}
+            self.cursor_pos = None
+            self.update()
+            return True
+        drag = self._margin_drag
+        if drag is None:
+            return False
+        if kind == "move":
+            doc = self._to_doc(pos)
+            start, side = drag["start"], drag["side"]
+            delta = {"top": start.y() - doc.y(), "bottom": doc.y() - start.y(),
+                     "left": start.x() - doc.x(), "right": doc.x() - start.x()}[side]
+            i = C.MARGIN_SIDES.index(side)
+            lo = C.MARGIN_MIN_SIZE if self.margin_linked else C.MARGIN_SIDE_MIN
+            value = max(lo, min(C.MARGIN_MAX_SIZE, int(round(drag["orig"][i] + delta))))
+            if self.margin_linked:
+                self.margins = [value] * 4
+            else:
+                self.margins = list(drag["orig"])
+                self.margins[i] = value
+            drag["pos"] = QPointF(pos)
+            self.canvas_strip.sync()
+            self.update()
+            return True
+        if kind == "cancel":
+            self.margins = list(drag["orig"])
+        self._margin_drag = None
+        # The stroke layer covers the image plus margin: rebuild it for the
+        # new extent. The view (and so the image) stays where it is.
+        self._rebuild_canvas()
+        self._place_chrome()
+        self._sync_canvas_strip()
+        self._save_settings()
+        self.update()
+        return True
+
+    def _paint_margin_handles(self, painter):
+        """Window coordinates, fixed on-screen size; never in exports or
+        screenshots (not painted while capturing)."""
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        drag = self._margin_drag
+        active = drag["side"] if drag is not None else None
+        for side, rect in self._margin_handle_rects().items():
+            linked_active = drag is not None and self.margin_linked
+            on = side == active or linked_active
+            painter.setPen(QPen(QColor(0, 0, 0, 120), 3))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            r = min(rect.width(), rect.height()) / 2
+            painter.drawRoundedRect(rect, r, r)
+            painter.setPen(QPen(QColor(77, 171, 247), 1.5))
+            painter.setBrush(QColor(77, 171, 247) if on else QColor(255, 255, 255))
+            painter.drawRoundedRect(rect, r, r)
+        # The width of the side being dragged, or of the handle under the
+        # pointer.
+        if drag is not None:
+            value = self.margins[C.MARGIN_SIDES.index(drag["side"])]
+            self._paint_readout(painter, drag["pos"], f"{value}px")
+        elif self._margin_hover_side is not None:
+            rect = self._margin_handle_rects()[self._margin_hover_side]
+            value = self.margins[C.MARGIN_SIDES.index(self._margin_hover_side)]
+            self._paint_readout(painter, rect.center(), f"{value}px")
+        painter.restore()
+
+    def reset_margin(self):
+        """Default margin: linked width, color and opacity. On/off stays as
+        it is."""
+        before = self.drawable_rect()
+        self.margins = [C.DEFAULT_MARGIN_SIZE] * 4
+        self.margin_linked = True
+        self.margin_color = C.DEFAULT_MARGIN_COLOR
+        self.margin_opacity = C.DEFAULT_MARGIN_OPACITY
+        self._region_settings_changed(before)
+
+    @property
+    def margin_size(self):
+        """The linked width (the widest side when unlinked)."""
+        return max(self.margins)
+
+    @margin_size.setter
+    def margin_size(self, value):
+        self.margins = [int(value)] * 4
 
     def _position_pass_through_badge(self):
         # A separate top-level window, so this uses global screen
@@ -497,9 +923,61 @@ class Overlay(QWidget):
         badge.move(x, y)
 
     def _position_toast(self):
-        local, y = self._toast_anchor
-        x = local.x() + max(16, (local.width() - self.toast_label.width()) // 2)
-        self.toast_label.move(x, y)
+        """Under the toolbar, unless that would cover the captured artwork;
+        then above the toolbar or at the bottom of the monitor, whichever
+        stays clear of it."""
+        local, y_below = self._toast_anchor
+        t = self.toast_label
+        x = local.x() + max(16, (local.width() - t.width()) // 2)
+        panel = self.panel.geometry()
+        candidates = [
+            QPoint(panel.x() + (panel.width() - t.width()) // 2, y_below),
+            QPoint(panel.x() + (panel.width() - t.width()) // 2, panel.y() - C.TOAST_GAP - t.height()),
+            QPoint(x, local.y() + local.height() - t.height() - 24),
+        ]
+        art = self._artwork_view_rect()
+        chosen = candidates[0]
+        if art is not None:
+            def overlap(c):
+                r = QRect(c, t.size())
+                if not local.contains(r):
+                    return 1 << 30
+                i = r.intersected(art)
+                return 0 if i.isEmpty() else i.width() * i.height()
+            chosen = min(candidates, key=overlap)  # first wins ties
+        chosen.setX(max(local.x() + 8, min(chosen.x(), local.x() + local.width() - t.width() - 8)))
+        t.move(chosen)
+
+    def _artwork_view_rect(self):
+        """The captured image on screen (the margin around it is fine to
+        cover)."""
+        if getattr(self, "capture", None) is None:
+            return None
+        return self.capture.transform().mapRect(QRectF(self.capture.image_rect())).toAlignedRect()
+
+    def _grip_moved(self, global_pos, grab_offset):
+        local = self._anchor_local_rect()
+        p = self.mapFromGlobal(global_pos) - grab_offset
+        x, y = self._clamp_panel(p.x(), p.y(), local)
+        self.panel.move(x, y)
+        self._toast_anchor = (local, y + self.panel.height() + C.TOAST_GAP)
+        if self.toast_label.isVisible():
+            self._position_toast()
+        if not self.canvas_strip.isHidden():
+            self._place_canvas_strip()  # stays off the toolbar
+
+    def _grip_released(self):
+        if self.capture is not None:
+            self._panel_moved_in_capture = True
+        local = self._anchor_local_rect()
+        self._toolbar_positions[self._monitor_key()] = (self.panel.x() - local.x(), self.panel.y() - local.y())
+        self._save_settings()
+
+    def _grip_reset(self):
+        self._toolbar_positions.pop(self._monitor_key(), None)
+        self._panel_moved_in_capture = False
+        self._place_chrome()
+        self._save_settings()
 
     # -- UI construction -----------------------------------------------
 
@@ -538,6 +1016,9 @@ class Overlay(QWidget):
         return widget
 
     def eventFilter(self, obj, event):
+        if obj is getattr(self, "panel", None) and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            self._sync_text_bar()
+            return False
         if event.type() == QEvent.Type.Enter:
             tip = obj.toolTip()
             if tip:
@@ -564,112 +1045,1196 @@ class Overlay(QWidget):
         self.hover_tip.show()
         self.hover_tip.raise_()
 
+    # -- chrome: one floating toolbar ------------------------------------------
+    #
+    # One component: tools on top, the current tool's (or selection's)
+    # properties underneath, at a fixed width so switching tools never moves
+    # or resizes anything. Values are scrub fields (drag, scroll, or click
+    # for a slider and entry). Canvas, export and app commands are in the
+    # More menu; persistent preferences in a small Preferences popup. Tab
+    # hides the toolbar.
+
+    def _tool_button(self, parent, icon_name, tooltip, checkable=False, layout=None):
+        btn = QToolButton(parent)
+        btn.setIcon(icons.build_icon(icon_name))
+        btn.setIconSize(QSize(C.ICON_SIZE, C.ICON_SIZE))
+        btn.setCheckable(checkable)
+        btn.setAutoRaise(True)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._hoverable(btn, tooltip)
+        if layout is not None:
+            layout.addWidget(btn)
+        return btn
+
+    @staticmethod
+    def _separator(parent, layout):
+        line = QFrame(parent)
+        line.setObjectName("Sep")
+        line.setFixedWidth(1)
+        line.setFixedHeight(20)
+        layout.addWidget(line)
+
     def _build_panel(self):
         panel = QFrame(self)
         panel.setObjectName("Toolbar")
-        panel.setStyleSheet(C.TOOLBAR_STYLE)
-        layout = QHBoxLayout(panel)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(4)
+        panel.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
+        v = QVBoxLayout(panel)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(5)
+        top = QHBoxLayout()
+        top.setSpacing(1)
+        v.addLayout(top)
 
-        def sep():
-            line = QFrame(panel)
-            line.setObjectName("Sep")
-            line.setFixedWidth(1)
-            line.setFixedHeight(26)
-            layout.addWidget(line)
+        def tool(icon_name, tooltip, checkable=False):
+            return self._tool_button(panel, icon_name, tooltip, checkable, top)
 
-        def tool_button(icon_name, tooltip, checkable=False):
-            btn = QToolButton(panel)
-            btn.setIcon(icons.build_icon(icon_name))
-            btn.setIconSize(QSize(20, 20))
-            btn.setCheckable(checkable)
-            btn.setAutoRaise(True)
-            self._hoverable(btn, tooltip)
-            layout.addWidget(btn)
-            return btn
+        self.grip = ToolbarGrip(panel, self._grip_moved, self._grip_released, self._grip_reset)
+        self._hoverable(self.grip, "Drag to move the toolbar (remembered per monitor). Double-click to reset")
+        top.addWidget(self.grip)
+        self.select_btn = tool("select", "Select and move (V)", True)
+        self.brush_btn = tool("brush", "Brush (B). Click again to choose a brush", True)
+        self.eraser_btn = tool("eraser", "Eraser (E). Click again for hard or soft", True)
+        self.shape_btn = tool(self._last_shape, "Shapes (U cycles). Click again to choose", True)
+        self.text_btn = tool("text", "Text (T). Ctrl+Enter commits, Esc cancels", True)
+        self.critique_btn = tool(self._last_critique, "Critique: numbered markers, spotlight, detail callout "
+                                 "(K cycles). Click again to choose", True)
+        self.critique_btn.clicked.connect(self._on_critique_button)
+        self.select_btn.clicked.connect(lambda: self._set_mode("select"))
+        self.brush_btn.clicked.connect(self._on_brush_button)
+        self.eraser_btn.clicked.connect(self._on_eraser_button)
+        self.shape_btn.clicked.connect(self._on_shape_button)
+        self.text_btn.clicked.connect(lambda: self._set_mode("text"))
+        for btn, mode in ((self.select_btn, "select"), (self.brush_btn, "brush"), (self.eraser_btn, "eraser"),
+                          (self.text_btn, "text")):
+            btn.setChecked(self.mode == mode)
+        self.shape_btn.setChecked(self.mode in SHAPES)
 
-        self.brush_btn = tool_button("brush", "Brush (B)", checkable=True)
-        self.eraser_btn = tool_button("eraser", "Eraser (E)", checkable=True)
-        self.eyedropper_btn = tool_button("eyedropper", "Eyedropper (Alt+click)", checkable=True)
-        self.brush_btn.setChecked(self.mode == "brush")
-        self.eraser_btn.setChecked(self.mode == "eraser")
-        self.eyedropper_btn.setChecked(self.mode == "eyedropper")
-        self.brush_btn.clicked.connect(lambda: self._set_mode("brush"))
-        self.eraser_btn.clicked.connect(lambda: self._set_mode("eraser"))
-        self.eyedropper_btn.clicked.connect(self._toggle_eyedropper)
-
-        sep()
-
-        self.color_btn = QToolButton(panel)
-        self.color_btn.setIcon(icons.build_color_swatch_icon(self.color.name()))
-        self.color_btn.setIconSize(QSize(20, 20))
-        self.color_btn.setAutoRaise(True)
-        self.color_btn.clicked.connect(self._show_color_popup)
-        self._hoverable(self.color_btn, "Brush color")
-        layout.addWidget(self.color_btn)
-
-        self.backdrop_btn = QToolButton(panel)
-        self.backdrop_btn.setIcon(self._backdrop_icon(self.backdrop))
-        self.backdrop_btn.setIconSize(QSize(20, 20))
-        self.backdrop_btn.setAutoRaise(True)
-        self.backdrop_btn.clicked.connect(self._cycle_backdrop)
-        self._hoverable(self.backdrop_btn, f"Backdrop: {self._BACKDROP_LABEL[self.backdrop]} (click to cycle)")
-        layout.addWidget(self.backdrop_btn)
-
-        # Checked while a custom region is set; clicking opens the region
-        # and margin popup.
-        self.region_btn = tool_button("region", "Drawing region and margin (R to select)", checkable=True)
-        self.region_btn.clicked.connect(self._show_region_popup)
-
-        sep()
-
-        size_row, self.size_slider, self.size_value_label = self._build_slider_row(
-            panel, "SIZE", C.MIN_SIZE, C.MAX_SIZE, self.brush_size, lambda v: f"{v}px",
-            self._on_size_slider_changed, "Brush size ([ / ])"
-        )
-        layout.addWidget(size_row)
-
-        opacity_row, self.opacity_slider, self.opacity_value_label = self._build_slider_row(
-            panel, "OPACITY", 5, 100, int(self.opacity * 100), lambda v: f"{v}%",
-            self._on_opacity_slider_changed, "Stroke opacity"
-        )
-        layout.addWidget(opacity_row)
-
-        smoothing_row, self.smoothing_slider, self.smoothing_value_label = self._build_slider_row(
-            panel, "SMOOTH", 0, 90, int(self.smoothing * 100), lambda v: f"{v}%",
-            self._on_smoothing_slider_changed, "Stroke smoothing"
-        )
-        layout.addWidget(smoothing_row)
-
-        backdrop_opacity_row, self.backdrop_opacity_slider, self.backdrop_opacity_value_label = self._build_slider_row(
-            panel, "INTENSITY", 10, 100, int(self.backdrop_opacity * 100), lambda v: f"{v}%",
-            self._on_backdrop_opacity_slider_changed, "Backdrop intensity"
-        )
-        layout.addWidget(backdrop_opacity_row)
-
-        sep()
-
-        self.undo_btn = tool_button("undo", "Undo (Ctrl+Z)")
-        self.redo_btn = tool_button("redo", "Redo (Ctrl+Shift+Z)")
-        self.clear_btn = tool_button("clear", "Clear all")
+        self._separator(panel, top)
+        self.undo_btn = tool("undo", "Undo (Ctrl+Z)")
+        self.redo_btn = tool("redo", "Redo (Ctrl+Shift+Z)")
         self.undo_btn.clicked.connect(self.undo)
         self.redo_btn.clicked.connect(self.redo)
+        self._separator(panel, top)
+        self.clear_btn = tool("clear", "Clear all annotations (Shift+Delete; Ctrl+Z brings them back)")
         self.clear_btn.clicked.connect(self.clear)
-
-        sep()
-
-        self.monitor_btn = tool_button("monitor", "Next monitor (F7)")
-        self.monitor_btn.clicked.connect(self.move_to_next_screen)
-        self.pass_btn = tool_button("pass_through", "Pass-through (F8)", checkable=True)
-        self.snap_btn = tool_button("snapshot", "Screenshot (F9)")
-        self.exit_btn = tool_button("exit", "Exit (Esc)")
-        self.pass_btn.clicked.connect(self.toggle_pass_through)
+        top.addStretch(1)
+        self._separator(panel, top)
+        # Capture group: an area, the whole monitor, then save.
+        self.capture_btn = tool("region", "Capture an area to annotate (R)")
+        self.full_capture_btn = tool("monitor", "Capture the whole monitor (Shift+R)")
+        self.snap_btn = tool("snapshot", "Save the annotated image (F9)")
+        self.capture_btn.clicked.connect(self.begin_region_selection)
+        self.full_capture_btn.clicked.connect(self.capture_full_monitor)
         self.snap_btn.clicked.connect(self.capture_annotated)
-        self.exit_btn.clicked.connect(self.dismiss)
+        self._separator(panel, top)
+        self.more_btn = tool("more", "More: canvas, export, app")
+        self.more_btn.clicked.connect(self._show_more_menu)
 
-        panel.adjustSize()
+        rule = QFrame(panel)
+        rule.setObjectName("Rule")
+        rule.setFixedHeight(1)
+        v.addWidget(rule)
+        self.props_bar = self._build_props_bar(panel)
+        v.addWidget(self.props_bar)
         return panel
+
+    # -- properties row ----------------------------------------------------------
+
+    _PROPS = {
+        "brush": ("preset", "size", "opacity", "color"),
+        "eraser": ("eraser_style", "size", "opacity"),
+        "shape": ("shape_type", "size", "opacity", "color"),
+        "text": ("text", "text_size", "opacity", "color"),
+        "select_text": ("text", "text_size", "rotation", "opacity", "color"),
+        "select_shape": ("size", "rotation", "opacity", "color"),
+        "select_line": ("size", "opacity", "color"),
+        "marker": ("critique_type", "marker_opts", "marker_size", "opacity", "color"),
+        "spotlight": ("critique_type", "spot_opts", "color"),
+        "callout": ("critique_type", "callout_opts", "color"),
+        "select_marker": ("marker_opts", "marker_size", "opacity", "color"),
+        "select_spotlight": ("spot_opts", "size", "rotation", "color"),
+        "select_callout": ("callout_opts", "size", "color"),
+        "select_none": ("hint",),
+    }
+    _HINTS = {
+        "select_none": "Click an annotation to select it",
+    }
+
+    def _build_props_bar(self, parent):
+        """The properties row. Nothing in it takes keyboard focus, so typing
+        text annotations and tool shortcuts keep working."""
+        bar = QWidget(parent)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(2, 0, 2, 0)
+        layout.setSpacing(6)
+        bar.setFixedHeight(32)
+        sections = {}
+
+        def section(name):
+            w = QWidget(bar)
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(2)
+            layout.addWidget(w)
+            sections[name] = w
+            return w, h
+
+        w, h = section("preset")
+        self.preset_btn = QToolButton(w)
+        self.preset_btn.setObjectName("Chip")
+        self.preset_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.preset_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.preset_btn.setIconSize(QSize(44, 18))
+        self.preset_btn.setFixedWidth(150)
+        self.preset_btn.clicked.connect(lambda: self._show_brush_popup(self.preset_btn))
+        self._hoverable(self.preset_btn, "Choose a brush (or click the Brush tool again)")
+        h.addWidget(self.preset_btn)
+
+        w, h = section("eraser_style")
+        self.eraser_style_btns = {}
+        for style, label, tip in (("hard", "Hard", "Hard eraser: clean, solid edge"),
+                                  ("soft", "Soft", "Soft eraser: feathered edge, light pressure erases partly")):
+            b = QToolButton(w)
+            b.setObjectName("Seg")
+            b.setText(label)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda checked=False, s=style: self._set_eraser_style(s))
+            self._hoverable(b, tip)
+            h.addWidget(b)
+            self.eraser_style_btns[style] = b
+
+        w, h = section("shape_type")
+        self.shape_type_btns = {}
+        for shape in SHAPES:
+            b = self._tool_button(w, shape, f"{SHAPE_LABELS[shape]} (U cycles, Shift constrains)", True, h)
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(lambda checked=False, s=shape: self._set_mode(s))
+            self.shape_type_btns[shape] = b
+
+        w, h = section("critique_type")
+        self.critique_type_btns = {}
+        for tool, tip in (("marker", "Numbered marker"), ("spotlight", "Spotlight"), ("callout", "Detail callout")):
+            b = self._tool_button(w, tool, f"{tip} (K cycles)", True, h)
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(lambda checked=False, t=tool: self._set_mode(t))
+            self.critique_type_btns[tool] = b
+
+        w, h = section("marker_opts")
+        self.marker_style_btns = {}
+        for style, icon, tip in (("circle", "ellipse", "Round marker"), ("square", "rect", "Square marker")):
+            b = self._tool_button(w, icon, tip, True, h)
+            b.setIconSize(QSize(16, 16))
+            b.clicked.connect(lambda checked=False, st=style: self._set_marker_style(st))
+            self.marker_style_btns[style] = b
+        self.marker_number = ScrubField("Next", 1, 999, lambda v: int(round(v)), lambda p: int(p),
+                                        lambda v: f"{int(round(v))}", lambda t: int(t) if t.strip().isdigit() else None,
+                                        lambda v, st: int(round(v)) + st, "Marker number: drag, scroll or click",
+                                        w, width=76, title="Marker number", reset_label="Restart at 1 (Shift+N)")
+        self.marker_number.valueChanged.connect(self._set_marker_next)
+        self.marker_number.resetRequested.connect(self.restart_numbering)
+        h.addWidget(self.marker_number)
+        self.marker_text_btn = QToolButton(w)
+        self.marker_text_btn.setObjectName("Seg")
+        self.marker_text_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.marker_text_btn.setFixedWidth(34)
+        self.marker_text_btn.clicked.connect(self._cycle_marker_text)
+        self._hoverable(self.marker_text_btn, "Number color: auto (click to change)")
+        h.addWidget(self.marker_text_btn)
+
+        w, h = section("marker_size")
+        self.marker_size_field = px_field("Size", 12, 160, "Marker size: drag, scroll or click", w)
+        self.marker_size_field.setValue(self.marker_size, emit=False)
+        self.marker_size_field.valueChanged.connect(self._set_marker_size)
+        h.addWidget(self.marker_size_field)
+
+        w, h = section("spot_opts")
+        self.spot_shape_btns = {}
+        for shape, tip in (("ellipse", "Round spotlight"), ("rect", "Rectangular spotlight")):
+            b = self._tool_button(w, shape, tip, True, h)
+            b.setIconSize(QSize(16, 16))
+            b.clicked.connect(lambda checked=False, sh=shape: self._set_spot(shape=sh))
+            self.spot_shape_btns[shape] = b
+        self.spot_count_btns = {}
+        for multi, label, tip in ((False, "Single", "Single: a new spotlight replaces the last one"),
+                                  (True, "Multiple", "Multiple: each new spotlight adds a region")):
+            b = QToolButton(w)
+            b.setObjectName("Seg")
+            b.setText(label)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda checked=False, m=multi: self._set_spot(multi=m))
+            self._hoverable(b, tip)
+            h.addWidget(b)
+            self.spot_count_btns[multi] = b
+        self.spot_dim_field = percent_field("Dim", 10, 95, "How dark the rest of the image gets (all spotlights)", w)
+        self.spot_dim_field.setFixedWidth(96)
+        self.spot_dim_field.valueChanged.connect(lambda v: self._set_spot(dim=v / 100.0))
+        h.addWidget(self.spot_dim_field)
+        self.spot_edge_btn = QToolButton(w)
+        self.spot_edge_btn.setObjectName("Seg")
+        self.spot_edge_btn.setText("Edge")
+        self.spot_edge_btn.setCheckable(True)
+        self.spot_edge_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.spot_edge_btn.clicked.connect(lambda checked: self._set_spot(edge=checked))
+        self._hoverable(self.spot_edge_btn, "Outline the spotlight in the current color and width")
+        h.addWidget(self.spot_edge_btn)
+
+        w, h = section("callout_opts")
+        self.callout_shape_btns = {}
+        for shape, tip in (("ellipse", "Round callout"), ("rect", "Rectangular callout")):
+            b = self._tool_button(w, shape, tip, True, h)
+            b.setIconSize(QSize(16, 16))
+            b.clicked.connect(lambda checked=False, sh=shape: self._set_callout(shape=sh))
+            self.callout_shape_btns[shape] = b
+        self.callout_mag_field = ScrubField("Zoom", 100, 1200, lambda v: int(round(v)), lambda p: int(p),
+                                            lambda v: f"{v / 100:g}x", lambda t: (
+                                                int(round(float(t.lower().replace("x", "").strip()) * 100))
+                                                if t.lower().replace("x", "").strip().replace(".", "", 1).isdigit()
+                                                else None),
+                                            lambda v, st: int(round(v)) + st * 25,
+                                            "Magnification: drag, scroll or click", w, width=88)
+        self.callout_mag_field.valueChanged.connect(lambda v: self._set_callout(mag=v / 100.0))
+        self._hoverable(self.callout_mag_field, "Zoom: how much the view magnifies. Keeps the view's size")
+        h.addWidget(self.callout_mag_field)
+        self.callout_size_field = px_field("Size", 24, 900, "View size (longer side). Keeps the zoom", w, width=92)
+        self.callout_size_field.valueChanged.connect(lambda v: self._set_callout(size=v))
+        h.addWidget(self.callout_size_field)
+        self.callout_lines_btn = QToolButton(w)
+        self.callout_lines_btn.setObjectName("Seg")
+        self.callout_lines_btn.setText("Lines")
+        self.callout_lines_btn.setCheckable(True)
+        self.callout_lines_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.callout_lines_btn.clicked.connect(lambda checked: self._set_callout(lines=checked))
+        self._hoverable(self.callout_lines_btn, "Lines joining the region to its magnified view")
+        h.addWidget(self.callout_lines_btn)
+
+        w, h = section("text")
+        self.font_combo = FontCombo(132, w)
+        for family in text_fonts.FAMILIES:
+            self.font_combo.add_face(family, family, text_fonts.DEFAULT_WEIGHT)
+        self.font_combo.currentTextChanged.connect(self._set_text_family)
+        self._hoverable(self.font_combo, "Font")
+        h.addWidget(self.font_combo)
+        self.weight_combo = FontCombo(88, w)
+        self.weight_combo.currentIndexChanged.connect(self._weight_picked)
+        self._hoverable(self.weight_combo, "Weight")
+        h.addWidget(self.weight_combo)
+        self._sync_font_widgets()
+        self.align_btns = {}
+        for align in C.TEXT_ALIGNS:
+            b = self._tool_button(w, f"align_{align}", f"Align {align}", True, h)
+            b.setIconSize(QSize(16, 16))
+            b.setFixedWidth(26)
+            b.setChecked(align == self.text_align)
+            b.clicked.connect(lambda checked=False, a=align: self._set_text_align(a))
+            self.align_btns[align] = b
+        self.text_bar = w
+
+        w, h = section("size")
+        self.size_value_label = size_field("Size: drag, scroll or click. [ and ] step", w)
+        self.size_value_label.setValue(self.brush_size, emit=False)
+        self.size_value_label.valueChanged.connect(self._set_size)
+        self.size_slider = self.size_value_label.slider
+        h.addWidget(self.size_value_label)
+
+        w, h = section("text_size")
+        self.text_size_label = px_field("Size", C.MIN_TEXT_SIZE, C.MAX_TEXT_SIZE, "Text size: drag, scroll or click", w)
+        self.text_size_label.setValue(self.text_size, emit=False)
+        self.text_size_label.valueChanged.connect(self._set_text_size)
+        self.text_size_slider = self.text_size_label.slider
+        h.addWidget(self.text_size_label)
+
+        w, h = section("rotation")
+        self.angle_field = angle_field("Rotation: drag, scroll (15\u00b0 steps), or click to type or reset", w)
+        self.angle_field.setValue(0, emit=False)
+        self.angle_field.valueChanged.connect(lambda v: self._set_rotation(v, merge_key="rotation"))
+        self.angle_field.resetRequested.connect(lambda: self._set_rotation(0))
+        self.angle_reset = self.angle_field.reset_btn
+        h.addWidget(self.angle_field)
+
+        w, h = section("opacity")
+        self.opacity_value_label = percent_field("Opacity", 5, 100, "Opacity: drag, scroll or click", w)
+        self.opacity_value_label.setFixedWidth(110)
+        self.opacity_value_label.setValue(int(self.opacity * 100), emit=False)
+        self.opacity_value_label.valueChanged.connect(self._set_opacity)
+        self.opacity_slider = self.opacity_value_label.slider
+        h.addWidget(self.opacity_value_label)
+
+        w, h = section("color")
+        self.color_btn = QToolButton(w)
+        self.color_btn.setObjectName("Swatch")
+        self.color_btn.setIconSize(QSize(22, 22))
+        self.color_btn.setAutoRaise(True)
+        self.color_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.color_btn.clicked.connect(self._show_color_popup)
+        self._hoverable(self.color_btn, "Color: palette, any color, HEX, recent, favorites")
+        h.addWidget(self.color_btn)
+
+        w, h = section("hint")
+        self.props_hint = QLabel("", w)
+        self.props_hint.setObjectName("Hint")
+        h.addWidget(self.props_hint)
+
+        layout.addStretch(1)
+        self._props_sections = sections
+        return bar
+
+    def _fix_panel_width(self):
+        """One height for every tool (the properties row is always shown
+        with the bar); the width fits the current row (_fit_panel_width)."""
+        was_hidden = self.props_bar.isHidden()
+        self.props_bar.setVisible(True)
+        self.panel.setFixedHeight(self.panel.layout().sizeHint().height())
+        self.props_bar.setVisible(not was_hidden)
+        self._fit_panel_width()
+
+    def _fit_panel_width(self):
+        """The toolbar is as wide as its tool row, or the current properties
+        row when that is wider (the text controls), and keeps its center
+        when that changes, so a docked or centered toolbar stays put."""
+        panel = getattr(self, "panel", None)
+        if panel is None or not hasattr(self, "_props_sections"):
+            return
+        top = panel.layout().itemAt(0).layout().sizeHint().width()
+        shown = [self._props_sections[n] for n in self._PROPS.get(self._props_context(), ())]
+        for w in shown:
+            w.layout().invalidate()  # a changed hint text, a hidden field
+            w.updateGeometry()       # and the bar's cached size for it
+        row = sum(w.sizeHint().width() for w in shown) + 6 * max(0, len(shown) - 1) + 4
+        width = max(top, row) + 12
+        if width == panel.width():
+            return
+        center = panel.geometry().center().x()
+        panel.setFixedWidth(width)
+        if panel.x() or panel.y():  # already placed
+            x, y = self._clamp_panel(center - width // 2, panel.y(), self._anchor_local_rect())
+            panel.move(x, y)
+
+    def _return_focus(self):
+        self.setFocus()
+
+    def _props_context(self):
+        if self._text_edit is not None or self.mode == "text":
+            return "text"
+        if self.mode == "select":
+            s = self.selection
+            if s is None:
+                return "select_none"
+            if s.shape == "text":
+                return "select_text"
+            if s.shape in CRITIQUE:
+                return "select_" + s.shape
+            return "select_shape" if sel_mod.rotatable(s) else "select_line"
+        if self.mode in SHAPES:
+            return "shape"
+        return self.mode
+
+    def _update_preset_chip(self):
+        key = self.brush_preset
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        self.preset_btn.setIcon(QIcon(brush_preview.preview(key, self.color, 44, 18, dpr, size=5.0)))
+        self.preset_btn.setText(self._preset_label(key))
+
+    def _sync_text_bar(self):
+        """Show the properties for the current tool or selection, and none
+        while the toolbar is hidden on purpose (Tab, screenshots,
+        pass-through)."""
+        bar = getattr(self, "props_bar", None)
+        if bar is None or not hasattr(self, "_props_sections"):
+            return
+        panel_off = self.panel.isHidden() and self.panel.testAttribute(Qt.WidgetAttribute.WA_WState_ExplicitShowHide)
+        ctx = self._props_context()
+        wanted = set() if panel_off else set(self._PROPS.get(ctx, ()))
+        for name, w in self._props_sections.items():
+            w.setVisible(name in wanted)
+        if wanted:
+            self._update_preset_chip()
+            for style, b in self.eraser_style_btns.items():
+                b.setChecked(style == self.eraser_style)
+            for shape, b in self.shape_type_btns.items():
+                b.setChecked(shape == self.mode)
+            for tool, b in self.critique_type_btns.items():
+                b.setChecked(tool == self.mode)
+            self._sync_critique_widgets()
+            self.size_value_label.caption = "Width" if ctx in ("shape", "select_shape", "select_line", "spotlight",
+                                                               "callout", "select_spotlight",
+                                                               "select_callout") else "Size"
+            self._sync_angle_field(self.selection)
+            self.props_hint.setText(self._HINTS.get(ctx, ""))
+            self._sync_size_slider()
+            self._sync_opacity_slider()
+            self._sync_color_swatch()
+        bar.setVisible(bool(wanted))
+        self._fit_panel_width()
+        # Lay the row out for its new sections now. The bar keeps its size
+        # when only a section's text or visibility changes, and Qt then
+        # leaves the old geometry in place (a clipped hint).
+        bar.layout().invalidate()
+        bar.layout().setGeometry(bar.rect())
+        if hasattr(self, "toast_label"):
+            self._place_chrome()
+
+    # -- More menu and Preferences ----------------------------------------------
+
+    def _menu_popup(self):
+        menu = make_panel(QFrame(None))
+        menu.setObjectName("Toolbar")
+        menu.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+        v = QVBoxLayout(menu)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(1)
+        return menu, v
+
+    def _menu_item(self, menu, layout, icon_name, text, shortcut, tooltip, slot, checkable=False, close=True):
+        b = MenuRow(menu, icons.build_icon(icon_name) if icon_name else None, text, shortcut)
+        b.setCheckable(checkable)
+        b.setToolTip(tooltip)
+
+        def run(checked=False, slot=slot):
+            if close and menu.isVisible():
+                # Close first: a screenshot or selection must not see the
+                # menu, and the next popup opens from the toolbar.
+                menu.close()
+                QTimer.singleShot(0, slot)
+            else:
+                slot()
+        b.clicked.connect(run)
+        layout.addWidget(b)
+        return b
+
+    @staticmethod
+    def _menu_heading(menu, layout, text, first=False):
+        if not first:
+            rule = QFrame(menu)
+            rule.setObjectName("Rule")
+            rule.setFixedHeight(1)
+            layout.addSpacing(3)
+            layout.addWidget(rule)
+            layout.addSpacing(3)
+        label = QLabel(text, menu)
+        label.setObjectName("MenuHeading")
+        layout.addWidget(label)
+
+    def _build_more_menu(self):
+        """Canvas, export and application commands, menu style: icon, name,
+        shortcut on the right."""
+        menu, v = self._menu_popup()
+        item = lambda *a, **k: self._menu_item(menu, v, *a, **k)  # noqa: E731
+
+        self._menu_heading(menu, v, "CANVAS", first=True)
+        self.region_btn = item("close_capture", "Close capture", "", "Close the capture and draw on the live screen",
+                               lambda: self.set_region(None))
+        self.fit_btn = item("fit", "Fit capture to screen", "Ctrl+0", "Frame the whole capture", self.frame_capture)
+        self.actual_btn = item("actual", "Actual pixels", "Ctrl+1", "One image pixel per screen pixel",
+                               self.actual_pixels)
+
+        self._menu_heading(menu, v, "EXPORT")
+        self.folder_btn = item("folder", "Screenshots folder", "", "Open the folder screenshots are saved to",
+                               self.open_screenshot_folder)
+
+        self._menu_heading(menu, v, "APPLICATION")
+        self.pass_btn = item("pass_through", "Pass-through", "F8", "Click through to the desktop",
+                             self.toggle_pass_through, checkable=True)
+        self.hide_ui_btn = item("hide_ui", "Hide interface", "Tab", "Hide the toolbar", self.toggle_interface)
+        self.monitor_btn = item("monitor", "Next monitor", "F7", "Move to the next monitor", self.move_to_next_screen)
+        self.prefs_btn = item("settings", "Preferences…", "", "Pen pressure, stabilizer, startup",
+                              self._show_prefs)
+        self.exit_btn = item("exit", "Exit", "Esc", "Exit (Esc)", self.dismiss)
+        menu.setFixedWidth(250)
+        return menu
+
+    def _build_prefs(self):
+        """Persistent preferences: how the pen feels and how the app starts."""
+        pop, v = self._menu_popup()
+        v.setContentsMargins(10, 10, 10, 10)
+        v.setSpacing(6)
+        self._menu_heading(pop, v, "PRESSURE RESPONSE", first=True)
+        r = QHBoxLayout()
+        r.setSpacing(2)
+        self.pressure_buttons = {}
+        for name, tip in (("soft", "Full strength with a light touch"), ("normal", "Linear"),
+                          ("firm", "Needs more force for full strength")):
+            b = QToolButton(pop)
+            b.setObjectName("Seg")
+            b.setText(name.capitalize())
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(f"Pen pressure response: {tip}")
+            b.clicked.connect(lambda checked=False, n=name: (self._set_pressure_curve(n), self._sync_prefs()))
+            r.addWidget(b)
+            self.pressure_buttons[name] = b
+        r.addStretch(1)
+        v.addLayout(r)
+        self._menu_heading(pop, v, "BRUSH CURSOR")
+        r = QHBoxLayout()
+        r.setSpacing(2)
+        self.cursor_buttons = {}
+        for name, tip in (("outline", "A circle the size of the brush"), ("crosshair", "A small crosshair"),
+                          ("hidden", "No brush cursor")):
+            b = QToolButton(pop)
+            b.setObjectName("Seg")
+            b.setText(name.capitalize())
+            b.setCheckable(True)
+            b.setChecked(name == self.brush_cursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda checked=False, n=name: self._set_brush_cursor(n))
+            r.addWidget(b)
+            self.cursor_buttons[name] = b
+        r.addStretch(1)
+        v.addLayout(r)
+        self._menu_heading(pop, v, "STABILIZER")
+        r = QHBoxLayout()
+        self.smoothing_slider = QSlider(Qt.Orientation.Horizontal, pop)
+        self.smoothing_slider.setRange(0, 90)
+        self.smoothing_slider.setValue(int(self.smoothing * 100))
+        self.smoothing_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.smoothing_slider.setToolTip("Steadier lines that trail the pen (all brushes)")
+        self.smoothing_slider.valueChanged.connect(self._on_smoothing_slider_changed)
+        r.addWidget(self.smoothing_slider, 1)
+        self.smoothing_value_label = QLabel(f"{int(self.smoothing * 100)}%", pop)
+        self.smoothing_value_label.setObjectName("SliderValue")
+        r.addWidget(self.smoothing_value_label)
+        v.addLayout(r)
+        self._menu_heading(pop, v, "DIAGNOSTICS")
+        self.diag_btn = MenuRow(pop, None, "Show input diagnostic", "Ctrl+Shift+I")
+        self.diag_btn.setCheckable(True)
+        self.diag_btn.setToolTip("Raw and processed pen pressure, tilt, device and brush diameter")
+        self.diag_btn.clicked.connect(lambda checked: self.toggle_input_diag())
+        v.addWidget(self.diag_btn)
+        self.startup_heading = QWidget(pop)
+        sh = QVBoxLayout(self.startup_heading)
+        sh.setContentsMargins(0, 0, 0, 0)
+        self._menu_heading(self.startup_heading, sh, "STARTUP")
+        v.addWidget(self.startup_heading)
+        self.autostart_btn = MenuRow(pop, None, "Start with Windows", "")
+        self.autostart_btn.setCheckable(True)
+        self.autostart_btn.setToolTip("Start Crit Overlay when you sign in")
+        self.autostart_btn.clicked.connect(lambda checked: self.autostart_toggled.emit(checked))
+        v.addWidget(self.autostart_btn)
+        self.autostart_btn.hide()  # until app.py says autostart is available
+        self.startup_heading.hide()
+        pop.setFixedWidth(250)
+        return pop
+
+    def _sync_prefs(self):
+        for name, b in self.pressure_buttons.items():
+            b.setChecked(name == self.pressure_curve)
+
+    def _show_prefs(self):
+        self._sync_prefs()
+        place_popup(self.prefs_popup, self.more_btn, align="right")
+
+    def _show_more_menu(self):
+        # Esc discards a capture rather than hiding, so only show it as
+        # the shortcut when it really does what the item says.
+        self.exit_btn.set_shortcut("" if self.capture is not None else "Esc")
+        for b in (self.fit_btn, self.actual_btn):
+            b.setEnabled(self.capture is not None)
+        self.pass_btn.setChecked(self.pass_through)
+        self._refresh_region_button()
+        place_popup(self.more_menu, self.more_btn, align="right")
+
+    def set_autostart_checked(self, checked):
+        """Called by app.py: offer Start with Windows in Preferences with its
+        current state."""
+        self.startup_heading.show()
+        self.autostart_btn.show()
+        self.autostart_btn.setChecked(bool(checked))
+
+    def open_screenshot_folder(self):
+        folder = self._last_good_screenshot_dir or paths.current().screenshot_dir_candidates(
+            self._screenshot_dir_override)[0]
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(folder))  # noqa: S606 - user action, our own folder
+        except Exception:
+            logger.warning("Couldn't open %s", folder, exc_info=True)
+            self.status_changed.emit(f"Couldn't open {folder}")
+
+    def toggle_interface(self):
+        """Tab: hide or show the toolbar. Drawing and every shortcut keep
+        working while hidden."""
+        if self.pass_through or self.capture_pending():
+            return
+        self._ui_hidden = not self._ui_hidden
+        self.hover_tip.hide()
+        self.panel.setVisible(not self._ui_hidden)
+        self._sync_canvas_strip()
+        self._sync_text_bar()
+        if self._ui_hidden:
+            self.status_changed.emit("Interface hidden. Tab shows it")
+
+    def capture_pending(self):
+        return self._grabbing or self._capturing
+
+    def _text_style_changed(self, what=None):
+        te = self._text_edit
+        style = TextStyle(self.text_family, self.text_weight, self.text_align)
+        size = self.text_size / self._view_scale()
+        if te is not None:
+            te.font = style
+            te.size = size
+            self.setFocus()
+            self.update()
+        elif self.selection is not None and self.selection.shape == "text" and what is not None:
+            def apply(s):
+                if what == "size":
+                    s.size = size
+                else:
+                    s.font = style
+            self._modify_selection(apply, merge_key="text_" + what)
+        self._save_settings()
+
+    def _set_text_family(self, family):
+        self.text_family = text_fonts.family(family)
+        # Keep the weight where the new family has it, else the nearest.
+        self.text_weight = text_fonts.weight(self.text_family, self.text_weight)
+        self._sync_font_widgets()
+        self._text_style_changed("family")
+
+    def _sync_font_widgets(self):
+        """Point the font and weight pickers at text_family and text_weight,
+        listing only the weights bundled for that family."""
+        family, weight = self.text_family, self.text_weight
+        for combo in (self.font_combo, self.weight_combo):
+            combo.blockSignals(True)
+        self.font_combo.setCurrentText(family)
+        self.font_combo.show_face(family, text_fonts.DEFAULT_WEIGHT)
+        self.weight_combo.clear()
+        weights = text_fonts.WEIGHTS[family]
+        for w in weights:
+            self.weight_combo.add_face(text_fonts.WEIGHT_NAMES[w], family, w, w)
+        self.weight_combo.setCurrentIndex(weights.index(weight))
+        self.weight_combo.setEnabled(len(weights) > 1)
+        self.weight_combo.show_face(family, weight)
+        for combo in (self.font_combo, self.weight_combo):
+            combo.blockSignals(False)
+
+    def _weight_picked(self, index):
+        weight = self.weight_combo.itemData(index)
+        if weight is not None:
+            self._set_text_weight(weight)
+
+    def _set_text_size(self, value):
+        self.text_size = int(value)
+        self._sync_text_size_widgets()
+        self._text_style_changed("size")
+
+    def _sync_text_size_widgets(self):
+        for widget in (self.text_size_slider, self.text_size_label):
+            widget.blockSignals(True)
+            widget.setValue(self.text_size)
+            widget.blockSignals(False)
+
+    def _set_text_weight(self, weight):
+        self.text_weight = text_fonts.weight(self.text_family, weight)
+        self._sync_font_widgets()
+        self._text_style_changed("weight")
+
+    def _set_text_align(self, align):
+        self.text_align = align
+        for a, btn in self.align_btns.items():
+            btn.setChecked(a == align)
+        self._text_style_changed("align")
+
+    # -- text editing -------------------------------------------------------
+
+    def _in_drawable(self, pos):
+        if self.capture is not None:
+            return self._doc_outer().contains(QPointF(pos))
+        return self.region is None or self.drawable_rect().contains(QPointF(pos).toPoint())
+
+    def _begin_text(self, stroke, original=None, caret_at=None):
+        """Start typing into `stroke`. With `original`, it is a copy of that
+        committed annotation, which is hidden from the canvas meanwhile."""
+        self._text_edit = stroke
+        self._editor = TextEditor(stroke)
+        self._text_original = original
+        if original is not None:
+            self._hidden_stroke = original
+            self._rebuild_canvas()
+            if caret_at is not None:
+                self._editor.place(sel_mod.to_local(stroke, caret_at))
+        self.history.redo_stack.clear()
+        self._refresh_history_buttons()
+        self.activateWindow()
+        self.setFocus()
+        self.update()
+
+    def _end_text_edit(self):
+        te, original = self._text_edit, self._text_original
+        self._text_edit = self._editor = self._text_original = None
+        self._text_dragging = False
+        if self._hidden_stroke is not None:
+            self._hidden_stroke = None
+            self._rebuild_canvas()
+        return te, original
+
+    def _commit_text(self):
+        if self._text_edit is None:
+            return
+        te, original = self._end_text_edit()
+        keep = bool(te.text.strip())
+        if original is not None:
+            if keep:
+                self.history.replace(original, te)
+            else:
+                self.history.change([original], [])
+            self._rebuild_canvas()
+            self.selection = te if keep and self.mode == "select" else None
+        elif keep:
+            self.history.commit(te)
+            self._commit_stroke_to_canvas(te)
+        self._refresh_history_buttons()
+        self._sync_text_bar()
+        self.update()
+
+    def _cancel_text(self):
+        if self._text_edit is not None:
+            self._end_text_edit()
+            self.update()
+
+    def _annotation_press(self, pos, modifiers=Qt.KeyboardModifier.NoModifier):
+        """A press in stroke coordinates for the text and select tools.
+        Returns True if handled (the press must not start a stroke)."""
+        te = self._text_edit
+        if te is not None:
+            outer = pos
+            pos = sel_mod.to_local(te, pos)
+            if brush.text_rect(te).adjusted(-8, -8, 8, 8).contains(pos):
+                # Double-click selects a word, triple-click a line.
+                now = time.monotonic()
+                last, clicks = self._text_clicks
+                clicks = clicks + 1 if now - last < QApplication.doubleClickInterval() / 1000.0 else 1
+                self._text_clicks = (now, clicks)
+                if clicks == 2:
+                    self._editor.select_word_at(pos)
+                elif clicks >= 3:
+                    self._editor.select_line_at(pos)
+                else:
+                    self._editor.place(pos, extend=bool(modifiers & Qt.KeyboardModifier.ShiftModifier))
+                    self._text_dragging = True
+                self.update()
+                return True
+            self._commit_text()
+            pos = outer
+            if self.mode != "select":
+                return True  # a click outside only commits
+        if self.mode == "select":
+            self._select_press(pos)
+            return True
+        if self.mode != "text":
+            return False
+        if self.pass_through or not self._in_drawable(pos):
+            return True
+        stroke = Stroke(self.color, self.text_size / self._view_scale(), self.opacity, shape="text")
+        stroke.font = TextStyle(self.text_family, self.text_weight, self.text_align)
+        stroke.points = [(QPointF(pos), brush.SHAPE_PRESSURE)]
+        self._begin_text(stroke)
+        return True
+
+    def _text_key(self, event):
+        ed = self._editor
+        key = event.key()
+        mods = event.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        moves = {
+            Qt.Key.Key_Left: "word_left" if ctrl else "left",
+            Qt.Key.Key_Right: "word_right" if ctrl else "right",
+            Qt.Key.Key_Up: "up",
+            Qt.Key.Key_Down: "down",
+            Qt.Key.Key_Home: "start" if ctrl else "home",
+            Qt.Key.Key_End: "finish" if ctrl else "end",
+        }
+        clipboard = QApplication.clipboard()
+        if key == Qt.Key.Key_Escape:
+            self._cancel_text()
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if ctrl:
+                self._commit_text()
+            else:
+                ed.insert("\n")
+        elif key == Qt.Key.Key_Backspace:
+            ed.backspace(word=ctrl)
+        elif key == Qt.Key.Key_Delete:
+            ed.delete(word=ctrl)
+        elif ctrl and key == Qt.Key.Key_Z:
+            (ed.redo if shift else ed.undo)()
+        elif ctrl and key == Qt.Key.Key_Y:
+            ed.redo()
+        elif key in moves:
+            ed.move(moves[key], extend=shift)
+        elif ctrl and key == Qt.Key.Key_A:
+            ed.select_all()
+        elif ctrl and key in (Qt.Key.Key_C, Qt.Key.Key_X):
+            if ed.has_selection():
+                clipboard.setText(ed.selected_text())
+                if key == Qt.Key.Key_X:
+                    ed.insert("")
+        elif ctrl and key == Qt.Key.Key_V:
+            pasted = clipboard.text().replace("\r\n", "\n").replace("\r", "\n")
+            ed.insert("".join(ch for ch in pasted if ch == "\n" or ch.isprintable()))
+        else:
+            typed = event.text()
+            if typed and typed.isprintable():
+                ed.insert(typed)
+        event.accept()
+        self.update()
+
+    # Keys that keep their shortcut while typing: they commit the text
+    # first (see the methods they call).
+    _TEXT_PASSTHROUGH_KEYS = (Qt.Key.Key_F7, Qt.Key.Key_F8, Qt.Key.Key_F9)
+
+    def event(self, event):
+        # Trackpad pinch zooms a capture around the fingers.
+        if (event.type() == QEvent.Type.NativeGesture and getattr(self, "capture", None) is not None
+                and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture):
+            self.zoom_at(event.position(), 1.0 + event.value())
+            return True
+        # While typing, claim every key before the application shortcuts
+        # see it, so B, E, [ and the rest type instead of switching tools.
+        if (event.type() == QEvent.Type.ShortcutOverride and getattr(self, "_text_edit", None) is not None
+                and event.key() not in self._TEXT_PASSTHROUGH_KEYS):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def _paint_live_text(self, painter):
+        te = self._text_edit
+        layer = brush.render_shape_layer(te, self._canvas_dpr())
+        painter.save()
+        if layer is not None:
+            pixmap, origin = layer
+            painter.setOpacity(max(0.01, min(1.0, te.opacity)))
+            painter.drawPixmap(origin, pixmap)
+            painter.setOpacity(1.0)
+        # Frame, highlight and caret are in the text's local coordinates.
+        painter.setTransform(brush.local_transform(te), True)
+        frame = QPen(QColor(255, 255, 255, 170), 1, Qt.PenStyle.DashLine)
+        frame.setCosmetic(True)
+        painter.setPen(frame)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        pad = 4 / self._view_scale()
+        painter.drawRect(brush.text_rect(te).adjusted(-pad, -pad, pad, pad))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(77, 171, 247, 90))
+        for rect in self._editor.selection_rects():
+            painter.drawRect(rect)
+        caret = QPen(QColor(te.color), 2)
+        caret.setCosmetic(True)
+        painter.setPen(caret)
+        painter.drawLine(*self._editor.caret_line())
+        painter.restore()
+
+    def _paint_floating(self, painter, stroke):
+        layer = brush.render_shape_layer(stroke, self._canvas_dpr())
+        if layer is None:
+            return
+        pixmap, origin = layer
+        painter.save()
+        painter.setOpacity(max(0.01, min(1.0, stroke.opacity)))
+        painter.drawPixmap(origin, pixmap)
+        painter.restore()
+
+    _HANDLE_PX = 7
+
+    def _paint_selection(self, painter):
+        """Outline and handles, in window coordinates at a fixed on-screen
+        size. Painted on the window only, never into the canvas, and not
+        while capturing, so they never reach a screenshot."""
+        stroke = self._floating or self.selection
+        angle = stroke.rotation if sel_mod.rotatable(stroke) else 0.0
+        pad = 3 / self._view_scale()
+        m = brush.local_transform(stroke)
+        outlines = [QPolygonF([self._to_view(p) for p in m.map(QPolygonF(r.adjusted(-pad, -pad, pad, pad)))])
+                    for r in sel_mod.outline_rects(stroke)]
+        outline = outlines[0]
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(angle) or self.capture is not None
+                              and (self.capture.flip_h or self.capture.flip_v))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for poly in outlines:
+            painter.setPen(QPen(QColor(0, 0, 0, 140), 1))
+            painter.drawPolygon(poly)
+            painter.setPen(QPen(QColor(77, 171, 247, 230), 1, Qt.PenStyle.DashLine))
+            painter.drawPolygon(poly)
+        points = sel_mod.handles(stroke, self._rotate_distance())
+        rotate = points.pop("rotate", None)
+        if rotate is not None:
+            # A stem from the top edge to the round rotation handle.
+            top = (outline[0] + outline[1]) / 2
+            v = self._to_view(rotate)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(QPen(QColor(77, 171, 247, 200), 1))
+            painter.drawLine(top, v)
+            painter.setBrush(QColor(255, 255, 255))
+            r = self._HANDLE_PX / 2 + 1
+            painter.drawEllipse(v, r, r)
+        h = self._HANDLE_PX
+        painter.setPen(QPen(QColor(77, 171, 247), 1))
+        painter.setBrush(QColor(255, 255, 255))
+        for point in points.values():
+            v = self._to_view(point)
+            painter.save()
+            painter.translate(v)
+            painter.rotate(angle)
+            painter.drawRect(QRectF(-h / 2, -h / 2, h, h))
+            painter.restore()
+        drag = self._drag
+        if drag is not None and drag["kind"] == "rotate" and drag["moved"] and "pos" in drag:
+            self._paint_angle_readout(painter, self._to_view(drag["pos"]), stroke.rotation)
+        painter.restore()
+
+    def _paint_angle_readout(self, painter, at, angle):
+        """A small pill beside the pointer showing the angle while rotating."""
+        self._paint_readout(painter, at, f"{angle:.0f}\u00b0")
+
+    def _paint_readout(self, painter, at, text):
+        """A small pill beside the pointer (rotation angle, margin width)."""
+        font = QFont("Segoe UI")  # the toolbar's face
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        box = QRectF(at.x() + 16, at.y() + 14, fm.horizontalAdvance(text) + 14, fm.height() + 6)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(20, 20, 23, 240))
+        painter.drawRoundedRect(box, 6, 6)
+        painter.setPen(QColor(244, 244, 246))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+    _ROTATE_HANDLE_PX = 22
+
+    def _rotate_distance(self):
+        """How far the rotation handle sits above the top edge, in canvas
+        units, for a fixed on-screen distance."""
+        return self._ROTATE_HANDLE_PX / self._view_scale()
+
+    # -- select tool ----------------------------------------------------------
+
+    def _select_tolerance(self):
+        return 6 / self._view_scale()
+
+    def _set_selection(self, stroke):
+        if stroke is self.selection:
+            return
+        self.selection = stroke
+        if stroke is not None and stroke.shape == "text":
+            self._show_text_style(stroke)
+        self._sync_text_bar()
+        self.update()
+
+    def _show_text_style(self, stroke):
+        """Point the text bar at a selected text, without editing it."""
+        self.text_family = stroke.font.family
+        self.text_weight = stroke.font.weight
+        self.text_align = stroke.font.align
+        self.text_size = int(max(C.MIN_TEXT_SIZE, min(C.MAX_TEXT_SIZE, round(stroke.size * self._view_scale()))))
+        self._sync_font_widgets()
+        for widget in (self.text_size_slider, self.text_size_label, *self.align_btns.values()):
+            widget.blockSignals(True)
+        self.text_size_slider.setValue(self.text_size)
+        self.text_size_label.setValue(self.text_size)
+        for a, btn in self.align_btns.items():
+            btn.setChecked(a == self.text_align)
+        for widget in (self.text_size_slider, self.text_size_label, *self.align_btns.values()):
+            widget.blockSignals(False)
+
+    def _set_rotation(self, angle, merge_key=None):
+        """Turn the selection to `angle` degrees about its center. Scrubbing
+        the field folds into one undo step (merge_key)."""
+        sel = self.selection
+        if not sel_mod.rotatable(sel) or self._drag is not None:
+            return
+        angle = sel_mod.normalize_angle(angle)
+        if angle != sel.rotation:
+            self._replace_selection(sel_mod.rotated(sel_mod.absorb(self.history, sel), angle), merge_key)
+        self._sync_angle_field(self.selection)
+
+    def _sync_angle_field(self, stroke):
+        field = getattr(self, "angle_field", None)
+        if field is None:
+            return
+        angle = stroke.rotation if sel_mod.rotatable(stroke) else 0.0
+        field.blockSignals(True)
+        field.setValue(round(angle), emit=False)
+        field.blockSignals(False)
+        self.angle_reset.setEnabled(bool(angle))
+
+    def _modify_selection(self, fn, merge_key=None):
+        old = self.selection
+        new = old.copy()
+        fn(new)
+        self._replace_selection(new, merge_key)
+
+    def _replace_selection(self, new, merge_key=None):
+        self.history.replace(self.selection, new, merge_key)
+        self.selection = new
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
+
+    def _select_press(self, pos):
+        now = time.monotonic()
+        last_time, last_hit = self._last_select_press
+        tol = self._select_tolerance()
+        if self.selection is not None:
+            handle = sel_mod.handle_at(self.selection, pos, tol, self._rotate_distance())
+            if handle == "rotate":
+                c = sel_mod.center(self.selection)
+                self._drag = {"kind": "rotate", "handle": handle, "start": QPointF(pos), "center": c,
+                              "start_angle": math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())),
+                              "orig": self.selection, "moved": False}
+                return
+            if handle is not None:
+                # Keep where on the handle it was grabbed, so the handle
+                # stays under the pointer instead of jumping to it.
+                grip = sel_mod.handles(self.selection)[handle]
+                self._drag = {"kind": "resize", "handle": handle, "start": QPointF(pos),
+                              "offset": QPointF(grip.x() - pos.x(), grip.y() - pos.y()),
+                              "orig": self.selection, "moved": False}
+                return
+        hit = sel_mod.topmost_hit(self.history, pos, tol)
+        self._last_select_press = (now, hit)
+        self._set_selection(hit)
+        if hit is None:
+            return
+        double = hit is last_hit and now - last_time < QApplication.doubleClickInterval() / 1000.0
+        if double and hit.shape == "text":
+            self._last_select_press = (0.0, None)
+            self._begin_text(sel_mod.absorb(self.history, hit), original=hit, caret_at=pos)
+            return
+        # A callout's magnified view and its source region move on their own.
+        part = sel_mod.callout_part_at(hit, sel_mod.to_local(hit, pos), tol) if hit.shape == "callout" else None
+        self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": hit, "moved": False,
+                      "part": part}
+
+    def _annotation_move(self, pos):
+        if self._text_dragging and self._editor is not None:
+            self._editor.place(sel_mod.to_local(self._text_edit, pos), extend=True)
+            self.update()
+            return
+        drag = self._drag
+        if drag is None:
+            return
+        drag["pos"] = QPointF(pos)
+        dx, dy = pos.x() - drag["start"].x(), pos.y() - drag["start"].y()
+        if not drag["moved"]:
+            if max(abs(dx), abs(dy)) * self._view_scale() < 3:
+                return
+            drag["moved"] = True
+            drag["src"] = sel_mod.absorb(self.history, drag["orig"])
+            self._hidden_stroke = drag["orig"]
+            self._rebuild_canvas()
+        if drag["kind"] == "move":
+            self._floating = sel_mod.translated(drag["src"], dx, dy, part=drag.get("part"))
+        elif drag["kind"] == "rotate":
+            c = drag["center"]
+            turned = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())) - drag["start_angle"]
+            angle = drag["src"].rotation + turned
+            if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier:
+                angle = sel_mod.snap_angle(angle)
+            self._floating = sel_mod.rotated(drag["src"], angle)
+            self._sync_angle_field(self._floating)
+        else:
+            mods = QApplication.keyboardModifiers()
+            target = QPointF(pos.x() + drag["offset"].x(), pos.y() + drag["offset"].y())
+            self._floating = sel_mod.resized(drag["src"], drag["handle"], target,
+                                             constrain=bool(mods & Qt.KeyboardModifier.ShiftModifier),
+                                             centered=bool(mods & Qt.KeyboardModifier.AltModifier))
+        self.update()
+
+    def _annotation_release(self):
+        self._text_dragging = False
+        drag, self._drag = self._drag, None
+        if drag is None or not drag["moved"]:
+            return
+        floating, self._floating = self._floating, None
+        self._hidden_stroke = None
+        if floating is not None:
+            self._replace_selection(floating)
+            self._sync_angle_field(floating)
+        else:
+            self._rebuild_canvas()
+            self.update()
+
+    def _offset_copy(self, stroke):
+        self._paste_count += 1
+        step = 16 * self._paste_count / self._view_scale()
+        return sel_mod.translated(stroke, step, step)
+
+    def _add_annotation(self, stroke):
+        self.history.commit(stroke)
+        self._commit_stroke_to_canvas(stroke)
+        if self.mode != "select":
+            self._set_mode("select")
+        self._set_selection(stroke)
+        self._refresh_history_buttons()
+        self.update()
+
+    _MIME = "application/x-crit-overlay-annotation"
+
+    def copy_selection(self):
+        if self.selection is None:
+            return
+        self._annotation_clipboard = sel_mod.absorb(self.history, self.selection)
+        self._paste_count = 0
+        mime = QMimeData()
+        mime.setData(self._MIME, b"1")
+        if self.selection.shape == "text":
+            mime.setText(self.selection.text)
+        QApplication.clipboard().setMimeData(mime)
+
+    def cut_selection(self):
+        if self.selection is not None:
+            self.copy_selection()
+            self.delete_selection()
+
+    def paste(self):
+        """Annotations copied here paste as annotations; any other text on
+        the Windows clipboard becomes a new text annotation at the cursor."""
+        if self._text_edit is not None:
+            return
+        mime = QApplication.clipboard().mimeData()
+        if mime is not None and mime.hasFormat(self._MIME) and self._annotation_clipboard is not None:
+            self._add_annotation(self._offset_copy(self._annotation_clipboard))
+            return
+        text = QApplication.clipboard().text().replace("\r\n", "\n").replace("\r", "\n")
+        text = "".join(ch for ch in text if ch == "\n" or ch.isprintable()).strip("\n")
+        if not text.strip():
+            return
+        pos = self.cursor_pos or self._to_doc(QPointF(self.width() / 2, self.height() / 2))
+        stroke = Stroke(self.color, self.text_size / self._view_scale(), self.opacity, shape="text")
+        stroke.font = TextStyle(self.text_family, self.text_weight, self.text_align)
+        stroke.points = [(QPointF(pos), brush.SHAPE_PRESSURE)]
+        stroke.text = text
+        self._add_annotation(stroke)
+
+    def duplicate_selection(self):
+        if self.selection is not None:
+            self._paste_count = 0
+            self._add_annotation(self._offset_copy(sel_mod.absorb(self.history, self.selection)))
+
+    def delete_selection(self):
+        if self.selection is None or self._drag is not None:
+            return
+        self.history.change([self.selection], [])
+        self.selection = None
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self._sync_text_bar()
+        self.update()
+
+    def _nudge(self, key, big):
+        step = (10 if big else 1) / self._view_scale()
+        dx, dy = {Qt.Key.Key_Left: (-step, 0), Qt.Key.Key_Right: (step, 0),
+                  Qt.Key.Key_Up: (0, -step), Qt.Key.Key_Down: (0, step)}[key]
+        moved = sel_mod.translated(sel_mod.absorb(self.history, self.selection), dx, dy)
+        self._replace_selection(moved, merge_key="nudge")
 
     def _install_shortcuts(self):
         def add(seq, fn):
@@ -681,7 +2246,23 @@ class Overlay(QWidget):
 
         add("B", lambda: self._set_mode("brush"))
         add("E", lambda: self._set_mode("eraser"))
-        add("I", self._toggle_eyedropper)
+        add("U", self._cycle_shape)
+        add("K", self._cycle_critique)
+        add("Shift+N", self.restart_numbering)
+        add("T", lambda: self._set_mode("text"))
+        add("V", lambda: self._set_mode("select"))
+        add("Ctrl+C", self.copy_selection)
+        add("Ctrl+X", self.cut_selection)
+        add("Ctrl+V", self.paste)
+        add("Ctrl+D", self.duplicate_selection)
+        add("Delete", self.delete_selection)
+        add("Tab", self.toggle_interface)
+        add("Ctrl+Shift+I", self.toggle_input_diag)
+        add("Ctrl+0", self.frame_capture)
+        add("Ctrl+1", self.actual_pixels)
+        add("Ctrl+=", lambda: self.zoom_by(1.25))
+        add("Ctrl++", lambda: self.zoom_by(1.25))
+        add("Ctrl+-", lambda: self.zoom_by(0.8))
         add("Ctrl+Z", self.undo)
         add("Ctrl+Shift+Z", self.redo)
         add("F7", self.move_to_next_screen)
@@ -690,6 +2271,13 @@ class Overlay(QWidget):
         add("[", lambda: self.change_size(-1))
         add("]", lambda: self.change_size(1))
         add("R", self.begin_region_selection)
+        add("Shift+R", self.capture_full_monitor)
+        add("Shift+Delete", self.clear)
+        add("M", self.toggle_margin)
+        add("Shift+B", self.cycle_backdrop)
+        add("G", self.toggle_guides)
+        add("Shift+G", self.toggle_grayscale)
+        add("Shift+H", self.toggle_mirror)
         add("Esc", self._escape)
 
     def _toast(self, text, ms=C.TOAST_DURATION_MS):
@@ -723,9 +2311,24 @@ class Overlay(QWidget):
             backdrop=self.backdrop,
             backdrop_opacity=self.backdrop_opacity,
             margin_enabled=self.margin_enabled,
-            margin_size=self.margin_size,
+            margins=tuple(self.margins),
+            margin_linked=self.margin_linked,
             margin_color=self.margin_color,
             margin_opacity=self.margin_opacity,
+            text_family=self.text_family,
+            text_size=self.text_size,
+            text_weight=self.text_weight,
+            text_align=self.text_align,
+            eraser_size=self.eraser_size,
+            brush_preset=self.brush_preset,
+            brush_pressure=self.brush_pressure,
+            pressure_curve=self.pressure_curve,
+            eraser_style=self.eraser_style,
+            eraser_opacity=self.eraser_opacity,
+            recent_colors=self.recent_colors,
+            favorite_colors=self.favorite_colors,
+            toolbar_positions=self._toolbar_positions,
+            brush_cursor=self.brush_cursor,
         )
 
     # State setters. Every mutable tool property goes through one of these,
@@ -733,65 +2336,469 @@ class Overlay(QWidget):
     # hotkey and a toolbar control can't disagree about what's selected.
 
     def _set_mode(self, mode):
+        if mode != getattr(self, "mode", None):
+            self._last_critique_made = None
+        if mode != "text":
+            self._commit_text()
+        if mode != "select":
+            self._set_selection(None)
         self.mode = mode
+        self.text_btn.setChecked(mode == "text")
+        self.select_btn.setChecked(mode == "select")
+        if mode == "text":
+            self.setCursor(Qt.CursorShape.IBeamCursor)
+        elif mode == "select":
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        elif not self._wants_pan() and not self._selecting:
+            self.unsetCursor()
+        self._sync_text_bar()
         self.brush_btn.setChecked(mode == "brush")
         self.eraser_btn.setChecked(mode == "eraser")
-        self.eyedropper_btn.setChecked(mode == "eyedropper")
+        if mode in SHAPES and mode != self._last_shape:
+            self._last_shape = mode
+            self.shape_btn.setIcon(icons.build_icon(mode))
+        self.shape_btn.setChecked(mode in SHAPES)
+        if mode in CRITIQUE and mode != self._last_critique:
+            self._last_critique = mode
+            self.critique_btn.setIcon(icons.build_icon(mode))
+        self.critique_btn.setChecked(mode in CRITIQUE)
+        if mode in CRITIQUE:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        if getattr(self, "size_slider", None) is not None:
+            self._sync_size_slider()
         self.update()
 
-    def _toggle_eyedropper(self):
-        if self.mode == "eyedropper":
-            self._set_mode(self._pre_eyedropper_mode)
+    def _on_brush_button(self):
+        was_brush = self.mode == "brush"
+        self._set_mode("brush")
+        if was_brush:
+            self._show_brush_popup(self.brush_btn)
+
+    def _show_brush_popup(self, anchor):
+        if self._brush_popup is None:
+            self._brush_popup = BrushPopup(self)
+        self._brush_popup.show_below(anchor)
+
+    def _on_eraser_button(self):
+        was_eraser = self.mode == "eraser"
+        self._set_mode("eraser")
+        if was_eraser:
+            if self._eraser_popup is None:
+                from .brush_popup import EraserPopup
+                self._eraser_popup = EraserPopup(self)
+            self._eraser_popup.show_below(self.eraser_btn)
+
+    def _set_eraser_style(self, style):
+        if style not in C.ERASER_STYLES:
+            return
+        self.eraser_style = style
+        self.status_changed.emit("Soft eraser" if style == "soft" else "Hard eraser")
+        self._sync_text_bar()
+        self._show_size_preview()
+        self._save_settings()
+
+    def _set_pressure_curve(self, name):
+        if name in C.PRESSURE_CURVES:
+            self.pressure_curve = name
+            self.status_changed.emit(f"Pressure: {name}")
+            self._save_settings()
+
+    def _curved(self, pressure):
+        return max(0.0, min(1.0, pressure)) ** C.PRESSURE_CURVES.get(self.pressure_curve, 1.0)
+
+    def _preset_label(self, key):
+        return brushes.LABELS.get(key, key)
+
+    def _set_brush_preset(self, key):
+        if key not in brushes.PRESETS:
+            return
+        self.brush_preset = key
+        if self.mode != "brush":
+            self._set_mode("brush")
+        self.status_changed.emit(self._preset_label(key))
+        self._show_size_preview()
+        self._sync_text_bar()
+        self._save_settings()
+
+    def pressure_flags(self, key=None):
+        """(pressure drives size, pressure drives opacity) for a preset."""
+        key = key or self.brush_preset
+        p = brushes.PRESETS[key]
+        return self.brush_pressure.get(key, (p.size_pressure, p.opacity_pressure))
+
+    def set_brush_pressure(self, size=None, opacity=None):
+        """Turn pressure-driven size or opacity on or off for the current
+        brush (each brush remembers its own)."""
+        s, o = self.pressure_flags()
+        self.brush_pressure[self.brush_preset] = (s if size is None else bool(size),
+                                                  o if opacity is None else bool(opacity))
+        self._save_settings()
+
+    def _stroke_spec(self, eraser):
+        if eraser:
+            return brushes.spec_for(brushes.ERASERS[self.eraser_style])
+        size_p, opacity_p = self.pressure_flags()
+        return brushes.spec_for(brushes.PRESETS[self.brush_preset], size_p, opacity_p)
+
+    def _show_size_preview(self):
+        """Show the brush at its real size and softness for a moment, at
+        the last canvas position (or the center), while size or tuning
+        changes."""
+        self._size_preview_until = time.monotonic() + 0.9
+        QTimer.singleShot(950, self.update)
+        self.update()
+
+    def _on_shape_button(self):
+        # clicked fires after the checkable button toggles itself, so read
+        # the mode rather than the button state.
+        was_shape = self.mode in SHAPES
+        self._set_mode(self._last_shape)
+        if was_shape:
+            if self._shape_popup is None:
+                self._shape_popup = ShapePopup(self)
+            self._shape_popup.show_below(self.shape_btn)
+
+    def _cycle_shape(self):
+        if self.mode in SHAPES:
+            nxt = SHAPES[(SHAPES.index(self.mode) + 1) % len(SHAPES)]
         else:
-            self._pre_eyedropper_mode = self.mode
-            self._set_mode("eyedropper")
-            self.status_changed.emit("Click anywhere to sample a color")
+            nxt = self._last_shape
+        self._set_mode(nxt)
+        self.status_changed.emit(SHAPE_LABELS[nxt])
 
-    def _pick_color_at(self, global_pos):
-        point = global_pos.toPoint()
-        screen = QGuiApplication.screenAt(point) or QGuiApplication.primaryScreen()
-        if screen is None:
-            return
-        local = point - screen.geometry().topLeft()
-        pixmap = screen.grabWindow(0, local.x(), local.y(), 1, 1)
-        if pixmap.isNull():
-            return
-        color = pixmap.toImage().pixelColor(0, 0)
-        if color.isValid():
-            self._set_color(color)
-            self.status_changed.emit(f"Picked {color.name()}")
+    def _on_critique_button(self):
+        was = self.mode in CRITIQUE
+        self._set_mode(self._last_critique)
+        if was:
+            if self._critique_popup is None:
+                self._critique_popup = CritiquePopup(self)
+            self._critique_popup.show_below(self.critique_btn)
 
-    def _pick_color_and_restore_mode(self, global_pos):
-        # Shared by mousePressEvent and _handle_tablet_event. Sample the
-        # color, then if the pick came from the Eyedropper tool rather than
-        # a momentary Alt+click, go back to whatever tool was active before
-        # it.
-        self._pick_color_at(global_pos)
-        if self.mode == "eyedropper":
-            self._set_mode(self._pre_eyedropper_mode)
+    def _cycle_critique(self):
+        """K: the critique tool, then the next one."""
+        if self.mode in CRITIQUE:
+            nxt = CRITIQUE[(CRITIQUE.index(self.mode) + 1) % len(CRITIQUE)]
+        else:
+            nxt = self._last_critique
+        self._set_mode(nxt)
+        self._toast({"marker": "Numbered marker", "spotlight": "Spotlight", "callout": "Detail callout"}[nxt], 900)
+
+    def restart_numbering(self):
+        """Shift+N: the next marker is 1 again."""
+        self._set_marker_next(1)
+        self._toast("Markers restart at 1", 900)
+
+    # Critique settings: the tool's next annotation, or the selected one.
+
+    def _selected_critique(self, shape):
+        s = self.selection
+        return s if self.mode == "select" and s is not None and s.shape == shape else None
+
+    def _set_marker_next(self, value):
+        value = max(1, int(round(value)))
+        sel = self._selected_critique("marker")
+        if sel is not None:
+            self._modify_selection(lambda s: setattr(s, "text", str(value)), merge_key="marker_number")
+        else:
+            self.marker_next = value
+        self._sync_critique_widgets()
+
+    def _set_marker_style(self, style):
+        self.marker_style = style
+        if self._selected_critique("marker") is not None:
+            self._modify_selection(lambda s: setattr(s, "variant", style))
+        self._sync_critique_widgets()
+
+    def _cycle_marker_text(self):
+        order = ("auto", "light", "dark")
+        sel = self._selected_critique("marker")
+        current = sel.extra.get("text", "auto") if sel is not None else self.marker_text
+        nxt = order[(order.index(current) + 1) % 3]
+        self.marker_text = nxt
+        if sel is not None:
+            self._modify_selection(lambda s: s.extra.__setitem__("text", nxt))
+        self._sync_critique_widgets()
+
+    def _set_marker_size(self, value):
+        self.marker_size = int(value)
+        sel = self._selected_critique("marker")
+        if sel is not None:
+            side = value / self._view_scale()
+
+            def resize(s):
+                c = brush.local_rect(s).center()
+                s.points = [(QPointF(c.x() - side / 2, c.y() - side / 2), brush.SHAPE_PRESSURE),
+                            (QPointF(c.x() + side / 2, c.y() + side / 2), brush.SHAPE_PRESSURE)]
+            self._modify_selection(resize, merge_key="marker_size")
+
+    def _set_spot(self, **values):
+        """Spotlight settings. Dim is one strength for the whole
+        composition and repaints at once; shape and edge belong to each
+        region: the selected one (or the one just made with the tool) and
+        the next. Multiple decides whether a new region joins the others or
+        replaces them."""
+        names = {"shape": "spot_shape", "dim": "spot_dim", "edge": "spot_edge", "multi": "spot_multi"}
+        for name, value in values.items():
+            setattr(self, names[name], value)
+        target = self._critique_target("spotlight")
+        if target is not None and ("shape" in values or "edge" in values):
+            def apply(st):
+                if "shape" in values:
+                    st.variant = values["shape"]
+                if "edge" in values:
+                    st.extra["edge"] = values["edge"]
+            self._modify_critique(target, apply)
+        self._sync_critique_widgets()
+        self.update()
+
+    def _set_callout(self, **values):
+        """Shape, zoom, view size (longer side, on-screen px) or lines, for
+        the selected callout (or the one just made with the tool) and the
+        next one. Zoom keeps the view's size and changes the region; Size
+        keeps the zoom and changes both about their centers."""
+        target = self._critique_target("callout")
+        for name in ("shape", "mag", "lines"):
+            if name in values:
+                setattr(self, {"shape": "callout_shape", "mag": "callout_mag", "lines": "callout_lines"}[name],
+                        values[name])
+        if target is not None:
+            def apply(st):
+                if "shape" in values:
+                    st.variant = values["shape"]
+                if "lines" in values:
+                    st.extra["lines"] = values["lines"]
+                dest = QRectF(st.extra["dest"])
+                if "mag" in values:
+                    zoom = max(sel_mod.MIN_ZOOM, min(sel_mod.MAX_ZOOM, values["mag"]))
+                    st.extra["src_size"] = (dest.width() / zoom, dest.height() / zoom)
+                if "size" in values:
+                    zoom = brush.callout_zoom(st)
+                    k = (values["size"] / self._view_scale()) / max(dest.width(), dest.height())
+                    c = dest.center()
+                    w, h = dest.width() * k, dest.height() * k
+                    st.extra["dest"] = QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
+                    st.extra["src_size"] = (w / zoom, h / zoom)
+            merge = "callout_mag" if "mag" in values else "callout_size" if "size" in values else None
+            self._modify_critique(target, apply, merge)
+        self._sync_critique_widgets()
+
+    def _critique_target(self, shape):
+        """What critique settings edit: the selected annotation of that
+        kind, or with the tool active, the one it just made."""
+        sel = self._selected_critique(shape)
+        if sel is not None:
+            return sel
+        t = self._last_critique_made
+        if self.mode == shape and t is not None and t.shape == shape and self.history.contains(t):
+            return t
+        return None
+
+    def _modify_critique(self, st, fn, merge_key=None):
+        """Apply fn to a copy of committed `st` as one undo step (merged
+        while a field is scrubbed) and show it at once."""
+        if st is self.selection:
+            self._modify_selection(fn, merge_key)
+            return
+        new = st.copy()
+        fn(new)
+        self.history.replace(st, new, merge_key)
+        self._last_critique_made = new
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
+
+    def _sync_critique_widgets(self):
+        if not hasattr(self, "marker_style_btns"):
+            return
+        m = self._selected_critique("marker")
+        sp = self._selected_critique("spotlight")
+        co = self._selected_critique("callout")
+        style = m.variant if m is not None else self.marker_style
+        for name, b in self.marker_style_btns.items():
+            b.setChecked(name == style)
+        number = int(m.text) if m is not None and m.text.isdigit() else self.marker_next
+        self.marker_number.setValue(number, emit=False)
+        self.marker_number.caption = "No." if m is not None else "Next"
+        text = m.extra.get("text", "auto") if m is not None else self.marker_text
+        self.marker_text_btn.setText({"auto": "Aa", "light": "A", "dark": "A"}[text])
+        self.marker_text_btn.setStyleSheet({"auto": "", "light": "color: #ffffff;", "dark": "color: #8b8b93;"}[text])
+        self.marker_text_btn.setToolTip(f"Number color: {text} (click to change)")
+        if m is not None:
+            self.marker_size_field.setValue(round(brush.local_rect(m).height() * self._view_scale()), emit=False)
+        else:
+            self.marker_size_field.setValue(self.marker_size, emit=False)
+        sp = self._critique_target("spotlight")
+        shape = sp.variant if sp is not None else self.spot_shape
+        for name, b in self.spot_shape_btns.items():
+            b.setChecked(name == shape)
+        for multi, b in self.spot_count_btns.items():
+            b.setChecked(multi == self.spot_multi)
+        self.spot_dim_field.setValue(round(self.spot_dim * 100), emit=False)
+        self.spot_edge_btn.setChecked(sp.extra.get("edge", True) if sp is not None else self.spot_edge)
+        co = self._critique_target("callout")
+        shape = co.variant if co is not None else self.callout_shape
+        for name, b in self.callout_shape_btns.items():
+            b.setChecked(name == shape)
+        mag = brush.callout_zoom(co) if co is not None else self.callout_mag
+        self.callout_mag_field.setValue(round(mag * 100), emit=False)
+        self.callout_size_field.setEnabled(co is not None)
+        if co is not None:
+            dest = co.extra["dest"]
+            self.callout_size_field.setValue(round(max(dest.width(), dest.height()) * self._view_scale()), emit=False)
+        self.callout_lines_btn.setChecked(co.extra.get("lines", True) if co is not None else self.callout_lines)
+
+    def _callout_image(self):
+        """What callouts magnify: the image as shown (the analysis view
+        when one is on), never the annotations or the interface."""
+        if self.capture is None:
+            return None
+        if self._display_image is not None:
+            return self._display_image
+        return self.capture.image.toImage()
+
+    CALLOUT_CLICK = 0.12   # a click's region: this share of the image's shorter side
+    CALLOUT_VIEW_MAX = 0.4  # a new view's longer side: at most this share of the image's
+
+    def _finish_callout(self, st):
+        """Turn the dragged region into a callout (a click takes a default
+        square region there). The view is compact: the chosen zoom (2x to
+        start) unless that would make it larger than CALLOUT_VIEW_MAX of
+        the image, then less zoom, never under 1.25x; past that the region
+        itself is trimmed about its center."""
+        src = QRectF(st.points[0][0], st.points[-1][0]).normalized()
+        image = self.capture.image_rect()
+        if max(src.width(), src.height()) < 4.0 / self._view_scale():
+            side = min(image.width(), image.height()) * self.CALLOUT_CLICK
+            c = src.center()
+            src = QRectF(c.x() - side / 2, c.y() - side / 2, side, side)
+        cap = max(image.width(), image.height()) * self.CALLOUT_VIEW_MAX
+        longest = max(src.width(), src.height())
+        zoom = max(1.25, min(self.callout_mag, cap / longest))
+        if longest * zoom > cap:
+            k = cap / (longest * zoom)
+            c = src.center()
+            src = QRectF(c.x() - src.width() * k / 2, c.y() - src.height() * k / 2, src.width() * k, src.height() * k)
+        st.extra["src_size"] = (src.width(), src.height())
+        st.extra["dest"] = self._place_callout(src, zoom)
+        st.extra.pop("mag", None)
+        st.points = [(src.center(), brush.SHAPE_PRESSURE)]
+
+    def _place_callout(self, src, mag):
+        """The magnified view for a source region: beside it, toward the
+        side with the most room inside the canvas (the margin counts),
+        overlapping only when nothing else fits."""
+        w, h = src.width() * mag, src.height() * mag
+        area = self._doc_outer() if self.capture is not None else QRectF(self.rect())
+        gap = 16 / self._view_scale()
+        c = src.center()
+        spots = [QRectF(src.right() + gap, c.y() - h / 2, w, h), QRectF(src.left() - gap - w, c.y() - h / 2, w, h),
+                 QRectF(c.x() - w / 2, src.bottom() + gap, w, h), QRectF(c.x() - w / 2, src.top() - gap - h, w, h)]
+
+        def overflow(r):
+            inter = r.intersected(area)
+            return r.width() * r.height() - inter.width() * inter.height()
+        best = min(spots, key=overflow)
+        # Keep it on the canvas as far as it fits.
+        dx = max(area.left() - best.left(), min(0.0, area.right() - best.right()))
+        dy = max(area.top() - best.top(), min(0.0, area.bottom() - best.bottom()))
+        return best.translated(dx, dy)
+
+    def _visible_spotlights(self):
+        hidden = self._hidden_stroke
+        out = [st for st in self.history if st.shape == "spotlight" and st is not hidden]
+        for extra in (self._floating, self.current):
+            if extra is not None and extra.shape == "spotlight" and len(extra.points) >= 2:
+                out.append(extra)
+        return out
+
+    def _paint_spotlights(self, painter):
+        """The dimming around every spotlight, over the image and under the
+        annotations, in document coordinates."""
+        spots = self._visible_spotlights()
+        if not spots or self.capture is None:
+            return
+        path, strength = brush.spotlight_mask(spots, self.capture.image_rect(), self.spot_dim)
+        if path is None:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillPath(path, QColor(0, 0, 0, int(round(strength * 255))))
+        painter.restore()
+
+    def _selected_shape(self):
+        s = self.selection if self.mode == "select" else None
+        return s if s is not None and s.shape not in (None, "text") else None
+
+    def _active_size(self):
+        if self.mode == "eraser":
+            return self.eraser_size
+        shape = self._selected_shape()
+        if shape is not None:
+            return round(max(C.MIN_SIZE, min(C.MAX_SIZE, shape.size * self._view_scale())), 2)
+        return self.brush_size
+
+    def _sync_size_slider(self):
+        value = self._active_size()
+        for widget, v in ((self.size_slider, brushes.size_to_slider(value)), (self.size_value_label, value)):
+            widget.blockSignals(True)
+            widget.setValue(v)
+            widget.blockSignals(False)
+
+    def _active_opacity(self):
+        if self.mode == "eraser":
+            return self.eraser_opacity
+        if self.mode == "select" and self.selection is not None:
+            return self.selection.opacity
+        return self.opacity
+
+    def _sync_opacity_slider(self):
+        percent = int(round(self._active_opacity() * 100))
+        for widget in (self.opacity_slider, self.opacity_value_label):
+            widget.blockSignals(True)
+            widget.setValue(percent)
+            widget.blockSignals(False)
+
+    def _sync_color_swatch(self):
+        color = self.selection.color if (self.mode == "select" and self.selection is not None) else self.color
+        self.color_btn.setIcon(swatch_icon(color, 22))
 
     def _set_size(self, value):
-        value = max(C.MIN_SIZE, min(C.MAX_SIZE, int(round(value))))
-        self.brush_size = value
-        self.size_slider.blockSignals(True)
-        self.size_slider.setValue(value)
-        self.size_slider.blockSignals(False)
-        self.size_value_label.setText(f"{value}px")
+        value = round(max(C.MIN_SIZE, min(C.MAX_SIZE, float(value))), 2)
+        if self.mode == "eraser":
+            self.eraser_size = value
+        else:
+            self.brush_size = value
+        if self.mode in ("brush", "eraser"):
+            self._show_size_preview()
+        if self.selection is not None and self.selection.shape != "text":
+            size = value / self._view_scale()
+            self._modify_selection(lambda s: setattr(s, "size", size), merge_key="size")
+        self._sync_size_slider()
         self._save_settings()
 
     def _on_size_slider_changed(self, v):
-        self._set_size(v)
+        self._set_size(brushes.slider_to_size(v))
 
     def change_size(self, delta):
-        self._set_size(self.brush_size + delta)
+        self._set_size(brushes.step_size(self._active_size(), delta))
 
     def _set_opacity(self, percent):
         percent = max(5, min(100, int(round(percent))))
+        if self.mode == "eraser":
+            self.eraser_opacity = percent / 100.0
+            self._sync_opacity_slider()
+            self._save_settings()
+            return
         self.opacity = percent / 100.0
-        self.opacity_slider.blockSignals(True)
-        self.opacity_slider.setValue(percent)
-        self.opacity_slider.blockSignals(False)
-        self.opacity_value_label.setText(f"{percent}%")
+        self._sync_opacity_slider()
+        if self._text_edit is not None:
+            self._text_edit.opacity = self.opacity
+            self.setFocus()
+            self.update()
+        elif self.selection is not None:
+            opacity = self.opacity
+            self._modify_selection(lambda s: setattr(s, "opacity", opacity), merge_key="opacity")
+            self._sync_opacity_slider()
         self._save_settings()
 
     def _on_opacity_slider_changed(self, v):
@@ -809,11 +2816,37 @@ class Overlay(QWidget):
     def _on_smoothing_slider_changed(self, v):
         self._set_smoothing(v)
 
-    def _set_color(self, color):
+    def _set_color(self, color, remember=True):
         self.color = QColor(color)
-        self.color_btn.setIcon(icons.build_color_swatch_icon(self.color.name()))
+        if remember:
+            self._remember_color(self.color)
+        self._sync_color_swatch()
+        if hasattr(self, "preset_btn"):
+            self._update_preset_chip()
+        if self._text_edit is not None:
+            self._text_edit.color = QColor(self.color)
+            self.setFocus()
+        elif self.selection is not None:
+            color = QColor(self.color)
+            self._modify_selection(lambda s: setattr(s, "color", QColor(color)), merge_key="color")
         self._save_settings()
         self.update()
+
+    def _remember_color(self, color):
+        name = QColor(color).name()
+        recent = [c for c in self.recent_colors if c != name]
+        self.recent_colors = [name] + recent[:C.RECENT_COLORS - 1]
+
+    def add_favorite_color(self, color):
+        name = QColor(color).name()
+        if name not in self.favorite_colors:
+            self.favorite_colors = (self.favorite_colors + [name])[-C.FAVORITE_COLORS:]
+            self._save_settings()
+
+    def remove_favorite_color(self, color):
+        name = QColor(color).name()
+        self.favorite_colors = [c for c in self.favorite_colors if c != name]
+        self._save_settings()
 
     def pick_color(self):
         c = QColorDialog.getColor(self.color, self, "Brush Color")
@@ -835,8 +2868,7 @@ class Overlay(QWidget):
 
     def _set_backdrop(self, value):
         self.backdrop = value
-        self.backdrop_btn.setIcon(self._backdrop_icon(value))
-        self.backdrop_btn.setToolTip(f"Backdrop: {self._BACKDROP_LABEL[value]} (click to cycle)")
+        self._sync_canvas_strip()
         self._save_settings()
         # The backdrop is its own layer, painted underneath the canvas on
         # every paintEvent (see _paint_backdrop), so this only needs a
@@ -850,17 +2882,13 @@ class Overlay(QWidget):
     def _set_backdrop_opacity(self, percent):
         percent = max(10, min(100, int(round(percent))))
         self.backdrop_opacity = percent / 100.0
-        self.backdrop_opacity_slider.blockSignals(True)
-        self.backdrop_opacity_slider.setValue(percent)
-        self.backdrop_opacity_slider.blockSignals(False)
-        self.backdrop_opacity_value_label.setText(f"{percent}%")
+        strip = getattr(self, "canvas_strip", None)
+        if strip is not None:
+            strip.sync()
         self._save_settings()
         # Still debounced. The backdrop covers the whole virtual desktop, so
         # a full-window repaint per slider tick is more than needed.
         self._backdrop_rebuild_timer.start(60)
-
-    def _on_backdrop_opacity_slider_changed(self, v):
-        self._set_backdrop_opacity(v)
 
     def _apply_debounced_backdrop_rebuild(self):
         self.update()
@@ -877,21 +2905,20 @@ class Overlay(QWidget):
         image plus margin in document coordinates (a QRectF)."""
         if self.capture is not None:
             return self._doc_outer()
-        margin = self.margin_size if self.margin_enabled else 0
-        return region_mod.outer_rect(self.region, margin, self.rect())
+        return region_mod.outer_rect(self.region, self._margin_px(), self.rect())
 
     def _refresh_region_button(self):
+        """"Full monitor" in More: only while there is a capture or region
+        to leave."""
         if self.capture is not None:
             s = self.capture.size()
-            self.region_btn.setChecked(True)
-            self.region_btn.setToolTip(f"Capture: {round(s.width())} x {round(s.height())} (R to capture again)")
-        elif self.region is None:
-            self.region_btn.setChecked(False)
-            self.region_btn.setToolTip("Drawing region: full monitor (R to capture an area)")
+            tip = f"Close the {round(s.width())} x {round(s.height())} capture and draw on the whole monitor"
+        elif self.region is not None:
+            tip = f"Drop the {self.region.width()} x {self.region.height()} region and draw on the whole monitor"
         else:
-            self.region_btn.setChecked(True)
-            self.region_btn.setToolTip(
-                f"Drawing region: {self.region.width()} x {self.region.height()} (R to capture an area)")
+            tip = "Already drawing on the whole monitor (R captures an area)"
+        self.region_btn.setEnabled(self.capture is not None or self.region is not None)
+        self.region_btn.setToolTip(tip)
 
     def set_region(self, rect):
         if self.current is not None:
@@ -905,22 +2932,180 @@ class Overlay(QWidget):
         if changed:
             logger.info("Drawing region %s", "full monitor" if rect is None else
                         f"{rect.x()},{rect.y()} {rect.width()}x{rect.height()} on {self._anchor_screen().name()}")
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         self.update()
 
     def begin_region_selection(self):
+        self._commit_text()
         if self.pass_through or self._grabbing or self._selecting:
             return
         if self.current is not None:
             self._end_stroke()
-        # Selecting again replaces the capture, like a new snip.
+        # Selecting again replaces the capture, like a new snip, once the new
+        # area is actually captured. Until then the old capture and its
+        # history are kept aside, so Esc can return to them.
         if self.capture is not None:
-            self.end_capture()
+            self._stash_session()
         self._selecting = True
         self._selection_anchor = None
         self._selection_point = None
+        self._sync_canvas_strip()
         self.setCursor(Qt.CursorShape.CrossCursor)
-        self.status_changed.emit("Drag to capture an area. Click to draw on the full monitor, Esc to hide")
+        self.status_changed.emit("Drag to capture an area. Click to draw on the full monitor, Esc to go back")
+
+    def capture_full_monitor(self):
+        """Shift+R: capture the whole monitor at once, no selection drag.
+        Like a new area, it replaces the current capture once the grab
+        succeeds."""
+        self._commit_text()
+        if self.pass_through or self._grabbing:
+            return
+        if self._selecting:
+            self._cancel_selection_state()
+        if self.current is not None:
+            self._end_stroke()
+        if self.capture is not None:
+            self._stash_session()
+        self._start_capture(QRect(self.rect()))
+
+    def toggle_margin(self):
+        """M: margin on or off. Its widths, color and opacity stay as set."""
+        if self.capture is None and self.region is None:
+            self._toast("Capture an area first (R or Shift+R)")
+            return
+        self.set_margin_enabled(not self.margin_enabled)
+        self._toast("Margin on" if self.margin_enabled else "Margin off", 900)
+
+    def cycle_backdrop(self):
+        """Shift+B: backdrop Off, White, Black. Its strength stays as set."""
+        self._cycle_backdrop()
+        self._toast(f"Backdrop: {self._BACKDROP_LABEL[self.backdrop]}", 900)
+
+    # -- image analysis -------------------------------------------------------
+    #
+    # Original, grayscale, value groups or saturation, with squint blur,
+    # exposure and contrast, all on a copy of the image (analysis.py).
+    # Annotations sit on their own layer and never change. Mirroring flips
+    # the whole view, so annotations, guides and callouts stay on the
+    # features they mark. Exports show the original unless "Include in
+    # export" is on.
+
+    def set_analysis(self, **values):
+        """Change analysis settings (mode, steps, blur, exposure, contrast,
+        flip_h, flip_v, include_in_export) and refresh the view."""
+        a = self.analysis
+        for name, value in values.items():
+            setattr(a, name, value)
+        if self.capture is not None and ("flip_h" in values or "flip_v" in values):
+            # The image stays where it is on screen; only its content (and
+            # the margin and annotations) mirror around its center.
+            image_view = self.capture.transform().mapRect(self.capture.image_rect())
+            self.capture.flip_h, self.capture.flip_v = a.flip_h, a.flip_v
+            moved = self.capture.transform().mapRect(self.capture.image_rect())
+            self.capture.offset += image_view.topLeft() - moved.topLeft()
+            if not self.canvas_strip.isHidden():
+                self._place_canvas_strip()
+        if set(values) & {"blur", "exposure", "contrast"} and not set(values) & {"mode", "steps"}:
+            # Scrubbed: recompute once the drag pauses, so a big capture
+            # stays smooth to scrub.
+            self._analysis_timer.start(30)
+        else:
+            self._analysis_timer.stop()
+            self._refresh_analysis()
+        self._sync_canvas_strip()
+        self.update()
+
+    def reset_analysis(self):
+        include = self.analysis.include_in_export
+        self.set_analysis(mode="original", steps=5, blur=0.0, exposure=0.0, contrast=0.0, flip_h=False,
+                          flip_v=False, include_in_export=include)
+
+    def toggle_grayscale(self):
+        """Shift+G: grayscale on or off (from any analysis mode)."""
+        if self.capture is None:
+            self._toast("Capture an area first (R or Shift+R)")
+            return
+        mode = "original" if self.analysis.mode == "grayscale" else "grayscale"
+        self.set_analysis(mode=mode)
+        self._toast(analysis.MODE_LABELS[mode], 900)
+
+    def toggle_mirror(self):
+        """Shift+H: mirror the view left to right."""
+        if self.capture is None:
+            self._toast("Capture an area first (R or Shift+R)")
+            return
+        self.set_analysis(flip_h=not self.analysis.flip_h)
+        self._toast("Mirrored" if self.analysis.flip_h else "Not mirrored", 900)
+
+    def set_compare_original(self, held):
+        """Hold O (or the HUD's compare button): the original image, for a
+        before/after look at the analysis view."""
+        if held != self._compare_original:
+            self._compare_original = held
+            self.update()
+
+    def _refresh_analysis(self):
+        cap = self.capture
+        if cap is None:
+            self._display_image = None
+            brush.set_callout_source(None)
+            return
+        key = (id(cap), self.analysis.key())
+        if key == self._display_key:
+            return
+        self._display_key = key
+        if self.analysis.is_identity():
+            self._display_image = None
+        else:
+            self._display_image = analysis.apply(cap.image, self.analysis)
+        self._view_image_cache = (None, None)
+        brush.set_callout_source(self._callout_image())
+        if any(st.shape == "callout" for st in self.history):
+            self._rebuild_canvas()
+        self.update()
+
+    def _view_image(self):
+        """The image as drawn on screen: processed (unless comparing) and
+        mirrored with the view."""
+        cap = self.capture
+        base = cap.image if (self._compare_original or self._display_image is None) else self._display_image
+        if not (cap.flip_h or cap.flip_v):
+            return base
+        key = (id(base), cap.flip_h, cap.flip_v)
+        cached_key, cached = self._view_image_cache
+        if cached_key != key:
+            cached = analysis.mirrored(base, cap.flip_h, cap.flip_v)
+            self._view_image_cache = (key, cached)
+        return cached
+
+    # -- composition guides -------------------------------------------------
+
+    def set_guide(self, kind, on):
+        kinds = set(self.guides.kinds)
+        (kinds.add if on else kinds.discard)(kind)
+        self.set_guides(kinds=kinds, visible=True)
+
+    def set_guides(self, **values):
+        for name, value in values.items():
+            setattr(self.guides, name, value)
+        self._sync_canvas_strip()
+        self.update()
+
+    def toggle_guides(self):
+        """G: guides on and off (the rule of thirds the first time)."""
+        if self.capture is None:
+            self._toast("Capture an area first (R or Shift+R)")
+            return
+        if not self.guides.kinds:
+            self.set_guides(kinds={"thirds"}, visible=True)
+        else:
+            self.set_guides(visible=not self.guides.visible)
+        self._toast("Guides on" if self.guides.shown() else "Guides off", 900)
+
+    def _show_guides_color_popup(self, anchor):
+        if self._guides_color_popup is None:
+            self._guides_color_popup = ColorPopup(self, target="guides")
+        self._guides_color_popup.show_below(anchor)
 
     def _finish_region_selection(self, end_pos):
         anchor = self._selection_anchor
@@ -931,13 +3116,15 @@ class Overlay(QWidget):
         if region_mod.is_usable(rect):
             self._start_capture(rect)
         else:
+            self._stashed_session = None  # a deliberate click: full-monitor drawing
             self.set_region(None)
             self.status_changed.emit("Drawing on the full monitor. R to capture an area")
 
     # -- centered capture ---------------------------------------------------
 
     def _margin_px(self):
-        return self.margin_size if self.margin_enabled else 0
+        """(top, right, bottom, left), all 0 with the margin off."""
+        return tuple(self.margins) if self.margin_enabled else (0, 0, 0, 0)
 
     def _doc_outer(self):
         return self.capture.outer_rect(self._margin_px())
@@ -958,10 +3145,22 @@ class Overlay(QWidget):
         only if it doesn't fit. The image keeps its own resolution."""
         if getattr(self, "capture", None) is None:
             return
-        scale, offset = capture_mod.fit(self._doc_outer(), QRectF(self.rect()),
-                                        max(1.0, float(self.devicePixelRatioF())))
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        full = QRectF(self.rect())
+        scale, offset = capture_mod.fit(self.capture.flip_rect(self._doc_outer()), full, dpr)
+        # Leave room above for the toolbar and below for the canvas strip,
+        # unless that would shrink the capture: image pixels 1:1 matter
+        # more than the chrome sitting off the margin.
+        top, bottom = self._chrome_reserve()
+        if top or bottom:
+            r_scale, r_offset = capture_mod.fit(self.capture.flip_rect(self._doc_outer()),
+                                                full.adjusted(0, top, 0, -bottom), dpr)
+            if r_scale >= scale - 1e-9:
+                scale, offset = r_scale, r_offset
         self.capture.scale = scale
         self.capture.offset = offset
+        if getattr(self, "canvas_strip", None) is not None and not self.canvas_strip.isHidden():
+            self._place_canvas_strip()
         self.update()
 
     def _start_capture(self, rect):
@@ -970,6 +3169,7 @@ class Overlay(QWidget):
         panel_vis = not self.panel.isHidden()  # its own flag; see #25
         self._grabbing = True
         self.panel.hide()
+        self.canvas_strip.hide()
         self.toast_label.hide()
         self.hover_tip.hide()
         self.cursor_pos = None
@@ -998,6 +3198,7 @@ class Overlay(QWidget):
             if panel_vis and not self.pass_through:
                 self.panel.show()
             self.update()
+            self.claim_foreground("new capture")
         if grab is None or grab.isNull():
             self.begin_region_selection()
             # After the selection prompt, so it isn't replaced by it.
@@ -1005,33 +3206,74 @@ class Overlay(QWidget):
             return
         self._enter_capture(capture_mod.Capture(grab, rect))
 
+    def _stash_session(self):
+        self._cancel_text()
+        if self.current is not None:
+            self._end_stroke()
+        self._set_selection(None)
+        self._stashed_session = (self.capture, self.history)
+        self.history = History(C.MAX_STROKE_HISTORY)
+        self.capture = None
+        self._live_layer = None
+        self._panning = None
+        self.cursor_pos = None
+        self.lazy_pos = None
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self._refresh_region_button()
+        self._sync_canvas_strip()
+        self.update()
+
+    def _restore_stashed_session(self):
+        """Back to the capture and history that were set aside when a new
+        selection started. Returns True if there was one."""
+        if self._stashed_session is None:
+            return False
+        self.capture, self.history = self._stashed_session
+        self._stashed_session = None
+        self.region = None
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self._refresh_region_button()
+        self._sync_canvas_strip()
+        self.update()
+        return True
+
     def _enter_capture(self, cap):
+        self._stashed_session = None
         if self.current is not None:
             self._end_stroke()
         self.region = None
         self.capture = cap
+        cap.flip_h, cap.flip_v = self.analysis.flip_h, self.analysis.flip_v
+        self._display_key = None
+        self._refresh_analysis()
+        self._panel_moved_in_capture = False
         self.history.clear()
         self.current = None
         self.cursor_pos = None  # window coordinates until the next move
         self.lazy_pos = None
         self._fit_capture()
+        self._place_chrome()  # dock the toolbar above the new canvas
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self._refresh_region_button()
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         self.update()
         s = cap.size()
         logger.info("Captured %dx%d at %gx from %s", round(s.width()), round(s.height()), cap.dpr,
                     f"{cap.source_rect.x()},{cap.source_rect.y()}")
-        self.status_changed.emit("Space+drag moves it. F9 saves, Esc captures again")
+        self.status_changed.emit("Space+drag moves it. F9 saves, R captures again, Esc hides")
 
     def end_capture(self):
         """Discard the capture and its strokes."""
+        self._cancel_text()
         if self.capture is None:
             return
         self.current = None
         self._live_layer = None
         self._panning = None
+        brush.set_callout_source(None)
         # In the capture's coordinates; meaningless once it's gone.
         self.cursor_pos = None
         self.lazy_pos = None
@@ -1040,7 +3282,7 @@ class Overlay(QWidget):
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self._refresh_region_button()
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         self.update()
 
     def capture_export(self):
@@ -1048,8 +3290,40 @@ class Overlay(QWidget):
         # The backdrop as set, also during pass-through (which only hides
         # it on screen).
         backdrop = self._backdrop_fill(ignore_pass_through=True)
-        return capture_mod.compose_export(self.capture, self._canvas, self._canvas_origin,
-                                          self._margin_px(), margin_fill, backdrop)
+        # The analysis view goes into the export only when asked for: the
+        # processed image and the mirroring, exactly as on screen.
+        shown = self.analysis.include_in_export and self.analysis.is_active()
+        canvas = self._canvas
+        if not shown and self._display_image is not None and any(st.shape == "callout" for st in self.history):
+            # Callouts show the analysis view on screen; an export of the
+            # original magnifies the original.
+            brush.set_callout_source(self.capture.image.toImage())
+            try:
+                canvas = self._build_canvas()
+            finally:
+                brush.set_callout_source(self._callout_image())
+        spots = [st for st in self.history if st.shape == "spotlight"]
+        dim = brush.spotlight_mask(spots, self.capture.image_rect(), self.spot_dim)
+        out = capture_mod.compose_export(self.capture, canvas, self._canvas_origin, self._margin_px(),
+                                         margin_fill, backdrop,
+                                         source_image=self._display_image if shown else None, dim=dim)
+        if self.guides.include_in_export and self.guides.shown():
+            # The image's own top-left in the export (margins in whole
+            # image pixels, as compose_export placed them).
+            top, _r, _b, left = (self.capture.margin_px(self._margin_px()) if self.margin_enabled else (0, 0, 0, 0))
+            painter = QPainter(out)
+            try:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                painter.translate(left / self.capture.dpr, top / self.capture.dpr)
+                guides_mod.paint(painter, self.capture.image_rect(), self.guides, self.guides.thickness,
+                                 cosmetic=False)
+            finally:
+                painter.end()
+        if shown and (self.analysis.flip_h or self.analysis.flip_v):
+            dpr = out.devicePixelRatio()
+            out = QPixmap.fromImage(analysis.mirrored(out.toImage(), self.analysis.flip_h, self.analysis.flip_v))
+            out.setDevicePixelRatio(dpr)
+        return out
 
     def _stop_panning(self):
         """Forget Space and any drag in progress. Called when the key or
@@ -1062,6 +3336,7 @@ class Overlay(QWidget):
             self.unsetCursor()
 
     def focusOutEvent(self, event):
+        self.focusOutEvent_reset_temporary()
         # Space released after Alt+Tab never reaches us; without this every
         # click would keep panning.
         if self._space_held or self._panning is not None:
@@ -1084,6 +3359,8 @@ class Overlay(QWidget):
             dpr = max(1.0, float(self.devicePixelRatioF()))
             self.capture.offset = QPointF(capture_mod.snap(offset.x() + pos.x() - start.x(), dpr),
                                           capture_mod.snap(offset.y() + pos.y() - start.y(), dpr))
+            if not self.canvas_strip.isHidden():
+                self._place_canvas_strip()
             self.update()
         elif kind == "release":
             self._panning = None
@@ -1096,6 +3373,26 @@ class Overlay(QWidget):
         return self.capture is not None and (self._space_held or self._panning is not None)
 
     def keyPressEvent(self, event):
+        if self._text_edit is not None:
+            self._text_key(event)
+            return
+        if (self.selection is not None and self._drag is None and event.key() in
+                (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down)):
+            self._nudge(event.key(), bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Shift:
+            self._shift_changed()
+        if event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat():
+            self._shift_changed()
+        if event.key() == Qt.Key.Key_H and not event.modifiers() and not event.isAutoRepeat():
+            self._set_peek(True)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_O and not event.modifiers() and not event.isAutoRepeat():
+            self.set_compare_original(True)
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Space:
             if not event.isAutoRepeat() and self.capture is not None and not self._selecting:
                 self._space_held = True
@@ -1105,7 +3402,26 @@ class Overlay(QWidget):
             return
         super().keyPressEvent(event)
 
+    def _shift_changed(self):
+        """Shift or Alt went down or up: re-apply or drop the constraint on a shape
+        being drawn or a handle being dragged, without waiting for a move."""
+        if self.current is not None and self.current.shape is not None:
+            self._update_shape_end()
+        drag = self._drag
+        if drag is not None and drag["kind"] in ("resize", "rotate") and drag["moved"] and "pos" in drag:
+            self._annotation_move(drag["pos"])
+
     def keyReleaseEvent(self, event):
+        if event.key() == Qt.Key.Key_Shift:
+            self._shift_changed()
+        if event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat():
+            self._shift_changed()
+        if event.key() == Qt.Key.Key_O and not event.isAutoRepeat():
+            self.set_compare_original(False)
+        if event.key() == Qt.Key.Key_H and not event.isAutoRepeat():
+            self._set_peek(False)
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Space:
             if not event.isAutoRepeat():
                 self._space_held = False
@@ -1119,22 +3435,186 @@ class Overlay(QWidget):
         self._selecting = False
         self._selection_anchor = None
         self._selection_point = None
+        self._sync_canvas_strip()
         self.unsetCursor()
         self.update()
 
+    # -- canvas view: zoom, frame, actual pixels -----------------------------
+    #
+    # Only the view changes (capture.scale and offset). Strokes stay in the
+    # image's own coordinates and the canvas stays at the image's pixel
+    # density, so exports are full resolution at any zoom.
+
+    ZOOM_MIN, ZOOM_MAX = 0.05, 16.0
+
+    def _zoom_anchor(self):
+        p = self.mapFromGlobal(QCursor.pos())
+        return QPointF(p) if self.rect().contains(p) else QPointF(self.width() / 2, self.height() / 2)
+
+    def zoom_percent(self):
+        """Zoom relative to actual pixels (one image pixel per screen pixel)."""
+        if self.capture is None:
+            return 100.0
+        return self.capture.scale * self._window_dpr() / max(1e-6, self.capture.dpr) * 100.0
+
+    def zoom_at(self, view_pos, factor):
+        cap = self.capture
+        if cap is None or self._grabbing or self._capturing:
+            return
+        doc = cap.to_doc(view_pos)
+        scale = max(self.ZOOM_MIN, min(self.ZOOM_MAX, cap.scale * factor))
+        self._set_view(scale, cap.offset_for(view_pos, doc, scale))
+
+    def zoom_by(self, factor):
+        self.zoom_at(self._zoom_anchor(), factor)
+
+    def _set_view(self, scale, offset):
+        cap = self.capture
+        if cap is None:
+            return
+        cap.scale = scale
+        cap.offset = offset
+        self._toast(f"{self.zoom_percent():.0f}%", 700)
+        if not self.canvas_strip.isHidden():
+            self._place_canvas_strip()
+        self.update()
+
+    def frame_capture(self):
+        """Ctrl+0: the whole capture centered on the monitor."""
+        if self.capture is None:
+            return
+        self._fit_capture()
+        self._place_chrome()
+        self._toast(f"Fit: {self.zoom_percent():.0f}%", 700)
+
+    def actual_pixels(self):
+        """Ctrl+1: one image pixel per screen pixel, around the cursor."""
+        cap = self.capture
+        if cap is None:
+            return
+        anchor = self._zoom_anchor()
+        doc = cap.to_doc(anchor)
+        scale = cap.dpr / self._window_dpr()
+        d = self._window_dpr()
+        offset = cap.offset_for(anchor, doc, scale)
+        self._set_view(scale, QPointF(capture_mod.snap(offset.x(), d), capture_mod.snap(offset.y(), d)))
+
+    def wheelEvent(self, event):
+        # Wheel zooms around the cursor, on a capture (a live screen can't
+        # be zoomed). Trackpad pixel deltas zoom smoothly.
+        pos = self._overlay_pos(event)
+        if self.capture is None or self.pass_through or self._point_over_ui(pos):
+            event.ignore()
+            return
+        dy = event.angleDelta().y()
+        if dy:
+            self.zoom_at(pos, 1.25 ** (dy / 120.0))
+        event.accept()
+
+    # -- on-canvas size and opacity (Alt+right-drag), like Photoshop ------------
+
+    def _adjust_input(self, kind, view_pos):
+        if kind == "press":
+            if self.mode not in ("brush", "eraser") and self.mode not in SHAPES:
+                return
+            self._adjust = {"anchor": QPointF(view_pos), "size": self._active_size(),
+                            "opacity": self._active_opacity()}
+            self._move_cursor(self._to_doc(view_pos))
+            self.setCursor(Qt.CursorShape.BlankCursor)
+            self._show_size_preview()
+        elif kind == "move" and self._adjust is not None:
+            a = self._adjust
+            dx = view_pos.x() - a["anchor"].x()
+            dy = view_pos.y() - a["anchor"].y()
+            # Sideways: size, by ratio (100 px doubles it). Up: more opaque.
+            self._set_size(a["size"] * 2 ** (dx / 100.0))
+            self._set_opacity(a["opacity"] * 100 - dy / 2.0)
+            self._show_size_preview()
+        elif kind == "release":
+            self._adjust = None
+            self.unsetCursor()
+            self._size_preview_until = 0.0
+            self.update()
+
+    def _paint_adjust_hud(self, painter):
+        a = self._adjust
+        painter.save()
+        text = f"{brushes.format_size(self._active_size())}   {int(round(self._active_opacity() * 100))}%"
+        f = QFont("Segoe UI")
+        f.setPixelSize(12)
+        painter.setFont(f)
+        fm = QFontMetricsF(f)
+        w = fm.horizontalAdvance(text) + 16
+        r = QRectF(a["anchor"].x() - w / 2, a["anchor"].y() + self._ring_diameter() / 2 + 10, w, 22)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(20, 20, 23, 225))
+        painter.drawRoundedRect(r, 6, 6)
+        painter.setPen(QColor(C.TEXT))
+        painter.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
+
+    # -- temporary tools ------------------------------------------------------------
+
+    def _set_peek(self, held):
+        """Hold H to see the artwork without annotations (before/after).
+        View only: nothing changes and exports are unaffected."""
+        if held == self._peek:
+            return
+        self._peek = held
+        if held:
+            self._toast("Annotations hidden while H is held", 60000)
+        else:
+            self.toast_label.hide()
+        self.update()
+
+    def focusOutEvent_reset_temporary(self):
+        self._set_peek(False)
+        self.set_compare_original(False)
+        if self._adjust is not None:
+            self._adjust_input("release", QPointF())
+
     def _escape(self):
-        # With a capture, Esc discards it and goes straight back to
-        # selecting a new area. Otherwise (selecting, or drawing on the
-        # full monitor) it hides the overlay.
+        """Esc backs out of whatever is in progress, one thing at a time,
+        and otherwise hides to the tray. It never discards a capture or
+        switches to full-monitor drawing; those take a deliberate action.
+        (Text editing handles its own Esc: cancel the edit.)"""
         if self._grabbing:
             return
-        if self.capture is not None:
-            self.end_capture()
-            self.begin_region_selection()
+        if close_panels():
+            return  # an open panel (brush picker, menu, colors) closes first
+        if self._adjust is not None:
+            self._adjust_input("release", QPointF())
+            return
+        if self._margin_drag is not None:
+            self._margin_input("cancel", QPointF())
+            return
+        if self._drag is not None:
+            self._cancel_manipulation()
+            return
+        if self.current is not None and self.current.shape is not None:
+            self.current = None
+            self._live_layer = None
+            self._shape_raw_end = None
+            self.update()
+            return
+        if self.selection is not None:
+            self._set_selection(None)
             return
         if self._selecting:
             self._cancel_selection_state()
+            self._restore_stashed_session()
         self.dismiss()
+
+    def _cancel_manipulation(self):
+        """Put a moved, resized or rotated annotation back where it was."""
+        self._drag = None
+        self._sync_angle_field(self.selection)
+        self._floating = None
+        self._text_dragging = False
+        if self._hidden_stroke is not None:
+            self._hidden_stroke = None
+            self._rebuild_canvas()
+        self.update()
 
     def _selection_input(self, kind, pos):
         """Mouse or pen input while selecting an area. kind: press, move,
@@ -1171,16 +3651,44 @@ class Overlay(QWidget):
     # made them look broken (#13).
 
     def set_margin_size(self, value):
+        """Every side to one width."""
         before = self.drawable_rect()
         self.margin_size = max(C.MARGIN_MIN_SIZE, min(C.MARGIN_MAX_SIZE, int(round(value))))
         self.margin_enabled = True
         self._region_settings_changed(before)
 
-    def set_margin_color(self, name):
+    def set_margin_side(self, side, value):
+        """One side (top, right, bottom or left); all of them while
+        linked."""
+        if self.margin_linked:
+            self.set_margin_size(value)
+            return
         before = self.drawable_rect()
-        self.margin_color = name if name in region_mod.MARGIN_COLORS else C.DEFAULT_MARGIN_COLOR
+        i = C.MARGIN_SIDES.index(side)
+        self.margins[i] = max(C.MARGIN_SIDE_MIN, min(C.MARGIN_MAX_SIZE, int(round(value))))
         self.margin_enabled = True
         self._region_settings_changed(before)
+
+    def set_margin_linked(self, linked):
+        """Linking evens the sides out to the widest, so nothing written in
+        the margin is cut off."""
+        before = self.drawable_rect()
+        self.margin_linked = bool(linked)
+        if self.margin_linked:
+            self.margins = [max(C.MARGIN_MIN_SIZE, max(self.margins))] * 4
+        self._region_settings_changed(before)
+
+    def set_margin_color(self, name):
+        before = self.drawable_rect()
+        color = QColor(name)
+        self.margin_color = color.name() if color.isValid() else C.DEFAULT_MARGIN_COLOR
+        self.margin_enabled = True
+        self._region_settings_changed(before)
+
+    def _show_margin_color_popup(self, anchor):
+        if self._margin_color_popup is None:
+            self._margin_color_popup = ColorPopup(self, target="margin")
+        self._margin_color_popup.show_below(anchor)
 
     def set_margin_opacity(self, value):
         before = self.drawable_rect()
@@ -1190,31 +3698,24 @@ class Overlay(QWidget):
 
     def _region_settings_changed(self, before):
         self._save_settings()
-        self._sync_region_popup()
+        self._sync_canvas_strip()
         # Repaint the old and new margin area now. A restarting debounce
         # timer here meant no redraw at all while a slider was being
         # dragged (#13); Qt already merges update() calls into one paint
         # per event-loop pass. Fills and the clip only; the canvas is
         # untouched.
         if self.capture is not None:
-            # Thickness changes the canvas extent: rebuild it and recenter.
-            # Color and opacity are fills only.
+            # Thickness changes the canvas extent: rebuild the stroke layer
+            # for it. The image stays where it is, as when dragging an edge
+            # handle (Ctrl+0 fits the whole canvas again). Color and opacity
+            # are fills only.
             if before != self._doc_outer():
                 self._rebuild_canvas()
-                self._fit_capture()
+                self._place_chrome()  # the toolbar stays docked above the new edge
             self.update()
         elif self.region is not None:
             self.update(before.united(self.drawable_rect()).adjusted(-2, -2, 2, 2))
 
-    def _sync_region_popup(self):
-        if self._region_popup is not None and self._region_popup.isVisible():
-            self._region_popup.sync()
-
-    def _show_region_popup(self):
-        self._refresh_region_button()
-        if self._region_popup is None:
-            self._region_popup = RegionPopup(self)
-        self._region_popup.show_below(self.region_btn)
 
     # -- window / mode actions ---------------------------------------------
 
@@ -1225,9 +3726,11 @@ class Overlay(QWidget):
         if self._tray_available:
             shows = f"{hotkey_text} or the tray icon" if hotkey_text else "the tray icon"
             self.exit_btn.setIcon(icons.build_icon("hide"))
+            self.exit_btn.setText("Hide to tray")
             self.exit_btn.setToolTip(f"Hide (Esc). {shows} shows it again")
         else:
             self.exit_btn.setIcon(icons.build_icon("exit"))
+            self.exit_btn.setText("Exit")
             self.exit_btn.setToolTip("Exit (Esc)")
 
     def dismiss(self):
@@ -1243,6 +3746,8 @@ class Overlay(QWidget):
         """Hide everything this window shows, keeping all state: strokes,
         undo history, region, margin, backdrop and pass-through all come
         back as they were. Nothing repaints or polls while hidden."""
+        close_panels()
+        self._commit_text()
         if not self.isVisible():
             return
         if self._selecting:
@@ -1251,7 +3756,9 @@ class Overlay(QWidget):
             self._end_stroke()
         self._panning = None
         self._space_held = False
-        for popup in (self._region_popup, self._color_popup):
+        for popup in (self._color_popup, self._margin_color_popup, self.canvas_strip.dims_popup,
+                      self.canvas_strip.backdrop_menu, self.canvas_strip.analysis_panel.popup,
+                      self.canvas_strip.guides_panel.popup, self._guides_color_popup):
             if popup is not None and popup.isVisible():
                 popup.close()
         self._pass_through_badge.hide()
@@ -1267,10 +3774,31 @@ class Overlay(QWidget):
         QTimer.singleShot(0, native_windows.trim_working_set)
         logger.info("Overlay hidden")
 
+    def claim_foreground(self, reason):
+        """Become the foreground window, and log whether that worked. Tablet
+        drivers choose Windows Ink (pressure) or mouse emulation from the
+        foreground application's settings, so until the overlay is
+        foreground a pen can reach it as a plain mouse: the first strokes
+        after showing it came without pressure until a click activated it."""
+        if not self.isVisible() or self.pass_through:
+            return False
+        self._strokes_to_log = 5
+        if QGuiApplication.platformName() != "windows":
+            return False  # offscreen tests: no real window to bring forward
+        ok = native_windows.claim_foreground(int(self.winId()))
+        if ok:
+            logger.info("Foreground: overlay (%s)", reason)
+        else:
+            _hwnd, _pid, name = native_windows.foreground_info()
+            logger.warning("Foreground: still %s after %s; a pen may draw without pressure until the overlay is "
+                           "clicked", name or "another window", reason)
+        return ok
+
     def show_overlay(self):
         if self.isVisible():
             self.raise_()
             self.activateWindow()
+            self.claim_foreground("show")
             return
         self.show()
         if self.pass_through:
@@ -1281,6 +3809,7 @@ class Overlay(QWidget):
             self.raise_()
             self.activateWindow()
             self.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+            self.claim_foreground("show")
         logger.info("Overlay shown")
 
     def toggle_visibility(self):
@@ -1290,6 +3819,7 @@ class Overlay(QWidget):
             self.show_overlay()
 
     def toggle_pass_through(self):
+        self._commit_text()
         if not self.isVisible():
             # From the tray while hidden: come back first, so the badge
             # isn't left floating over nothing.
@@ -1308,7 +3838,8 @@ class Overlay(QWidget):
         if not ok and self._click_through_native_ok is not False:
             logger.warning("Couldn't set native click-through; relying on Qt's attribute only")
         self._click_through_native_ok = ok
-        self.panel.setVisible(not self.pass_through)
+        self.panel.setVisible(not self.pass_through and not self._ui_hidden)
+        self._sync_canvas_strip()
         self.pass_btn.setChecked(self.pass_through)
         focus = QApplication.focusWindow()
         # One line per transition, so a report of "toolbar stopped
@@ -1332,6 +3863,7 @@ class Overlay(QWidget):
             self.raise_()
             self.activateWindow()
             self.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+            self.claim_foreground("pass-through off")
 
         # The backdrop layer checks self.pass_through itself every repaint
         # (see _paint_backdrop), so no canvas rebuild is needed here either.
@@ -1339,28 +3871,41 @@ class Overlay(QWidget):
         QApplication.processEvents()
 
     def undo(self):
+        self._commit_text()
         if self.history.undo():
             self._rebuild_canvas()
             self._refresh_history_buttons()
             self.update()
 
     def redo(self):
+        self._commit_text()
         if self.history.redo():
             self._rebuild_canvas()
             self._refresh_history_buttons()
             self.update()
 
     def clear(self):
-        if len(self.history) == 0 and self.current is None:
+        """Remove every annotation as one undoable step. The captured image,
+        margin and backdrop stay."""
+        self._cancel_text()
+        if self.current is not None:
+            self.current = None
+            self._live_layer = None
+        if len(self.history) == 0:
+            self.update()
             return
-        self.history.clear()
-        self.current = None
+        self._set_selection(None)
+        self.history.change(list(self.history.strokes), [])
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self.update()
+        self.status_changed.emit("Cleared. Ctrl+Z brings it back")
 
     def _refresh_history_buttons(self):
-        self.undo_btn.setEnabled(len(self.history) > 0)
+        if self.selection is not None and not self.history.contains(self.selection):
+            self.selection = None
+            self._sync_text_bar()
+        self.undo_btn.setEnabled(len(self.history.undo_stack) > 0)
         self.redo_btn.setEnabled(len(self.history.redo_stack) > 0)
 
     # -- stroke lifecycle --------------------------------------------------
@@ -1376,43 +3921,133 @@ class Overlay(QWidget):
             return
         self.raw_pos = QPointF(pos)
         self.lazy_pos = QPointF(pos)
-        self.cursor_pos = QPointF(pos)
+        self._move_cursor(QPointF(pos))
         self.pressure = pressure if pressure > 0 else C.DEFAULT_PRESSURE
         use_eraser = self.mode == "eraser" if eraser is None else (eraser or self.mode == "eraser")
+        if self.mode in CRITIQUE and not use_eraser:
+            self._begin_critique(QPointF(pos))
+            return
         # Brush size is on-screen size; a fitted (shrunk) capture gets a
         # proportionally larger stroke in image pixels.
-        self.current = Stroke(self.color, self.brush_size / self._view_scale(), self.opacity, use_eraser)
+        shape = self.mode if self.mode in SHAPES and not use_eraser else None
+        base = self.eraser_size if use_eraser else self.brush_size
+        strength = self.eraser_opacity if use_eraser else self.opacity
+        self.current = Stroke(self.color, base / self._view_scale(), strength, use_eraser, shape)
         self._live_layer = None
         self._live_layer_origin = None
-        self._live_baked_index = 0
-        # Seed the first point immediately (rather than waiting for enough
-        # movement to pass the lazy-brush radius) so a plain tap still
-        # leaves a dot instead of silently drawing nothing.
-        self._last_effective_pressure = brush.effective_pressure(self.pressure, 0.0)
-        self.current.points.append((QPointF(self.lazy_pos), self._last_effective_pressure))
-        self._last_point_time = time.monotonic()
+        if shape is not None:
+            # Two points, start and end, both at the press. No lazy brush.
+            self.lazy_pos = None
+            self._shape_raw_end = QPointF(pos)
+            self._last_effective_pressure = brush.SHAPE_PRESSURE
+            self.current.points = [(QPointF(pos), brush.SHAPE_PRESSURE), (QPointF(pos), brush.SHAPE_PRESSURE)]
+            self.history.redo_stack.clear()
+            self._refresh_history_buttons()
+            return
+        # Freehand, brush or eraser: libmypaint gets every input event with
+        # its time step, pressure and tilt, and does its own dynamics. A
+        # mouse (no pressure sensor) paints at full pressure.
+        self.current.brush = self._stroke_spec(use_eraser)
+        self.current.dtimes = [0.0]
+        self.current.tilts = [self._tilt]
+        self._mp_has_pressure = self._input_has_pressure
+        first = self.pressure if self._mp_has_pressure else mypaint_engine.MOUSE_PRESSURE
+        self._stroke_pressure = first
+        self.current.points.append((QPointF(pos), first))
+        self._mp_last_time = time.monotonic()
+        self._mp = mypaint_engine.StrokePainter(self.current, self._canvas_dpr())
+        self._feed_mypaint([(pos.x(), pos.y(), first, 0.0, *self._tilt)])
+        self._note_stroke_pressure(first)
+        self._stroke_log_start = max(0, len(self._input_log) - 4)
+        self._stroke_foreground = (native_windows.is_foreground(int(self.winId()))
+                                   if self.isVisible() and QGuiApplication.platformName() == "windows" else None)
+        self.history.redo_stack.clear()
+        self._refresh_history_buttons()
+
+    CRITIQUE_OUTLINE = 2.5  # on-screen size of a new spotlight edge or callout ring
+
+    def _begin_critique(self, pos):
+        """A press with a critique tool. A marker goes down at once with the
+        next number; a spotlight or callout is dragged like a shape."""
+        if self.mode == "marker":
+            side = self.marker_size / self._view_scale()
+            st = Stroke(self.color, self.brush_size / self._view_scale(), self.opacity, shape="marker")
+            st.variant = self.marker_style
+            st.text = str(self.marker_next)
+            st.extra = {"text": self.marker_text}
+            st.points = [(QPointF(pos.x() - side / 2, pos.y() - side / 2), brush.SHAPE_PRESSURE),
+                         (QPointF(pos.x() + side / 2, pos.y() + side / 2), brush.SHAPE_PRESSURE)]
+            self.marker_next += 1
+            self.history.commit(st)
+            self._commit_stroke_to_canvas(st)
+            self._refresh_history_buttons()
+            self._last_critique_made = st
+            self._sync_critique_widgets()
+            self.update()
+            return
+        if self.capture is None:
+            self._toast("Spotlights and callouts work on a capture (R or Shift+R)")
+            return
+        # A thin outline to start with (the Size field adjusts a selected one),
+        # not the brush size: a spotlight edge or callout ring is a frame.
+        st = Stroke(self.color, self.CRITIQUE_OUTLINE / self._view_scale(), 1.0, shape=self.mode)
+        if self.mode == "spotlight":
+            st.variant = self.spot_shape
+            st.extra = {"edge": self.spot_edge}
+        else:
+            st.variant = self.callout_shape
+            st.extra = {"lines": self.callout_lines}
+        st.points = [(QPointF(pos), brush.SHAPE_PRESSURE), (QPointF(pos), brush.SHAPE_PRESSURE)]
+        self.current = st
+        self._live_layer = None
+        self._live_layer_origin = None
+        self.lazy_pos = None
+        self._shape_raw_end = QPointF(pos)
         self.history.redo_stack.clear()
         self._refresh_history_buttons()
 
     def _add_point(self, pos, pressure):
         if self.pass_through or not self.current:
             return
-        raw = QPointF(pos)
+        if self.current.shape is not None:
+            self._move_cursor(QPointF(pos))
+            self._shape_raw_end = QPointF(pos)
+            self._update_shape_end()
+            return
+        if self._mp is None:
+            return
+        # The stabilizer (SMOOTH) moves a lazy point after the pen; every
+        # event still goes to libmypaint with its time step, so its own
+        # dynamics see a steady stream even while the lazy point rests.
         prev_cursor = self.cursor_pos
-        prev_lazy = QPointF(self.lazy_pos)
-        self.cursor_pos = raw
-        self.pressure = pressure if pressure > 0 else C.DEFAULT_PRESSURE
+        self._move_cursor(QPointF(pos))
+        if self.smoothing > 0.02:
+            self._advance_lazy(QPointF(pos))
+        else:
+            self.lazy_pos = QPointF(pos)
+        at = QPointF(self.lazy_pos)
+        now = time.monotonic()
+        dt = max(1e-4, now - self._mp_last_time)
+        self._mp_last_time = now
+        pr = (pressure if pressure > 0 else 0.0) if self._mp_has_pressure else mypaint_engine.MOUSE_PRESSURE
+        self._stroke_pressure = pr
+        self.current.points.append((at, pr))
+        self.current.dtimes.append(dt)
+        self.current.tilts.append(self._tilt)
+        self._feed_mypaint([(at.x(), at.y(), pr, dt, *self._tilt)])
+        self._note_stroke_pressure(pr)
+        self._mark_dirty(prev_cursor, self.cursor_pos, at)
 
-        view_scale = self._view_scale()
-        radius = (2 + self.smoothing * 44) / view_scale
+    def _advance_lazy(self, raw):
+        """The stabilizer shared by all engines: a lazy point trails the pen
+        on a string whose length grows with SMOOTH, and eases toward it.
+        Returns False while the pen is still within the string's slack."""
+        radius = (2 + self.smoothing * 44) / self._view_scale()
         dx = raw.x() - self.lazy_pos.x()
         dy = raw.y() - self.lazy_pos.y()
         dist = (dx * dx + dy * dy) ** 0.5
-
         if dist <= radius:
-            self._mark_dirty(prev_cursor, raw)
-            return
-
+            return False
         pull = (dist - radius) / dist
         target = QPointF(self.lazy_pos.x() + dx * pull, self.lazy_pos.y() + dy * pull)
         ease = 0.72 - self.smoothing * 0.22
@@ -1420,85 +4055,153 @@ class Overlay(QWidget):
             self.lazy_pos.x() + (target.x() - self.lazy_pos.x()) * ease,
             self.lazy_pos.y() + (target.y() - self.lazy_pos.y()) * ease,
         )
+        return True
 
-        last_point, _ = self.current.points[-1]
-        moved = ((last_point.x() - self.lazy_pos.x()) ** 2 + (last_point.y() - self.lazy_pos.y()) ** 2) ** 0.5
-        if moved >= C.MIN_POINT_SPACING / view_scale:
-            now = time.monotonic()
-            dt = max(1e-3, now - self._last_point_time)
-            speed = moved * view_scale / dt  # on-screen speed
-            self._last_effective_pressure = brush.effective_pressure(self.pressure, speed)
-            self.current.points.append((QPointF(self.lazy_pos), self._last_effective_pressure))
-            self._last_point_time = now
-            self._extend_live_layer()
-        self._mark_dirty(prev_cursor, raw, prev_lazy, self.lazy_pos)
-
-    # How many already-baked trailing points to recompute with each new one.
-    # Catmull-Rom segment i depends only on points i-1..i+2, so a small
-    # overlap reproduces the same curve as a full-stroke recompute.
-    _LIVE_LAYER_OVERLAP = 3
-
-    def _extend_live_layer(self):
+    def _update_shape_end(self):
+        """Re-place the live shape's end from the raw drag point and the
+        current Shift state, and refresh its preview layer."""
         stroke = self.current
-        points = stroke.points
-        n = len(points)
-        start = max(0, self._live_baked_index - self._LIVE_LAYER_OVERLAP)
-        window = points[start:]
-        if len(window) < 2:
+        if stroke is None or stroke.shape is None or self._shape_raw_end is None:
             return
-        # The true point preceding the window, so its first segment's
-        # curvature matches what a full-stroke recompute would produce
-        # instead of being (wrongly) treated as the start of the stroke.
-        extra_before = points[start - 1][0] if start > 0 else None
-        segments = brush.segments_for_points(window, stroke.size, extra_before=extra_before)
-        dpr = self._canvas_dpr()
-        layer = brush.render_stroke_layer(stroke, segments, dpr)
-        if layer is None:
-            return
-        new_pixmap, new_origin = layer
-        new_rect = brush.logical_rect(new_origin, new_pixmap)
+        old = self._shape_dirty_rect()
+        start = stroke.points[0][0]
+        end = self._shape_raw_end
+        if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier:
+            end = brush.constrain_end(stroke.shape, start, end)
+        stroke.points[-1] = (QPointF(end), brush.SHAPE_PRESSURE)
+        layer = brush.render_shape_layer(stroke, self._canvas_dpr())
+        self._live_layer, self._live_layer_origin = layer if layer else (None, None)
+        if stroke.shape == "spotlight":
+            self.update()  # the dimming covers the whole image
+        else:
+            self.update(old.united(self._shape_dirty_rect()))
 
+    def _shape_dirty_rect(self):
+        """Window rect covering the live shape (arrowheads can reach past
+        the dirty margin around its two points)."""
+        if self.current is None or self.current.shape is None:
+            return QRect()
+        bounds = QRectF(brush.shape_bounds(self.current))
+        if self.capture is not None:
+            bounds = self.capture.transform().mapRect(bounds)
+        return bounds.toAlignedRect().adjusted(-2, -2, 2, 2)
+
+    def _feed_mypaint(self, events):
+        changed = self._mp.add(events)
+        if changed is None:
+            return
+        piece = self._mp.read(changed)
+        if piece is not None:
+            # The surface holds the stroke so far; a piece replaces what the
+            # live layer had there.
+            self._merge_live(*piece, replace=True)
+            self._update_doc_rect(QRectF(brush.logical_rect(piece[1], piece[0])))
+
+    def _update_doc_rect(self, rect):
+        """Repaint a stroke-coordinate rect."""
+        if self.capture is not None:
+            rect = self.capture.transform().mapRect(rect)
+        self.update(rect.toAlignedRect().adjusted(-2, -2, 2, 2))
+
+    def _paint_live(self, painter):
+        if self._live_layer is not None:
+            painter.drawPixmap(self._live_layer_origin, self._live_layer)
+
+    def _merge_live(self, new_pixmap, new_origin, replace=False):
+        """Composite a freshly rendered piece onto the live stroke layer,
+        growing the layer when the piece falls outside it. With replace the
+        piece overwrites that area instead of blending over it."""
+        dpr = self._canvas_dpr()
+        new_rect = brush.logical_rect(new_origin, new_pixmap)
         if self._live_layer is None:
             self._live_layer, self._live_layer_origin = new_pixmap, new_origin
+            return
+        mode = (QPainter.CompositionMode.CompositionMode_Source if replace
+                else QPainter.CompositionMode.CompositionMode_SourceOver)
+        old_rect = brush.logical_rect(self._live_layer_origin, self._live_layer)
+        if old_rect.contains(new_rect):
+            painter = QPainter(self._live_layer)
+            try:
+                painter.setCompositionMode(mode)
+                painter.drawPixmap(new_origin - self._live_layer_origin, new_pixmap)
+            finally:
+                painter.end()
         else:
-            old_rect = brush.logical_rect(self._live_layer_origin, self._live_layer)
-            if old_rect.contains(new_rect):
-                # Fits in the existing buffer, so draw in place. The buffer
-                # is always alpha=255 internally and opacity is applied once
-                # at final composite, so painting opaque over opaque here
-                # can't double-blend.
-                painter = QPainter(self._live_layer)
-                try:
-                    painter.drawPixmap(new_origin - self._live_layer_origin, new_pixmap)
-                finally:
-                    painter.end()
-            else:
-                union = old_rect.united(new_rect)
-                merged = brush.new_layer(union.size(), dpr)
-                painter = QPainter(merged)
-                try:
-                    painter.drawPixmap(old_rect.topLeft() - union.topLeft(), self._live_layer)
-                    painter.drawPixmap(new_rect.topLeft() - union.topLeft(), new_pixmap)
-                finally:
-                    painter.end()
-                self._live_layer, self._live_layer_origin = merged, union.topLeft()
-        self._live_baked_index = n
+            # Grow with headroom, so a stroke heading off the layer doesn't
+            # reallocate and copy the whole layer on every event. On the
+            # 4 px grid that keeps copies on whole device pixels.
+            union = old_rect.united(new_rect)
+            pad = 192
+            union = QRect(union.left() - pad, union.top() - pad, union.width() + 2 * pad, union.height() + 2 * pad)
+            union = QRect(union.left() // 4 * 4, union.top() // 4 * 4,
+                          (union.width() + 7) // 4 * 4, (union.height() + 7) // 4 * 4)
+            merged = brush.new_layer(union.size(), dpr)
+            painter = QPainter(merged)
+            try:
+                painter.drawPixmap(old_rect.topLeft() - union.topLeft(), self._live_layer)
+                painter.setCompositionMode(mode)
+                painter.drawPixmap(new_rect.topLeft() - union.topLeft(), new_pixmap)
+            finally:
+                painter.end()
+            self._live_layer, self._live_layer_origin = merged, union.topLeft()
 
     def _end_stroke(self):
         if self.current:
             finished = self.current
+            if self._mp is not None:
+                self._log_stroke(finished)
+                # The live surface is the final stroke: cache it rather than
+                # replaying every event on pen-up.
+                layer = self._mp.layer()
+                if layer is not None:
+                    brushes.layer_cache.put(finished, self._canvas_dpr(), layer)
+                else:
+                    finished.points = []  # libmypaint painted nothing
+                self._mp.close()
+                self._mp = None
+            shape_rect = self._shape_dirty_rect()
+            self._shape_raw_end = None
+            if finished.shape == "callout":
+                self._finish_callout(finished)
+            elif finished.shape is not None and brush.shape_is_degenerate(finished, 2.0 / self._view_scale()):
+                # A click without a drag: nothing to commit.
+                finished.points = []
             self.current = None
             self.lazy_pos = None
             self._live_layer = None
             self._live_layer_origin = None
-            self._live_baked_index = 0
-            if finished.points:
+            replaced = ([st for st in self.history if st.shape == "spotlight"]
+                        if finished.points and finished.shape == "spotlight" and not self.spot_multi else [])
+            if replaced:
+                self.history.change(replaced, [finished])
+                self._rebuild_canvas()
+                self._refresh_history_buttons()
+                self._last_critique_made = finished
+                self._sync_critique_widgets()
+                self.update()
+            elif finished.points:
                 self.history.commit(finished)
                 self._commit_stroke_to_canvas(finished)
                 self._refresh_history_buttons()
+                if finished.shape in CRITIQUE:
+                    self._last_critique_made = finished
+                    self._sync_critique_widgets()
                 self._mark_dirty(*(p for p, _ in finished.points))
+                if finished.shape is not None:
+                    # The finished shape's own bounds, not just the live
+                    # preview's: a callout gains its magnified view and
+                    # connecting lines only now, outside what was drawn.
+                    self.update(shape_rect.united(self._stroke_view_rect(finished)))
             else:
                 self.update()
+
+    def _stroke_view_rect(self, stroke):
+        """Window rect covering a shape annotation as drawn (rotation,
+        margins of its layer, a callout's view and lines)."""
+        bounds = QRectF(brush.shape_bounds(stroke))
+        if self.capture is not None:
+            bounds = self.capture.transform().mapRect(bounds)
+        return bounds.toAlignedRect().adjusted(-2, -2, 2, 2)
 
     def _point_over_ui(self, pos):
         # Don't let input create hidden zero-length strokes while the user
@@ -1506,6 +4209,9 @@ class Overlay(QWidget):
         # WA_TransparentForMouseEvents, so without this a click on a visible
         # tip would start a stroke on the canvas underneath it.
         if self.panel.isVisible() and self.panel.geometry().contains(pos.toPoint()):
+            return True
+        strip = getattr(self, "canvas_strip", None)
+        if strip is not None and not strip.isHidden() and strip.geometry().contains(pos.toPoint()):
             return True
         if self.toast_label.isVisible() and self.toast_label.geometry().contains(pos.toPoint()):
             return True
@@ -1551,22 +4257,34 @@ class Overlay(QWidget):
         raw = float(event.pressure())
         key = self._device_key(event)
         if key in self._no_pressure_devices:
-            return C.DEFAULT_PRESSURE
+            if raw > 0.0 and (self._tablet_contact or event.type() == QEvent.Type.TabletPress):
+                self._no_pressure_devices.discard(key)
+                logger.info("Pen %s reports pressure again; using it", key)
+            else:
+                return C.DEFAULT_PRESSURE
         dev = event.pointingDevice()
+        self._input_has_pressure = False
         if dev is not None and not (dev.capabilities() & QInputDevice.Capability.Pressure):
             self._mark_no_pressure(key, "driver reports no pressure capability")
             return C.DEFAULT_PRESSURE
-        if event.type() == QEvent.Type.TabletPress:
+        # A pen with a dead pressure sensor reports 0 for a whole stroke;
+        # only then fall back to fixed pressure. Zeros while the tip lands
+        # (common with Windows Ink) don't count, as long as the stroke
+        # reports pressure at some point.
+        etype = event.type()
+        if etype == QEvent.Type.TabletPress:
             self._zero_pressure_run = 0
-        if self._tablet_contact or event.type() == QEvent.Type.TabletPress:
+            self._stroke_events = 0
+        if self._tablet_contact or etype == QEvent.Type.TabletPress:
+            self._stroke_events = getattr(self, "_stroke_events", 0) + 1
             if raw <= 0.0:
                 self._zero_pressure_run += 1
-                if self._zero_pressure_run >= _ZERO_PRESSURE_EVENTS:
-                    self._mark_no_pressure(key, "pressure stayed at 0 while drawing")
-                    return C.DEFAULT_PRESSURE
-            else:
-                self._zero_pressure_run = 0
-        return max(0.01, raw)
+        if etype == QEvent.Type.TabletRelease:
+            if self._zero_pressure_run >= _ZERO_PRESSURE_EVENTS and                     self._zero_pressure_run >= getattr(self, "_stroke_events", 0):
+                self._mark_no_pressure(key, "pressure stayed at 0 for a whole stroke")
+            self._zero_pressure_run = 0
+        self._input_has_pressure = True
+        return max(0.01, self._curved(raw))
 
     def _mark_no_pressure(self, key, why):
         if key not in self._no_pressure_devices:
@@ -1576,7 +4294,12 @@ class Overlay(QWidget):
 
     def _handle_tablet_event(self, event):
         event_type = event.type()
+        raw_pressure = float(event.pressure())
+        if event.type() == QEvent.Type.TabletPress:
+            close_panels()
         pressure = self._tablet_pressure(event)
+        self._tilt = mypaint_engine.tilt(event.xTilt(), event.yTilt())
+        self._diag_event("tablet", event, raw_pressure, pressure)
         pos = self._overlay_pos(event)
         is_eraser_tip = event.pointerType() == QPointingDevice.PointerType.Eraser
 
@@ -1626,11 +4349,36 @@ class Overlay(QWidget):
             event.accept()
             return
 
+        if self._adjust is not None or (event_type == QEvent.Type.TabletPress
+                                        and event.button() == Qt.MouseButton.RightButton
+                                        and event.modifiers() & Qt.KeyboardModifier.AltModifier):
+            kind = {QEvent.Type.TabletPress: "press", QEvent.Type.TabletMove: "move",
+                    QEvent.Type.TabletRelease: "release"}.get(event_type)
+            if kind is not None:
+                self._adjust_input(kind, pos)
+            event.accept()
+            return
+
+        if self._margin_drag is not None or (event_type == QEvent.Type.TabletPress
+                                             and self._margin_input("press", pos)):
+            if event_type == QEvent.Type.TabletPress:
+                self._tablet_contact = True
+            elif event_type == QEvent.Type.TabletMove and self._tablet_contact:
+                self._margin_input("move", pos)
+            elif event_type == QEvent.Type.TabletRelease:
+                self._tablet_contact = False
+                self._margin_input("release", pos)
+            event.accept()
+            return
+        if event_type == QEvent.Type.TabletMove and not self._tablet_contact:
+            self._margin_input("hover", pos)
+
         pos = self._to_doc(pos)
         if event_type == QEvent.Type.TabletPress:
-            is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
-            if self.mode == "eyedropper" or is_alt:
-                self._pick_color_and_restore_mode(event.globalPosition())
+            if is_eraser_tip:
+                self._commit_text()
+            elif self._annotation_press(pos, event.modifiers()):
+                self._tablet_contact = True
                 event.accept()
                 return
             self._tablet_contact = True
@@ -1638,8 +4386,13 @@ class Overlay(QWidget):
         elif event_type == QEvent.Type.TabletMove:
             if self._tablet_contact and self.current is not None:
                 self._add_point(pos, pressure)
+            elif self._tablet_contact and (self._drag is not None or self._text_dragging):
+                self._annotation_move(pos)
+            elif not self._tablet_contact and self.current is None:
+                self._move_cursor(pos)
         elif event_type == QEvent.Type.TabletRelease:
             self._tablet_contact = False
+            self._annotation_release()
             self._end_stroke()
 
         event.accept()
@@ -1651,6 +4404,8 @@ class Overlay(QWidget):
         return self._tablet_contact or (time.monotonic() - self._last_tablet_time) < C.TABLET_MOUSE_GUARD_S
 
     def mousePressEvent(self, event):
+        self._diag_event("mouse", event)
+        close_panels()
         try:
             if self._is_tablet_synthesized():
                 event.accept()
@@ -1658,6 +4413,16 @@ class Overlay(QWidget):
             pos = self._overlay_pos(event)
             if self.pass_through:
                 event.ignore()
+                return
+            if (event.button() == Qt.MouseButton.RightButton and event.modifiers() & Qt.KeyboardModifier.AltModifier
+                    and not self._point_over_ui(pos)):
+                self._adjust_input("press", pos)
+                event.accept()
+                return
+            if event.button() == Qt.MouseButton.MiddleButton and self.capture is not None:
+                self._mid_pan = True
+                self._pan_input("press", pos)
+                event.accept()
                 return
             if event.button() == Qt.MouseButton.LeftButton and not self._point_over_ui(pos):
                 if self._selecting:
@@ -1668,11 +4433,14 @@ class Overlay(QWidget):
                     self._pan_input("press", pos)
                     event.accept()
                     return
-                is_alt = bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
-                if self.mode == "eyedropper" or is_alt:
-                    self._pick_color_and_restore_mode(event.globalPosition())
+                if self._margin_input("press", pos):
                     event.accept()
                     return
+                if self._annotation_press(self._to_doc(pos), event.modifiers()):
+                    event.accept()
+                    return
+                self._input_has_pressure = False
+                self._tilt = (0.0, 0.0)
                 self._begin_stroke(self._to_doc(pos), 0.65)
                 event.accept()
         except Exception:
@@ -1680,6 +4448,8 @@ class Overlay(QWidget):
             event.accept()
 
     def mouseMoveEvent(self, event):
+        if event.buttons():
+            self._diag_event("mouse", event)
         try:
             if self._is_tablet_synthesized():
                 event.accept()
@@ -1688,17 +4458,22 @@ class Overlay(QWidget):
                 event.ignore()
                 return
             pos = self._overlay_pos(event)
-            if self._selecting:
+            if self._adjust is not None:
+                self._adjust_input("move", pos)
+            elif self._selecting:
                 if event.buttons() & Qt.MouseButton.LeftButton:
                     self._selection_input("move", pos)
             elif self._panning is not None:
                 self._pan_input("move", pos)
+            elif self._margin_drag is not None:
+                self._margin_input("move", pos)
+            elif self._drag is not None or self._text_dragging:
+                self._annotation_move(self._to_doc(pos))
             elif event.buttons() & Qt.MouseButton.LeftButton and not self._point_over_ui(pos):
                 self._add_point(self._to_doc(pos), 0.65)
             else:
-                prev_cursor = self.cursor_pos
-                self.cursor_pos = self._to_doc(pos)
-                self._mark_dirty(prev_cursor, self.cursor_pos)
+                self._margin_input("hover", pos)
+                self._move_cursor(self._to_doc(pos))
         except Exception:
             logger.exception("Error handling mouse move")
             event.accept()
@@ -1711,12 +4486,24 @@ class Overlay(QWidget):
             if self.pass_through:
                 event.ignore()
                 return
+            if self._adjust is not None and event.button() == Qt.MouseButton.RightButton:
+                self._adjust_input("release", self._overlay_pos(event))
+                event.accept()
+                return
+            if self._mid_pan and event.button() == Qt.MouseButton.MiddleButton:
+                self._mid_pan = False
+                self._pan_input("release", self._overlay_pos(event))
+                event.accept()
+                return
             if event.button() == Qt.MouseButton.LeftButton:
                 if self._selecting:
                     self._selection_input("release", self._overlay_pos(event))
                 elif self._panning is not None:
                     self._pan_input("release", self._overlay_pos(event))
+                elif self._margin_drag is not None:
+                    self._margin_input("release", self._overlay_pos(event))
                 else:
+                    self._annotation_release()
                     self._end_stroke()
                 event.accept()
         except Exception:
@@ -1728,7 +4515,7 @@ class Overlay(QWidget):
     def _dirty_margin(self):
         # Generously covers stroke width, the brush-size cursor ring, and
         # the smoothing guide line so a dirty rect never clips live drawing.
-        return self.brush_size * 1.6 + 12
+        return max(self.brush_size, self.eraser_size) * 1.6 + 12
 
     def _mark_dirty(self, *points):
         # Points are in stroke coordinates; repaint where they show.
@@ -1747,28 +4534,30 @@ class Overlay(QWidget):
         self.update(rect)
 
     def _draw_stroke(self, painter, stroke):
-        segments = brush.stroke_segments(stroke)
-        if not segments:
+        if stroke.shape is not None:
+            layer = brush.render_shape_layer(stroke, self._canvas_dpr())
+            if layer is not None:
+                pixmap, origin = layer
+                painter.save()
+                painter.setOpacity(max(0.01, min(1.0, stroke.opacity)))
+                painter.drawPixmap(origin, pixmap)
+                painter.restore()
             return
-
-        if stroke.eraser:
-            # CompositionMode_Clear sets destination alpha to 0, which is
-            # idempotent, so overlapping segments never build up. No
-            # opaque-layer step needed.
-            painter.save()
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
-            brush.paint_segments(painter, segments, QColor(0, 0, 0, 255))
-            painter.restore()
-            return
-
-        # Flatten the stroke to an opaque offscreen layer, then blend that
-        # onto the target once at stroke.opacity. Blending each segment
-        # separately would double up wherever the stroke overlaps itself.
-        layer = brush.render_stroke_layer(stroke, segments, self._canvas_dpr())
+        # Either engine flattens the stroke on its own layer (cached for dab
+        # strokes), blended once at stroke.opacity so it never doubles up
+        # where it overlaps itself. An eraser's layer is its coverage mask,
+        # removed from what is below with DestinationOut.
+        layer = brushes.freehand_layer(stroke, self._canvas_dpr())
         if layer is None:
             return
         pixmap, origin = layer
+        if stroke.eraser:
+            painter.save()
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+            painter.setOpacity(max(0.01, min(1.0, stroke.opacity)))
+            painter.drawPixmap(origin, pixmap)
+            painter.restore()
+            return
         painter.save()
         painter.setOpacity(max(0.01, min(1.0, stroke.opacity)))
         painter.drawPixmap(origin, pixmap)
@@ -1847,7 +4636,11 @@ class Overlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, resampled)
         if self.margin_enabled:
             painter.fillRect(QRectF(outer_dev), region_mod.margin_color(self.margin_color, self.margin_opacity))
-        painter.drawPixmap(QRectF(image_dev), cap.image, QRectF(cap.image.rect()))
+        shown = self._view_image()
+        if hasattr(shown, "toImage"):
+            painter.drawPixmap(QRectF(image_dev), shown, QRectF(shown.rect()))
+        else:
+            painter.drawImage(QRectF(image_dev), shown, QRectF(shown.rect()))
         fill = self._backdrop_fill()
         if fill is not None:
             painter.fillRect(QRectF(image_dev), fill)
@@ -1897,13 +4690,66 @@ class Overlay(QWidget):
         if canvas.isNull():
             logger.error("Couldn't allocate the drawing canvas (%s). Try --screens primary.", size)
         self._canvas = canvas
-        painter = QPainter(self._canvas)
+        self._paint_history(canvas)
+
+    def _build_canvas(self):
+        """A separate stroke layer like the canvas (an export with another
+        callout source)."""
+        canvas = brush.new_layer(self._canvas.size() / max(1.0, self._canvas.devicePixelRatio()),
+                                 self._canvas.devicePixelRatio())
+        self._paint_history(canvas)
+        return canvas
+
+    def _paint_history(self, canvas):
+        painter = QPainter(canvas)
         try:
             painter.translate(-self._canvas_origin)
+            hidden = getattr(self, "_hidden_stroke", None)
+            absorbers = {}
             for stroke in self.history:
+                for eraser, _t in stroke.erasures:
+                    absorbers.setdefault(id(eraser), []).append(stroke)
+            drawn = set()
+            for stroke in self.history:
+                if stroke is hidden:
+                    continue
                 self._draw_stroke(painter, stroke)
+                drawn.add(id(stroke))
+                if stroke.eraser and id(stroke) in absorbers:
+                    below = [a for a in absorbers[id(stroke)] if id(a) in drawn]
+                    if below:
+                        self._restore_under_eraser(painter, stroke, below)
         finally:
             painter.end()
+
+    def _restore_under_eraser(self, painter, eraser, annotations):
+        """Inside `eraser`, put back the annotations below it that carry it
+        in their own erasures (selection.absorb). They draw their erased
+        parts where they are now, so this eraser must not also clear them
+        where it was drawn. Exact under antialiasing: Clear left
+        dst * (1 - coverage), and this adds annotation * coverage."""
+        dpr = self._canvas_dpr()
+        found = brushes.freehand_layer(eraser, dpr)
+        if found is None:
+            return
+        mask, origin = found
+        bounds = brush.logical_rect(origin, mask)
+        layer = brush.new_layer(bounds.size(), dpr)
+        p = QPainter(layer)
+        try:
+            p.translate(-QPointF(bounds.topLeft()))
+            for stroke in annotations:
+                self._draw_stroke(p, stroke)
+            p.resetTransform()
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            p.setOpacity(max(0.01, min(1.0, eraser.opacity)))
+            p.drawPixmap(0, 0, mask)
+        finally:
+            p.end()
+        painter.save()
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+        painter.drawPixmap(bounds.topLeft(), layer)
+        painter.restore()
 
     def _target_dpr(self):
         """Pixel density for the canvas: the monitor's scale factor, unless
@@ -1943,6 +4789,8 @@ class Overlay(QWidget):
                 painter.setClipRect(self._capture_clip())
                 painter.setTransform(self.capture.transform(), combine=True)
                 painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, self.capture.scale != 1.0)
+                if not self._peek and not self.pass_through:
+                    self._paint_spotlights(painter)
             else:
                 self._paint_backdrop(painter)
                 if self.region is not None:
@@ -1950,9 +4798,12 @@ class Overlay(QWidget):
                     painter.setClipRect(self.drawable_rect())
 
             live_eraser = (
-                self.current is not None and self.current.eraser and self._live_layer is not None
+                self.current is not None and self.current.eraser
+                and self._live_layer is not None
             )
-            if live_eraser:
+            if self._peek:
+                pass  # H held: the artwork alone, for a before/after look
+            elif live_eraser:
                 # The live eraser preview should reveal the backdrop through
                 # the drawing layer only. A plain DestinationOut against
                 # this shared painter would punch through the backdrop too,
@@ -1972,7 +4823,8 @@ class Overlay(QWidget):
                     tp.translate(-dirty.topLeft())
                     tp.drawPixmap(self._canvas_origin, self._canvas)
                     tp.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
-                    tp.drawPixmap(self._live_layer_origin, self._live_layer)
+                    tp.setOpacity(max(0.01, min(1.0, self.current.opacity)))
+                    self._paint_live(tp)
                 finally:
                     tp.end()
                 painter.drawPixmap(dirty.topLeft(), temp)
@@ -1984,11 +4836,28 @@ class Overlay(QWidget):
                     # eraser does. No buffer needed.
                     painter.save()
                     painter.setOpacity(max(0.01, min(1.0, self.current.opacity)))
-                    painter.drawPixmap(self._live_layer_origin, self._live_layer)
+                    self._paint_live(painter)
                     painter.restore()
+
+            if self._floating is not None and not self._peek:
+                self._paint_floating(painter, self._floating)
+            if self._text_edit is not None and not self._capturing and not self._peek:
+                self._paint_live_text(painter)
+            if self.capture is not None and not self._capturing and not self.pass_through:
+                # Composition guides on the image, in its own coordinates.
+                guides_mod.paint(painter, self.capture.image_rect(), self.guides, self.guides.thickness)
 
             if clipped:
                 painter.restore()
+            if (self.selection is not None and self._text_edit is None and not self._capturing
+                    and not self.pass_through and not self._peek):
+                self._paint_selection(painter)
+            if self._margin_handles_shown():
+                self._paint_margin_handles(painter)
+            if self._adjust is not None and not self._capturing:
+                self._paint_adjust_hud(painter)
+            if self.show_input_diag and not self._capturing:
+                self._paint_input_diag(painter)
             if self.region is not None and not self._capturing and not self.pass_through:
                 self._paint_region_frame(painter, self.region)
             if self._selecting and self._selection_anchor is not None and not self._capturing:
@@ -1997,13 +4866,19 @@ class Overlay(QWidget):
 
             # Not while capturing: a real mouse move during the capture delay
             # sets cursor_pos again and would put the ring in the screenshot.
+            self._cursor_drawn = None
             if (not self.pass_through and self.cursor_pos and not self._selecting and not self._capturing
-                    and not self._wants_pan()):
+                    and not self._wants_pan() and self.mode not in ("text", "select") + CRITIQUE
+                    and self.brush_cursor != "hidden"):
+                self._cursor_drawn = self._cursor_rect()
                 painter.save()
                 # Ring and guide in window coordinates, at on-screen size.
                 cursor_view = self._to_view(self.cursor_pos)
                 lazy_view = self._to_view(self.lazy_pos) if self.lazy_pos else None
-                d = brush.width_for(self.brush_size, self._last_effective_pressure)
+                d = self._ring_diameter()
+                if (time.monotonic() < self._size_preview_until and self.current is None
+                        and self.mode in ("brush", "eraser")):
+                    self._paint_size_preview(painter, cursor_view, d)
                 if self.mode == "eraser":
                     ring_color = QColor(255, 255, 255, 210)
                 else:
@@ -2011,13 +4886,251 @@ class Overlay(QWidget):
                     ring_color.setAlpha(220)
                 painter.setPen(QPen(ring_color, 1.4))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawEllipse(cursor_view, d / 2, d / 2)
+                if self.brush_cursor == "crosshair":
+                    arm = self._CROSSHAIR / 2
+                    painter.setPen(QPen(QColor(0, 0, 0, 150), 3))
+                    painter.drawLine(QPointF(cursor_view.x() - arm, cursor_view.y()),
+                                     QPointF(cursor_view.x() + arm, cursor_view.y()))
+                    painter.drawLine(QPointF(cursor_view.x(), cursor_view.y() - arm),
+                                     QPointF(cursor_view.x(), cursor_view.y() + arm))
+                    painter.setPen(QPen(QColor(255, 255, 255, 230), 1.2))
+                    painter.drawLine(QPointF(cursor_view.x() - arm, cursor_view.y()),
+                                     QPointF(cursor_view.x() + arm, cursor_view.y()))
+                    painter.drawLine(QPointF(cursor_view.x(), cursor_view.y() - arm),
+                                     QPointF(cursor_view.x(), cursor_view.y() + arm))
+                else:
+                    painter.drawEllipse(cursor_view, d / 2, d / 2)
                 if lazy_view is not None and self.smoothing > 0.02:
                     painter.setPen(QPen(QColor(255, 255, 255, 95), 1))
                     painter.drawLine(lazy_view, cursor_view)
                 painter.restore()
         finally:
             painter.end()
+
+    _CROSSHAIR = 16
+
+    def _cursor_rect(self):
+        """Window rect the brush cursor covers now: the ring (or crosshair),
+        the size preview, and the stabilizer guide to the lazy point."""
+        if self.cursor_pos is None:
+            return None
+        c = self._to_view(self.cursor_pos)
+        r = max(self._ring_diameter(), self._CROSSHAIR) / 2 + 4
+        rect = QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r)
+        if self.lazy_pos is not None and self.smoothing > 0.02:
+            lz = self._to_view(self.lazy_pos)
+            rect = rect.united(QRectF(lz.x() - 2, lz.y() - 2, 4, 4))
+        return rect.toAlignedRect()
+
+    def _move_cursor(self, doc_pos):
+        """Move the brush cursor: repaint where it was last drawn and where
+        it goes, so only one is ever visible."""
+        old = self._cursor_drawn
+        self.cursor_pos = doc_pos
+        if old is not None:
+            self.update(old.adjusted(-2, -2, 2, 2))
+        new = self._cursor_rect()
+        if new is not None:
+            self.update(new.adjusted(-2, -2, 2, 2))
+
+    def _set_brush_cursor(self, style):
+        if style in C.BRUSH_CURSORS:
+            self.brush_cursor = style
+            if hasattr(self, "cursor_buttons"):
+                for name, b in self.cursor_buttons.items():
+                    b.setChecked(name == style)
+            self._save_settings()
+            self.update()
+
+    def _ring_diameter(self):
+        """On-screen diameter of the brush ring: the size under the pen
+        while drawing (with pressure-driven size), full size hovering."""
+        size = self._active_size()
+        stroke = self.current
+        if stroke is not None and mypaint_engine.is_spec(stroke.brush):
+            return brushes.diameter(stroke.brush, size, self._stroke_pressure)
+        if self.mode in SHAPES:
+            return brush.width_for(size, self._last_effective_pressure)
+        return size
+
+    def _paint_size_preview(self, painter, center, d):
+        """The brush as it will paint at full pressure: a real libmypaint
+        dab, at its size."""
+        painter.save()
+        spec = self._stroke_spec(self.mode == "eraser")
+        color = QColor(255, 255, 255) if self.mode == "eraser" else self.color
+        pm = brush_preview.dab(spec, color, d, self._window_dpr())
+        if pm is not None:
+            painter.setOpacity(0.6 if self.mode == "eraser" else self.opacity)
+            r = pm.deviceIndependentSize()
+            painter.drawPixmap(QPointF(center.x() - r.width() / 2, center.y() - r.height() / 2), pm)
+        painter.restore()
+
+    # -- input diagnostic -------------------------------------------------------------
+
+    def toggle_input_diag(self):
+        self.show_input_diag = not self.show_input_diag
+        if hasattr(self, "diag_btn"):
+            self.diag_btn.setChecked(self.show_input_diag)
+        self.status_changed.emit("Input diagnostic on (Ctrl+Shift+I)" if self.show_input_diag
+                                 else "Input diagnostic off")
+        self.update()
+
+    def _note_device(self, event, via):
+        """Log each input device once, as Qt reports it: the first thing to
+        look at when a pen draws without pressure."""
+        try:
+            dev = event.pointingDevice()
+            name = dev.name() if dev is not None else "?"
+            key = (via, name, dev.type().name if dev else "?", dev.pointerType().name if dev else "?")
+        except Exception:
+            return
+        if key in self._seen_devices:
+            return
+        self._seen_devices.add(key)
+        caps = []
+        try:
+            c = dev.capabilities()
+            for flag in ("Pressure", "XTilt", "YTilt", "Rotation", "TangentialPressure", "MouseEmulation"):
+                if c & getattr(QInputDevice.Capability, flag):
+                    caps.append(flag)
+        except Exception:
+            pass
+        logger.info("Input seen via %s events: device %r type=%s pointer=%s caps=%s", via, key[1], key[2], key[3],
+                    "+".join(caps) or "none")
+
+    def _diag_event(self, via, event, raw=None, processed=None):
+        self._note_device(event, via)
+        try:
+            dev = event.pointingDevice()
+            dev_name = dev.name() if dev is not None else "?"
+            pointer = dev.pointerType().name if dev is not None else "?"
+            if pointer in ("Pen", "Eraser"):
+                self._pen_seen = True
+            self._input_log.append((time.monotonic(), via, event.type().name, dev_name, pointer,
+                                    raw, event.source().name if via == "mouse" else ""))
+        except Exception:
+            pass
+        if not self.show_input_diag:
+            return
+        try:
+            dev = event.pointingDevice()
+            caps = dev.capabilities() if dev is not None else 0
+            d = self._diag
+            d["via"] = via
+            d["device"] = f"{dev.name() if dev else '?'} ({dev.type().name if dev else '?'}, " \
+                          f"{dev.pointerType().name if dev else '?'})"
+            d["pressure_cap"] = bool(caps & QInputDevice.Capability.Pressure) if dev is not None else False
+            d["event"] = event.type().name
+            if via == "mouse":
+                d["source"] = event.source().name
+            if raw is not None:
+                d["raw"] = raw
+                d["processed"] = processed
+                d["tilt"] = (event.xTilt(), event.yTilt())
+            d[via + "_count"] = d.get(via + "_count", 0) + 1
+            self.update(self._diag_rect())
+        except Exception:
+            logger.debug("input diagnostic", exc_info=True)
+
+    def _log_stroke(self, stroke):
+        """One line per stroke for the first strokes after each show, and
+        for any stroke that came as mouse input after a pen has been seen
+        (the case where pressure was missing), with its event sequence."""
+        if not stroke.points:
+            return
+        via = "tablet" if self._mp_has_pressure else "mouse"
+        pressures = [pr for _p, pr in stroke.points]
+        suspicious = via == "mouse" and self._pen_seen
+        if not suspicious and self._strokes_to_log <= 0:
+            return
+        self._strokes_to_log -= 1
+        fg = {True: "yes", False: "NO", None: "?"}[self._stroke_foreground]
+        logger.info("Stroke via %s: %d points, pressure %.2f..%.2f, overlay foreground=%s, %s%s", via,
+                    len(pressures), min(pressures), max(pressures), fg, self._stroke_timing(),
+                    "  [pen seen, but no pressure]" if suspicious else "")
+        if suspicious or self.show_input_diag:
+            events = list(self._input_log)[self._stroke_log_start:]
+            t0 = events[0][0] if events else 0
+            for t, v, kind, dev, pointer, raw, src in events[:24]:
+                logger.info("    %+6.0f ms  %-6s %-22s %-14s %-7s %s %s", (t - t0) * 1000, v, kind, dev, pointer,
+                            "" if raw is None else f"p={raw:.3f}", src)
+        if self.show_input_diag:
+            self._diag["last_stroke"] = f"via {via}, pressure {min(pressures):.2f}..{max(pressures):.2f}, " \
+                                        f"foreground {fg}"
+
+    def _stroke_timing(self):
+        """How the input arrived during the stroke: delay from press to the
+        first movement, and the largest gap between events. A long first
+        delay or gap with fast drawing means input was held back before it
+        reached the app."""
+        events = [e for e in list(self._input_log)[self._stroke_log_start:]
+                  if e[2] in ("TabletPress", "TabletMove", "MouseButtonPress", "MouseMove")]
+        if len(events) < 2:
+            return "timing n/a"
+        times = [e[0] for e in events]
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        rate = (len(times) - 1) / max(1e-6, times[-1] - times[0])
+        return (f"first move after {gaps[0] * 1000:.0f} ms, largest gap {max(gaps) * 1000:.0f} ms, "
+                f"{rate:.0f} events/s")
+
+    def _note_stroke_pressure(self, pr):
+        if self.show_input_diag:
+            self._diag["stroke_pressure"] = pr
+            self.update(self._diag_rect())
+
+    def _foreground_text(self):
+        if native_windows.is_foreground(int(self.winId())):
+            return "this overlay"
+        _hwnd, _pid, name = native_windows.foreground_info()
+        return f"{name or 'another window'}  (the tablet driver follows that app's pen settings)"
+
+    def _diag_rect(self):
+        local = self._anchor_local_rect()
+        return QRect(local.x() + 16, local.y() + local.height() - 240, 560, 224)
+
+    def _paint_input_diag(self, painter):
+        d = self._diag
+        size = self._active_size()
+        spec = self.current.brush if (self.current is not None and self.current.brush is not None) \
+            else self._stroke_spec(self.mode == "eraser")
+        pr = d.get("stroke_pressure", 1.0)
+        size_p = getattr(spec, "size_pressure", False)
+        lines = [
+            "INPUT DIAGNOSTIC  (Ctrl+Shift+I)",
+            f"Last event   {d.get('event', '-')} via {d.get('via', '-')}"
+            + (f"  [{d.get('source')}]" if d.get('via') == 'mouse' else ""),
+            f"Device       {d.get('device', '-')}",
+            f"Pressure cap {'yes' if d.get('pressure_cap') else 'NO'}    tablet events {d.get('tablet_count', 0)}"
+            f"   mouse events {d.get('mouse_count', 0)}",
+            f"Raw pressure {d['raw']:.3f}   processed {d['processed']:.3f} ({self.pressure_curve})"
+            if "raw" in d else "Raw pressure -   (no tablet events yet)",
+            f"Tilt         x {d['tilt'][0]:+.0f}°  y {d['tilt'][1]:+.0f}°" if "tilt" in d else "Tilt         -",
+            f"Stroke       pressure {pr:.3f}  ->  diameter {brushes.diameter(spec, size, pr):.1f}px of {size:g}px"
+            f"   (size by pressure {'on' if size_p else 'off'})",
+            f"Last stroke  {d.get('last_stroke', '-')}",
+            f"Foreground   {self._foreground_text()}",
+        ]
+        if d.get("mouse_count", 0) and not d.get("tablet_count", 0):
+            lines.append("Pen arriving as a mouse: enable Windows Ink for this app in the tablet driver.")
+        r = QRectF(self._diag_rect())
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(20, 20, 23, 230))
+        painter.drawRoundedRect(r, 8, 8)
+        f = QFont("Consolas")
+        f.setStyleHint(QFont.StyleHint.Monospace)
+        f.setPixelSize(12)
+        painter.setFont(f)
+        painter.setPen(QColor(C.TEXT))
+        y = r.top() + 20
+        for i, line in enumerate(lines):
+            if i == 0:
+                painter.setPen(QColor(C.TEXT_DIM))
+            painter.drawText(QPointF(r.left() + 12, y), line)
+            painter.setPen(QColor(C.TEXT))
+            y += 21
+        painter.restore()
 
     def _paint_region_frame(self, painter, rect, selecting=False):
         # Dashed light-on-dark outline, visible over any content. Not part of
@@ -2049,6 +5162,7 @@ class Overlay(QWidget):
         """F9. A saved screenshot opens in the default image viewer and the
         overlay hides to the tray with everything kept; the hotkey brings
         the session back. A failed one leaves the overlay up and says so."""
+        self._commit_text()
         if self._capturing or self._grabbing:
             return
         if self.capture is not None:
@@ -2077,11 +5191,14 @@ class Overlay(QWidget):
             }
             cursor_pos = QCursor.pos()
             self.panel.hide()
+            self.canvas_strip.hide()
             self.toast_label.hide()
             self._hover_tip_timer.stop()
             self.hover_tip.hide()
             self._pass_through_badge.hide()
-            for popup in (self._region_popup, self._color_popup):
+            for popup in (self._color_popup, self._margin_color_popup, self.canvas_strip.dims_popup,
+                          self.canvas_strip.backdrop_menu, self.canvas_strip.analysis_panel.popup,
+                      self.canvas_strip.guides_panel.popup, self._guides_color_popup):
                 if popup is not None and popup.isVisible():
                     popup.close()
             saved_cursor = self.cursor_pos
@@ -2135,6 +5252,7 @@ class Overlay(QWidget):
             if chrome["badge"] and self.pass_through:
                 self._position_pass_through_badge()
                 self._pass_through_badge.show()
+            self._sync_canvas_strip()
             self.update()
             if out is not None:
                 self._after_screenshot_saved(out)
@@ -2243,7 +5361,5 @@ class Overlay(QWidget):
         self._settings_save_timer.stop()
         self._flush_settings()
         self._pass_through_badge.close()
-        if self._region_popup is not None:
-            self._region_popup.close()
         logger.info("Overlay closing")
         super().closeEvent(event)

@@ -3,7 +3,8 @@ monitor as a drawing workspace.
 
 Document coordinates are the captured image's logical pixels, with (0, 0)
 at its top-left. The margin extends into negative coordinates, so changing
-its thickness never moves strokes relative to the image. A view transform
+its thickness never moves strokes relative to the image. Each side of the
+margin has its own thickness (top, right, bottom, left). A view transform
 (offset plus a fit scale) maps document coordinates to the window.
 
 The image keeps the pixel density it was grabbed at. Exports render the
@@ -24,6 +25,14 @@ FIT_PADDING = 24  # logical px kept clear around a fitted canvas
 GRAB_DELAY_MS = 80
 # Dims the desktop around a capture so the workspace reads as its own space.
 SURROUND = QColor(14, 14, 16, 200)
+
+
+def sides(margin):
+    """(top, right, bottom, left) for a margin given as one number or four."""
+    if isinstance(margin, (int, float)):
+        return (margin,) * 4
+    t, r, b, l = margin
+    return t, r, b, l
 
 
 def _edge(value):
@@ -55,13 +64,18 @@ def crop_grab(full, rect, dpr):
 
 
 class Capture:
-    __slots__ = ("image", "dpr", "offset", "scale", "source_rect")
+    __slots__ = ("image", "dpr", "offset", "scale", "source_rect", "flip_h", "flip_v")
 
     def __init__(self, image, source_rect):
         self.image = image
         self.dpr = image.devicePixelRatio() or 1.0
         self.offset = QPointF(0, 0)
         self.scale = 1.0
+        # A mirrored view (image analysis): the whole canvas, image, margin
+        # and annotations, flips about the image's center. Document
+        # coordinates don't change, so strokes stay on what they mark.
+        self.flip_h = False
+        self.flip_v = False
         # Where it was selected, in window coordinates (for the log only).
         self.source_rect = source_rect
 
@@ -74,14 +88,15 @@ class Capture:
         return QRectF(0, 0, s.width(), s.height())
 
     def margin_px(self, margin):
-        """Margin thickness in whole image pixels."""
-        return _edge(max(0, margin) * self.dpr)
+        """(top, right, bottom, left) margin thickness in whole image
+        pixels."""
+        return tuple(_edge(max(0, m) * self.dpr) for m in sides(margin))
 
     def outer_rect(self, margin):
-        """Image plus margin in document coordinates. The margin is snapped
+        """Image plus margin in document coordinates. Each side is snapped
         to whole image pixels, so its edges sit on the image's pixel grid."""
-        m = self.margin_px(margin) / self.dpr
-        return self.image_rect().adjusted(-m, -m, m, m)
+        t, r, b, l = (m / self.dpr for m in self.margin_px(margin))
+        return self.image_rect().adjusted(-l, -t, r, b)
 
     def view_device_rects(self, margin, window_dpr):
         """(outer, image) as integer device-pixel rects in the window, from
@@ -90,20 +105,42 @@ class Capture:
         def to_device(r):
             tl = self.to_view(r.topLeft())
             br = self.to_view(QPointF(r.x() + r.width(), r.y() + r.height()))
-            return device_rect(QRectF(tl, br), window_dpr)
+            return device_rect(QRectF(tl, br).normalized(), window_dpr)
         return to_device(self.outer_rect(margin)), to_device(self.image_rect())
+
+    def flip(self):
+        """Document to mirrored document (identity unless flipped)."""
+        t = QTransform()
+        s = self.size()
+        if self.flip_h:
+            t.translate(s.width(), 0)
+            t.scale(-1, 1)
+        if self.flip_v:
+            t.translate(0, s.height())
+            t.scale(1, -1)
+        return t
+
+    def flip_rect(self, rect):
+        return self.flip().mapRect(QRectF(rect))
 
     def transform(self):
         t = QTransform()
         t.translate(self.offset.x(), self.offset.y())
         t.scale(self.scale, self.scale)
-        return t
+        return self.flip() * t
+
+    def offset_for(self, view_pos, doc, scale):
+        """The offset that puts document point `doc` at `view_pos` at
+        `scale` (zooming about the cursor, actual pixels)."""
+        f = self.flip().map(QPointF(doc))
+        return QPointF(view_pos.x() - f.x() * scale, view_pos.y() - f.y() * scale)
 
     def to_doc(self, pos):
-        return QPointF((pos.x() - self.offset.x()) / self.scale, (pos.y() - self.offset.y()) / self.scale)
+        inverse, _ok = self.transform().inverted()
+        return inverse.map(QPointF(pos))
 
     def to_view(self, pos):
-        return QPointF(pos.x() * self.scale + self.offset.x(), pos.y() * self.scale + self.offset.y())
+        return self.transform().map(QPointF(pos))
 
 
 def snap(value, dpr):
@@ -130,18 +167,22 @@ def canvas_size(outer):
     return QSize(math.ceil(outer.width()), math.ceil(outer.height()))
 
 
-def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop_fill):
+def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop_fill, source_image=None,
+                   dim=(None, 0.0)):
     """The capture as saved by F9: margin (opaque), image, backdrop wash and
     strokes, at the image's own pixel density. No desktop content.
+    `source_image` replaces the captured image (an analysis view), same size.
+    `dim` is a spotlight mask (path in document coordinates, strength),
+    drawn over the image and under the strokes.
 
     canvas: stroke layer whose top-left is at `canvas_origin` (document
     coordinates). margin_fill: QColor or None for no margin. backdrop_fill:
     QColor or None.
     """
     dpr = capture.dpr
-    m_px = capture.margin_px(margin) if margin_fill is not None else 0
+    t, r, b, l = capture.margin_px(margin) if margin_fill is not None else (0, 0, 0, 0)
     img_w, img_h = capture.image.width(), capture.image.height()
-    image = QImage(img_w + 2 * m_px, img_h + 2 * m_px, QImage.Format.Format_ARGB32_Premultiplied)
+    image = QImage(img_w + l + r, img_h + t + b, QImage.Format.Format_ARGB32_Premultiplied)
     fill = QColor(margin_fill) if margin_fill is not None else QColor(0, 0, 0)
     fill.setAlpha(255)
     image.fill(fill)
@@ -149,13 +190,25 @@ def compose_export(capture, canvas, canvas_origin, margin, margin_fill, backdrop
     try:
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         # Device pixels throughout: the image goes in 1:1.
-        painter.drawPixmap(QRectF(m_px, m_px, img_w, img_h), capture.image, QRectF(0, 0, img_w, img_h))
+        source = capture.image if source_image is None else source_image
+        if hasattr(source, "toImage"):
+            painter.drawPixmap(QRectF(l, t, img_w, img_h), source, QRectF(0, 0, img_w, img_h))
+        else:
+            painter.drawImage(QRectF(l, t, img_w, img_h), source, QRectF(0, 0, img_w, img_h))
         if backdrop_fill is not None:
-            painter.fillRect(QRectF(m_px, m_px, img_w, img_h), backdrop_fill)
+            painter.fillRect(QRectF(l, t, img_w, img_h), backdrop_fill)
+        path, strength = dim
+        if path is not None and strength > 0:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.translate(l, t)
+            painter.scale(dpr, dpr)
+            painter.fillPath(path, QColor(0, 0, 0, int(round(strength * 255))))
+            painter.restore()
         if canvas is not None and not canvas.isNull():
             cdpr = canvas.devicePixelRatio() or 1.0
-            x = m_px + canvas_origin.x() * dpr
-            y = m_px + canvas_origin.y() * dpr
+            x = l + canvas_origin.x() * dpr
+            y = t + canvas_origin.y() * dpr
             k = dpr / cdpr
             painter.drawPixmap(QRectF(x, y, canvas.width() * k, canvas.height() * k), canvas,
                                QRectF(0, 0, canvas.width(), canvas.height()))

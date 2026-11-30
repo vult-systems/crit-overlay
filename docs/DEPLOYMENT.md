@@ -16,7 +16,7 @@ the IT staff who manage them.
 ## Getting it onto a machine
 
 1. Download the release zip and check its SHA-256 against `SHA256SUMS.txt`:
-   `certutil -hashfile CritOverlay-v1.5.0-rc.5-win64.zip SHA256`
+   `certutil -hashfile CritOverlay-v2.0.0-win64.zip SHA256`
 2. Right-click the zip > Properties > **Unblock**, then extract it. Files
    extracted from a downloaded zip carry the "mark of the web", which makes
    SmartScreen prompt for the exe (and is reported by `--diagnose` as
@@ -116,7 +116,7 @@ screenshot_dir =        ; e.g. %USERPROFILE%\OneDrive\Crits
 
 The overlay covers one monitor at a time (by design; see
 [COMPATIBILITY.md](COMPATIBILITY.md#why-one-monitor-at-a-time)). Users move it
-with the toolbar's monitor button or F7. Configs from early 1.5.0
+with F7 or the toolbar's More menu. Configs from early 1.5.0
 development builds with `screens = auto` or `all` still work; they're treated as `cursor`, and a
 user's own settings file is rewritten to say so.
 

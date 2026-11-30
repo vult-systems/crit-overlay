@@ -5,7 +5,7 @@
 # What runs depends on the files changed (against the PR base, or the previous
 # main commit for a push):
 #   docs/**, top-level *.md, LICENSE   docs link check only
-#   tests/**                           also lint and unit tests
+#   tests/**                           also lint, the libmypaint build and unit tests
 #   anything else                      also both builds (build.bat, self-tests)
 # A push to main runs nothing when a pull request already passed full
 # validation (lint, tests, both builds) on the identical tree, which is the
@@ -129,8 +129,37 @@ jobs:
       # Invalid escapes etc. are only warnings today; fail on them now.
       - run: python -W error -m compileall -q -f crit_overlay packaging tests
 
-  test:
+  # The brush engine. Builds mypaint.dll once from the hash-pinned sources
+  # (third_party/libmypaint/build_libmypaint.py, MSVC and CMake from the
+  # runner image) and hands the staged crit_overlay/mypaint/ to the test and
+  # build jobs, so both builds ship the same DLL. Cached by the build inputs.
+  native:
     needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build == 'true'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crit_overlay/mypaint
+          key: libmypaint-${{ runner.os }}-${{ hashFiles('third_party/libmypaint/**') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.BUILD_PYTHON }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: python third_party/libmypaint/build_libmypaint.py
+      - run: python third_party/libmypaint/build_libmypaint.py --check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libmypaint
+          path: crit_overlay/mypaint/
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    needs: [changes, native]
     if: needs.changes.outputs.code == 'true'
     name: test (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.qt }})
     strategy:
@@ -152,15 +181,19 @@ jobs:
           cache: pip
           cache-dependency-path: ${{ matrix.lock }}
       - run: "python -m pip install --only-binary=:all: ${{ matrix.deps }}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: libmypaint
+          path: crit_overlay/mypaint
       - run: python -m unittest discover -s tests -t . -v
 
   build:
     name: build (${{ matrix.os }})
-    needs: [changes, lint, test]
+    needs: [changes, native, lint, test]
     # Runs after lint and tests pass, or without them for a release build.
     if: >-
       !cancelled() && needs.changes.outputs.build == 'true'
-      && needs.changes.result == 'success'
+      && needs.changes.result == 'success' && needs.native.result == 'success'
       && needs.lint.result != 'failure' && needs.test.result != 'failure'
     strategy:
       fail-fast: false
@@ -177,6 +210,11 @@ jobs:
           # the hashes in the lock.
           cache: pip
           cache-dependency-path: packaging/requirements-build.txt
+      # The native job's mypaint.dll; build.py then skips building it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: libmypaint
+          path: crit_overlay/mypaint
       # The same script as a local release build: hash-locked venv,
       # PyInstaller, static DLL audit, self-tests in clean/polluted/non-ASCII
       # environments, zip and SHA256SUMS.txt.
@@ -238,7 +276,7 @@ jobs:
   # that ran failed or was cancelled. Jobs skipped as not relevant pass.
   ci:
     if: always()
-    needs: [changes, docs, lint, test, build]
+    needs: [changes, docs, native, lint, test, build]
     runs-on: ubuntu-latest
     steps:
       - name: Require every needed job to pass

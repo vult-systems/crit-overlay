@@ -62,8 +62,6 @@ class CaptureCase(unittest.TestCase):
     def tearDown(self):
         self.o._settings_save_timer.stop()
         self.o._pass_through_badge.close()
-        if self.o._region_popup is not None:
-            self.o._region_popup.close()
         self.o.deleteLater()
         APP.processEvents()
         self.tmp.cleanup()
@@ -158,12 +156,18 @@ class CaptureCase(unittest.TestCase):
 
 
 class CaptureTests(CaptureCase):
+    def fit_center_y(self, height):
+        """Captures center in the space left between the docked toolbar
+        above and the canvas strip below."""
+        top, bottom = self.o._chrome_reserve()
+        return (height + top - bottom) / 2
+
     def test_selection_becomes_centered_capture(self):
         self.capture(QRect(50, 60, 400, 300))
         o = self.o
         center = o.capture.to_view(QPointF(200, 150))
         self.assertAlmostEqual(center.x(), 960, delta=1)
-        self.assertAlmostEqual(center.y(), 600, delta=1)
+        self.assertAlmostEqual(center.y(), self.fit_center_y(1200), delta=1)
         self.assertEqual(o.capture.scale, 1.0)
         self.assertEqual((o.capture.image.width(), o.capture.image.height()), (600, 450))
         self.assertEqual(self.painted(960, 600)[:3], GRAB_COLOR.getRgb()[:3])
@@ -196,14 +200,17 @@ class CaptureTests(CaptureCase):
         self.assertAlmostEqual(after.y() - before.y(), 50, delta=1)
         self.assertEqual(len(o.history), 1, "panning drew nothing")
 
-    def test_margin_change_recenters(self):
+    def test_margin_change_keeps_the_image_still(self):
+        # Like dragging an edge handle: only the margin's edge moves. Ctrl+0
+        # fits the whole canvas again.
         self.capture(QRect(50, 60, 400, 300))
         o = self.o
         o.capture.offset = QPointF(10, 10)
         o.set_margin_size(80)
+        self.assertEqual(o.capture.offset, QPointF(10, 10))
+        o.frame_capture()
         center = o.capture.to_view(QPointF(200, 150))
         self.assertAlmostEqual(center.x(), 960, delta=1)
-        self.assertAlmostEqual(center.y(), 600, delta=1)
 
     def test_margin_corners_have_no_seams(self):
         self.capture(QRect(50, 60, 400, 300))
@@ -254,14 +261,15 @@ class CaptureTests(CaptureCase):
         self.draw_line((900, 600), (1020, 600))
         self.assertEqual(self.painted(960, 600)[:3], GRAB_COLOR.getRgb()[:3])
 
-    def test_esc_with_capture_returns_to_selection(self):
+    def test_esc_with_capture_hides_and_keeps_it(self):
         self.capture(QRect(50, 60, 400, 300))
         o = self.o
+        cap = o.capture
         with mock.patch.object(o, "dismiss") as dismiss:
             o._escape()
-        dismiss.assert_not_called()
-        self.assertIsNone(o.capture)
-        self.assertTrue(o._selecting)
+        dismiss.assert_called_once()
+        self.assertIs(o.capture, cap, "the capture survives Esc")
+        self.assertFalse(o._selecting, "no new selection, no full-monitor switch")
 
     def test_esc_without_capture_hides(self):
         o = self.o
@@ -312,7 +320,13 @@ class CaptureTests(CaptureCase):
 
     def painted_device_rects(self):
         o = self.o
-        return o.grab().toImage(), o.capture.view_device_rects(o._margin_px(), o._window_dpr())[1]
+        # The floating toolbar and its status toast may sit over the image's
+        # top edge; this checks the image, not the chrome.
+        o.panel.hide()
+        o.toast_label.hide()
+        img = o.grab().toImage()
+        o.panel.show()
+        return img, o.capture.view_device_rects(o._margin_px(), o._window_dpr())[1]
 
     def test_odd_selection_at_150_percent_has_seamless_edges(self):
         # 401 x 301 logical at 150% is 601.5 x 451.5 device px: the case
@@ -358,7 +372,7 @@ class CaptureTests(CaptureCase):
         self.capture(QRect(101, 77, 401, 301))
         o = self.o
         shot = o.capture_export().toImage()
-        m = o.capture.margin_px(37)
+        m = o.capture.margin_px(37)[0]
         self.assertEqual((shot.width(), shot.height()), (601 + 2 * m, 451 + 2 * m))
         self.assert_no_seams(shot, QRect(m, m, 601, 451), "export")
 
@@ -592,7 +606,7 @@ class CaptureTests(CaptureCase):
             self.assertEqual(o.rect().size().height(), 1080)
             center = o.capture.to_view(QPointF(200, 150))
             self.assertAlmostEqual(center.x(), 960, delta=1)
-            self.assertAlmostEqual(center.y(), 540, delta=1)
+            self.assertAlmostEqual(center.y(), self.fit_center_y(1080), delta=1)
             self.assertEqual(o.capture.dpr, 1.5, "image keeps its resolution")
             self.assertEqual(o._canvas.devicePixelRatio(), 1.5, "strokes stay at export resolution")
             self.assertEqual(len(o.history), 1)
@@ -661,8 +675,7 @@ class CaptureTests(CaptureCase):
         o.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(900, 600), QPointF(900, 600),
                                      Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
         self.assertIsNotNone(o.cursor_pos)
-        with mock.patch.object(o, "dismiss"):
-            o._escape()
+        o.end_capture()
         self.assertIsNone(o.cursor_pos)
 
     def test_select_on_show(self):

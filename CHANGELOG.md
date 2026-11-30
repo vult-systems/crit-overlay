@@ -1,9 +1,87 @@
 # Changelog
 
-## Unreleased
+## v2.0.0
+
+A new production baseline: editable annotations, the libmypaint brush
+engine, critique tools and a new interface (#32). It supersedes the v1.5.0
+release candidates, which never became stable; everything they added
+(centered capture, tray, global hotkey, one monitor at a time) is included.
+v2.0.0 was published with its hardware checks still outstanding, by the
+owner's decision; they're tracked in #33, with the known limitations in
+[COMPATIBILITY.md](docs/COMPATIBILITY.md#known-limitations-v200).
+
+**Added**
+
+- **Editable annotations:** rectangles, ellipses, lines, arrows and text.
+  The Select tool (V) moves, resizes, rotates, recolors and restyles them,
+  with copy, cut, paste, duplicate, delete, arrow-key nudging and Shift
+  constraints. Edits keep stacking order and erased parts, and undo works
+  per change.
+- **Text** in six bundled fonts with real weights (IBM Plex Sans by default,
+  IBM Plex Mono, Barlow Condensed, Kalam, Architects Daughter, Permanent
+  Marker). Corner handles scale it, side handles set a wrap width.
+- **Rotation** for rectangles, ellipses, text and spotlights: a handle or an
+  angle field, with Shift snapping to 15°.
+- **libmypaint brushes** for every freehand stroke, erasers included: Studio
+  Pen, Pencil, Ink, Marker and Soft Brush, hard and soft erasers. Per-brush
+  pressure controls, a Soft / Normal / Firm pressure response, tilt and one
+  stabilizer setting. Alt + right-drag sets size and opacity on the canvas.
+- **Critique tools** (K): numbered markers, spotlights (Single or Multiple,
+  one shared dim) and magnified detail callouts with independent Zoom and
+  Size. All are editable with Select and export at full resolution.
+- **Composition guides** (G): grid, thirds, golden ratio and spiral, center
+  lines, diagonals.
+- **Image analysis:** grayscale, value groups, saturation, squint, exposure,
+  contrast and a mirrored view. Non-destructive and on screen only unless
+  included in the export. Hold O for the original, hold H to hide
+  annotations.
+- **Zoom and pan on a capture:** the mouse wheel zooms around the cursor,
+  Ctrl+0 fits, Ctrl+1 shows actual pixels.
+- **Whole-monitor capture** (Shift+R) next to area capture (R).
+- New shortcuts: V, U, T, K, Shift+N (restart numbering), Shift+Delete
+  (clear all, undoable), M (margin), Shift+B (backdrop), G, Shift+G,
+  Shift+H, Tab (hide the toolbar), Ctrl+C / X / V / D, Delete.
+
+**Changed**
+
+- **One floating toolbar** with the tools, a capture group (area, whole
+  monitor, save) and a properties row for the current tool. It docks above
+  a new capture and remembers its position per monitor. Application
+  commands (pass-through, next monitor, preferences, exit) moved to its
+  More menu.
+- **Canvas HUD** under the capture for the margin (on/off, linked or
+  per-side widths, any color, opacity, four edge handles on the canvas),
+  the backdrop, guides and analysis. It replaces the region button and
+  menu.
+- **Esc backs out one step** (panel, drag, shape in progress, selection)
+  and otherwise hides to the tray. It no longer discards a capture; R,
+  Shift+R or *Close capture* replace or close it.
+- The pen keeps pressure across show, capture and monitor switch: the
+  overlay takes the foreground, opts out of press-and-hold, and uses tool
+  windows instead of Qt popups (Qt turns pen input into mouse input while
+  a popup is open).
+- Darker neutral interface palette with Lucide icons.
+- **The eyedropper is removed** (I and Alt+click). The color picker covers
+  it.
+
+**Settings**
+
+- Settings version 4. Older settings carry over: text bold becomes a font
+  weight, retired fonts map to the bundled ones, the single margin width
+  becomes four linked sides, and white/black margin colors become hex
+  colors. Critique, guide and analysis settings last for the session only.
 
 **Build**
 
+- The brush engine is part of the build: `third_party/libmypaint/build_libmypaint.py`
+  builds a self-contained `mypaint.dll` (static C runtime) from hash-pinned
+  libmypaint 1.6.1, json-c 0.18 and mypaint-brushes 1.3.1 sources with
+  MSVC and CMake. The spec refuses to build without it, `verify_build.py`
+  checks it and its licenses, and the self-test checks that every brush
+  paints. Fonts and Lucide icons are vendored with their licenses.
+- CI builds `mypaint.dll` once per run in a cached `native` job and hands it
+  to every test job and both builds.
+- No new runtime dependencies: image analysis uses Qt only.
 - CI runs once per change instead of up to three times. Branch pushes no
   longer trigger it (pull requests and `main` do), and a push to `main`
   skips validation when its pull request already passed lint, tests and

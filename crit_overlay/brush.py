@@ -1,37 +1,27 @@
-"""The brush engine: centerline smoothing, stroke dynamics, compositing.
+"""Shapes, text and the layer helpers they share.
 
-Translucent strokes have to be flattened before they are blended. Painting a
-stroke as independent alpha-blended segments makes overlapping segments
-(corners, slow retraced curves) blend against earlier segments of the same
-stroke, so joints build up opacity and darken. render_stroke_layer() paints
-the whole stroke opaque on a small offscreen layer instead; callers apply
-stroke.opacity once via QPainter.setOpacity() when compositing it.
-
-Eraser strokes skip that step. CompositionMode_Clear sets destination alpha
-to 0, which is idempotent, so overlaps never build up.
-
-smoothed_path() resamples the raw points through a Catmull-Rom spline, since
-straight lines between sampled points facet on fast curves.
+Freehand painting is libmypaint (mypaint_engine.py, brushes.py). This module
+draws the editable annotations: shapes and text, each flattened opaque on its
+own small layer so a translucent annotation never darkens where it overlaps
+itself; callers apply stroke.opacity once when compositing.
 
 Layers are allocated at the monitor's device pixel ratio (new_layer), so on
-a 150% or 200% display strokes render at full physical resolution instead of
-being drawn at 100% and upscaled. All coordinates stay logical; QPainter
-applies the ratio.
+a 150% or 200% display they render at full physical resolution. All
+coordinates stay logical; QPainter applies the ratio.
 """
 
 import math
+from collections import OrderedDict
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
-
-CATMULL_ROM_SAMPLES = 6
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QFontMetricsF, QPainter, QPainterPath,
+                           QPalette, QPen, QPixmap, QTextDocument, QTextOption, QTransform)
 
 MIN_WIDTH_FACTOR = 0.35
 PRESSURE_WIDTH_FACTOR = 1.15
 
-# Stroke speed feeds into the effective "pressure" that drives width. Mice
-# report a constant fake pressure, so without this they draw a dead even
-# line, and fast pen strokes taper the way real ink does.
+# Shape outlines use the width a constant-pressure line had in the first
+# engine, so shape sizes stay as they were.
 SPEED_THIN_PX_PER_S = 2600.0
 SPEED_WIDTH_FLOOR = 0.55
 
@@ -45,93 +35,6 @@ def effective_pressure(pressure, speed_px_s):
 
 def width_for(base_size, blended_pressure):
     return base_size * (MIN_WIDTH_FACTOR + blended_pressure * PRESSURE_WIDTH_FACTOR)
-
-
-def _catmull_rom_point(p0, p1, p2, p3, t):
-    t2 = t * t
-    t3 = t2 * t
-    x = 0.5 * (
-        (2 * p1.x())
-        + (-p0.x() + p2.x()) * t
-        + (2 * p0.x() - 5 * p1.x() + 4 * p2.x() - p3.x()) * t2
-        + (-p0.x() + 3 * p1.x() - 3 * p2.x() + p3.x()) * t3
-    )
-    y = 0.5 * (
-        (2 * p1.y())
-        + (-p0.y() + p2.y()) * t
-        + (2 * p0.y() - 5 * p1.y() + 4 * p2.y() - p3.y()) * t2
-        + (-p0.y() + 3 * p1.y() - 3 * p2.y() + p3.y()) * t3
-    )
-    return QPointF(x, y)
-
-
-def smoothed_path(points, samples=CATMULL_ROM_SAMPLES, extra_before=None):
-    """points: [(QPointF, pressure), ...]. Returns a denser list of the same
-    shape, resampled along a Catmull-Rom spline.
-
-    extra_before is the point preceding points[0] in the full stroke, for
-    callers passing a mid-stroke window rather than a whole stroke. Without
-    it the first segment duplicates points[0] as its own predecessor, which
-    is right at a real stroke start and wrong at a window boundary.
-    """
-    n = len(points)
-    if n < 3:
-        return list(points)
-
-    out = []
-    for i in range(n - 1):
-        if i > 0:
-            p0 = points[i - 1][0]
-        elif extra_before is not None:
-            p0 = extra_before
-        else:
-            p0 = points[i][0]
-        p1, pr1 = points[i]
-        p2, pr2 = points[i + 1]
-        p3 = points[i + 2][0] if i + 2 < n else p2
-        steps = samples if i < n - 2 else samples + 1
-        for s in range(steps):
-            t = s / samples
-            out.append((_catmull_rom_point(p0, p1, p2, p3, t), pr1 + (pr2 - pr1) * t))
-    return out
-
-
-def segments_for_points(points, size, extra_before=None):
-    """Returns [(QPointF, width), ...] ready to paint. One entry is a tap
-    (draw a dot), two or more is a polyline of round-capped segments.
-
-    Takes a points list rather than a Stroke so callers can render a window
-    of a stroke. extra_before is forwarded to smoothed_path().
-    """
-    if not points:
-        return []
-    if len(points) == 1:
-        p, pressure = points[0]
-        return [(p, width_for(size, pressure))]
-    return [(p, width_for(size, pr)) for p, pr in smoothed_path(points, extra_before=extra_before)]
-
-
-def stroke_segments(stroke):
-    return segments_for_points(stroke.points, stroke.size)
-
-
-def paint_segments(painter, segments, color):
-    """Paints pre-computed (point, width) segments in a flat color. Callers
-    control translucency via color.alpha() or painter.setOpacity()."""
-    if not segments:
-        return
-    if len(segments) == 1:
-        p, w = segments[0]
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawEllipse(p, w / 2, w / 2)
-        return
-    for i in range(1, len(segments)):
-        p0, w0 = segments[i - 1]
-        p1, w1 = segments[i]
-        width = (w0 + w1) / 2
-        painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        painter.drawLine(p0, p1)
 
 
 def new_layer(logical_size, dpr=1.0):
@@ -155,25 +58,132 @@ def logical_rect(origin, pixmap):
     return QRect(origin, QSize(math.ceil(pixmap.width() / dpr), math.ceil(pixmap.height() / dpr)))
 
 
-def _segment_bounds(segments, margin=3.0):
-    xs = [p.x() for p, _ in segments]
-    ys = [p.y() for p, _ in segments]
-    pad = max((w for _, w in segments), default=0.0) / 2 + margin
-    rect = QRectF(min(xs) - pad, min(ys) - pad, max(xs) - min(xs) + pad * 2, max(ys) - min(ys) + pad * 2)
-    return rect.toAlignedRect()
+# -- shapes ------------------------------------------------------------------
+#
+# A shape is a Stroke with .shape set and two points, start and end. It is
+# rendered through the same opaque-layer path as a freehand stroke, at the
+# constant width a mouse stroke gets, so it composites, erases, undoes and
+# exports like any other stroke.
+
+SHAPE_PRESSURE = 0.65
+ARROW_HEAD_ANGLE = math.radians(28)
 
 
-def render_stroke_layer(stroke, segments, dpr=1.0):
-    """Flattens a non-eraser stroke onto an opaque offscreen pixmap sized to
-    its bounding box. Returns (pixmap, origin) to composite at, or None if
-    there is nothing to draw. The caller applies stroke.opacity once when
-    compositing. See the module docstring."""
-    if not segments:
+def shape_width(size):
+    return width_for(size, effective_pressure(SHAPE_PRESSURE, 0.0))
+
+
+def constrain_end(shape, start, end):
+    """Shift-constraint: squares and circles for rect/ellipse, 45-degree
+    steps for line/arrow."""
+    dx, dy = end.x() - start.x(), end.y() - start.y()
+    if shape not in ("line", "arrow"):
+        side = max(abs(dx), abs(dy))
+        return QPointF(start.x() + math.copysign(side, dx or 1.0), start.y() + math.copysign(side, dy or 1.0))
+    length = math.hypot(dx, dy)
+    step = math.pi / 4
+    angle = round(math.atan2(dy, dx) / step) * step
+    return QPointF(start.x() + length * math.cos(angle), start.y() + length * math.sin(angle))
+
+
+def shape_path(stroke):
+    """The shape's outline as a QPainterPath, in stroke coordinates."""
+    if stroke.shape == "callout":
+        path = QPainterPath()
+        if stroke.extra.get("dest") is not None:
+            path.addPath(_region_path(stroke.variant, stroke.extra["dest"]))
+        path.addPath(_region_path(stroke.variant, callout_source_rect(stroke)))
+        return path
+    if stroke.shape in ("marker", "spotlight"):
+        (a, _), (b, _) = stroke.points[0], stroke.points[-1]
+        kind = "ellipse" if stroke.variant in ("circle", "ellipse") else "rect"
+        return _region_path(kind, QRectF(a, b).normalized())
+    (a, _), (b, _) = stroke.points[0], stroke.points[-1]
+    path = QPainterPath()
+    if stroke.shape == "rect":
+        path.addRect(QRectF(a, b).normalized())
+    elif stroke.shape == "ellipse":
+        path.addEllipse(QRectF(a, b).normalized())
+    else:
+        path.moveTo(a)
+        path.lineTo(b)
+        if stroke.shape == "arrow":
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            length = math.hypot(dx, dy)
+            if length > 0:
+                w = shape_width(stroke.size)
+                head = min(max(w * 3.0, 10.0), length * 0.5)
+                back = math.atan2(-dy, -dx)
+                for side in (-1, 1):
+                    ang = back + side * ARROW_HEAD_ANGLE
+                    path.moveTo(b)
+                    path.lineTo(b.x() + head * math.cos(ang), b.y() + head * math.sin(ang))
+    return path
+
+
+ROTATABLE = ("rect", "ellipse", "text", "spotlight")
+
+
+def local_rect(stroke):
+    """The annotation's unrotated box, in local coordinates."""
+    if stroke.shape == "text":
+        return text_rect(stroke)
+    if stroke.shape in ("line", "arrow"):
+        return shape_path(stroke).boundingRect()
+    if stroke.shape == "callout":
+        return callout_bounds(stroke)
+    return QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
+
+
+def rotation_pivot(stroke):
+    """The local point rotation turns about. Text turns about its anchor,
+    so typing into rotated text grows it along its baseline instead of
+    shifting it; shapes turn about their center. (Interactive rotation
+    keeps the visual center still either way; see selection.rotated.)"""
+    if stroke.shape == "text":
+        return stroke.points[0][0]
+    return local_rect(stroke).center()
+
+
+def local_transform(stroke):
+    """Local (unrotated) coordinates to canvas coordinates. Identity for an
+    unrotated annotation. Rendering, export, hit testing, handles and text
+    editing all go through this one transform."""
+    angle = getattr(stroke, "rotation", 0.0) or 0.0
+    if not angle or stroke.shape not in ROTATABLE or not stroke.points:
+        return QTransform()
+    p = rotation_pivot(stroke)
+    return QTransform().translate(p.x(), p.y()).rotate(angle).translate(-p.x(), -p.y())
+
+
+def shape_bounds(stroke, margin=3.0):
+    if stroke.shape == "callout":
+        pad = shape_width(stroke.size) + margin
+        return callout_bounds(stroke).adjusted(-pad, -pad, pad, pad).toAlignedRect()
+    if stroke.shape == "text":
+        margin = max(margin, text_margin(stroke))
+        local = text_rect(stroke).adjusted(-margin, -margin, margin, margin)
+    else:
+        pad = shape_width(stroke.size) / 2 + margin
+        local = shape_path(stroke).boundingRect().adjusted(-pad, -pad, pad, pad)
+    return local_transform(stroke).mapRect(local).toAlignedRect()
+
+
+def shape_is_degenerate(stroke, min_extent):
+    if stroke.shape == "text":
+        return not stroke.text.strip()
+    (a, _), (b, _) = stroke.points[0], stroke.points[-1]
+    return max(abs(b.x() - a.x()), abs(b.y() - a.y())) < min_extent
+
+
+def render_shape_layer(stroke, dpr=1.0):
+    """Like render_stroke_layer, for a shape. Returns (pixmap, origin) or
+    None."""
+    if not stroke.points or (stroke.shape not in ("text", "callout") and len(stroke.points) < 2):
         return None
-    bounds = _segment_bounds(segments)
+    bounds = shape_bounds(stroke)
     if bounds.width() <= 0 or bounds.height() <= 0:
         return None
-
     layer = new_layer(bounds.size(), dpr)
     painter = QPainter(layer)
     try:
@@ -181,7 +191,324 @@ def render_stroke_layer(stroke, segments, dpr=1.0):
         painter.translate(-bounds.topLeft())
         color = QColor(stroke.color)
         color.setAlpha(255)
-        paint_segments(painter, segments, color)
+        painter.save()
+        painter.setTransform(local_transform(stroke), True)
+        if stroke.shape == "text":
+            paint_text(painter, stroke, color)
+        elif stroke.shape == "marker":
+            paint_marker(painter, stroke, color)
+        elif stroke.shape == "spotlight":
+            if stroke.extra.get("edge", True):
+                painter.setPen(QPen(color, shape_width(stroke.size)))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(shape_path(stroke))
+        elif stroke.shape == "callout":
+            paint_callout(painter, stroke, color)
+        else:
+            painter.setPen(QPen(color, shape_width(stroke.size), Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(shape_path(stroke))
+        painter.restore()
+        # Erasers are in canvas coordinates: drawn after the rotation is undone.
+        if stroke.erasures:
+            from . import brushes
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            for eraser, transform in stroke.erasures:
+                found = brushes.freehand_layer(eraser, dpr)
+                if found is None:
+                    continue
+                painter.save()
+                painter.setTransform(transform, True)
+                painter.setOpacity(max(0.01, min(1.0, eraser.opacity)))
+                painter.drawPixmap(found[1], found[0])
+                painter.restore()
     finally:
         painter.end()
     return layer, bounds.topLeft()
+
+
+# -- text ----------------------------------------------------------------------
+#
+# Text is a Stroke with shape "text": an anchor point, the text, a pixel size
+# (stroke.size, in stroke coordinates), a TextStyle and an optional wrap
+# width (stroke.box_width, None for one line per paragraph). The anchor is
+# the block's top edge at its left, center or right, by alignment, so text
+# grows away from where it was clicked.
+#
+# One QTextDocument lays the text out at a fixed reference pixel size with
+# design metrics and no hinting. Everything else (painting, bounds, handles,
+# hit testing, the caret, export) reads that layout and scales it by
+# size / REF_PX, so a text scales exactly linearly: no whole-pixel font
+# steps, and the box that is drawn is the box that is hit and resized.
+
+REF_PX = 100
+_DOC_CACHE = OrderedDict()
+_DOC_CACHE_SIZE = 128
+_ALIGN = {"left": Qt.AlignmentFlag.AlignLeft, "center": Qt.AlignmentFlag.AlignHCenter,
+          "right": Qt.AlignmentFlag.AlignRight}
+
+
+def text_scale(stroke):
+    return max(stroke.size, 1e-6) / REF_PX
+
+
+def _ref_width(stroke):
+    if stroke.box_width is None:
+        return None
+    return max(1.0, stroke.box_width / text_scale(stroke))
+
+
+def configure_document(doc, stroke):
+    """Give `doc` the layout of `stroke` at the reference size. The editor
+    calls this on its own document so its caret moves over the same lines."""
+    font = QFont(stroke.font.family)
+    font.setPixelSize(REF_PX)
+    from . import text_fonts
+    font.setWeight(QFont.Weight(text_fonts.weight(stroke.font.family, stroke.font.weight)))
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    doc.setDocumentMargin(0)
+    doc.setUseDesignMetrics(True)
+    doc.setDefaultFont(font)
+    ref_width = _ref_width(stroke)
+    option = QTextOption(_ALIGN.get(stroke.font.align, Qt.AlignmentFlag.AlignLeft))
+    option.setWrapMode(QTextOption.WrapMode.NoWrap if ref_width is None
+                       else QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    doc.setDefaultTextOption(option)
+    if ref_width is None:
+        doc.setTextWidth(-1)
+        # A caret's width at least, so an empty box still has a place to show.
+        ref_width = max(doc.idealWidth(), QFontMetricsF(font).averageCharWidth() * 0.5)
+    doc.setTextWidth(ref_width)
+
+
+def text_document(stroke):
+    """The laid-out QTextDocument for `stroke`, at the reference size.
+    Cached; treat it as read-only."""
+    ref_width = _ref_width(stroke)
+    key = (stroke.text, stroke.font.family, stroke.font.weight, stroke.font.align,
+           None if ref_width is None else round(ref_width, 3))
+    doc = _DOC_CACHE.get(key)
+    if doc is not None:
+        _DOC_CACHE.move_to_end(key)
+        return doc
+    doc = QTextDocument()
+    doc.setUndoRedoEnabled(False)
+    doc.setPlainText(stroke.text)
+    configure_document(doc, stroke)
+    _DOC_CACHE[key] = doc
+    while len(_DOC_CACHE) > _DOC_CACHE_SIZE:
+        _DOC_CACHE.popitem(last=False)
+    return doc
+
+
+def text_rect(stroke):
+    """The text block's layout rect, in stroke coordinates."""
+    size = text_document(stroke).size()
+    s = text_scale(stroke)
+    width, height = size.width() * s, size.height() * s
+    anchor = stroke.points[0][0]
+    left = {"left": anchor.x(), "center": anchor.x() - width / 2, "right": anchor.x() - width}[stroke.font.align]
+    return QRectF(left, anchor.y(), width, height)
+
+
+def text_anchor(align, left, top, width):
+    """The anchor point for a block whose rect starts at (left, top)."""
+    x = {"left": left, "center": left + width / 2, "right": left + width}[align]
+    return QPointF(x, top)
+
+
+def to_text_space(stroke, point):
+    """A stroke-coordinate point in the reference layout's coordinates."""
+    rect = text_rect(stroke)
+    s = text_scale(stroke)
+    return QPointF((point.x() - rect.left()) / s, (point.y() - rect.top()) / s)
+
+
+def from_text_space(stroke, point, rect=None):
+    rect = rect or text_rect(stroke)
+    s = text_scale(stroke)
+    return QPointF(rect.left() + point.x() * s, rect.top() + point.y() * s)
+
+
+def text_margin(stroke):
+    """Room around the layout rect for glyphs that overhang it (italics,
+    script swashes)."""
+    return max(3.0, stroke.size * 0.25)
+
+
+def paint_text(painter, stroke, color):
+    doc = text_document(stroke)
+    rect = text_rect(stroke)
+    painter.save()
+    painter.translate(rect.topLeft())
+    s = text_scale(stroke)
+    painter.scale(s, s)
+    painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    ctx = QAbstractTextDocumentLayout.PaintContext()
+    ctx.palette.setColor(QPalette.ColorRole.Text, color)
+    doc.documentLayout().draw(painter, ctx)
+    painter.restore()
+
+
+# -- critique annotations ------------------------------------------------------
+#
+# Markers, spotlights and callouts are shapes like the others: they render
+# into the stroke layer through render_shape_layer, so they stack, select,
+# transform, undo and export the same way. A spotlight's dimming is not in
+# its layer: it is one mask over the image for every spotlight together
+# (spotlight_mask), drawn under the annotations. A callout samples the
+# captured image (set_callout_source), never the stroke layer or the
+# interface, so it can't magnify itself.
+
+_callout_source = None  # QImage of the capture as shown (analysis view), or None
+
+
+def set_callout_source(image):
+    global _callout_source
+    _callout_source = image
+
+
+def callout_source():
+    return _callout_source
+
+
+def _region_path(kind, rect):
+    path = QPainterPath()
+    if kind in ("ellipse", "circle"):
+        path.addEllipse(rect)
+    else:
+        path.addRect(rect)
+    return path
+
+
+def callout_source_rect(stroke):
+    """The region a callout magnifies: its own size (extra["src_size"]),
+    centered on its point. The magnified view has the same proportions, so
+    nothing is stretched; zoom is the view's width over this one's."""
+    dest = stroke.extra.get("dest")
+    if dest is None or "src_size" not in stroke.extra:  # still being drawn: two points
+        return QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
+    c = stroke.points[0][0]
+    w, h = stroke.extra["src_size"]
+    return QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
+
+
+def callout_zoom(stroke):
+    dest = stroke.extra.get("dest")
+    src = callout_source_rect(stroke)
+    if dest is None or src.width() <= 1e-9:
+        return 1.0
+    return dest.width() / src.width()
+
+
+def callout_bounds(stroke):
+    src = callout_source_rect(stroke)
+    dest = stroke.extra.get("dest")
+    return src.united(dest) if dest is not None else src
+
+
+def _support(kind, rect, nx, ny):
+    """The point of an ellipse or rect furthest along (nx, ny)."""
+    c = rect.center()
+    if kind in ("ellipse", "circle"):
+        rx, ry = rect.width() / 2, rect.height() / 2
+        k = math.hypot(nx * rx, ny * ry) or 1.0
+        return QPointF(c.x() + rx * rx * nx / k, c.y() + ry * ry * ny / k)
+    return QPointF(rect.right() if nx >= 0 else rect.left(), rect.bottom() if ny >= 0 else rect.top())
+
+
+def callout_lines(stroke):
+    """Two lines joining the source to the destination along their outer
+    sides, as a magnifier is usually drawn."""
+    src = callout_source_rect(stroke)
+    dest = stroke.extra.get("dest")
+    if dest is None:
+        return []
+    dx, dy = dest.center().x() - src.center().x(), dest.center().y() - src.center().y()
+    d = math.hypot(dx, dy)
+    if d < 1e-6 or src.intersects(dest):
+        return []
+    nx, ny = -dy / d, dx / d
+    kind = stroke.variant or "ellipse"
+    return [(_support(kind, src, sx * nx, sx * ny), _support(kind, dest, sx * nx, sx * ny)) for sx in (1, -1)]
+
+
+def paint_callout(painter, stroke, color):
+    kind = stroke.variant or "ellipse"
+    src = callout_source_rect(stroke)
+    dest = stroke.extra.get("dest")
+    pen = QPen(color, shape_width(stroke.size), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+               Qt.PenJoinStyle.RoundJoin)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    if dest is None:  # being drawn: the source region only
+        painter.setPen(pen)
+        painter.drawPath(_region_path(kind, src))
+        return
+    if stroke.extra.get("lines", True):
+        thin = QPen(pen)
+        thin.setWidthF(max(1.0, pen.widthF() * 0.6))
+        painter.setPen(thin)
+        for a, b in callout_lines(stroke):
+            painter.drawLine(a, b)
+    painter.setPen(pen)
+    painter.drawPath(_region_path(kind, src))
+    image = _callout_source
+    painter.save()
+    painter.setClipPath(_region_path(kind, dest), Qt.ClipOperation.IntersectClip)
+    painter.fillRect(dest, QColor(24, 24, 27))
+    if image is not None and not image.isNull():
+        d = image.devicePixelRatio() or 1.0
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawImage(dest, image, QRectF(src.x() * d, src.y() * d, src.width() * d, src.height() * d))
+    painter.restore()
+    painter.setPen(pen)
+    painter.drawPath(_region_path(kind, dest))
+
+
+def marker_text_color(stroke):
+    mode = stroke.extra.get("text", "auto")
+    if mode == "light":
+        return QColor(255, 255, 255)
+    if mode == "dark":
+        return QColor(17, 17, 19)
+    c = QColor(stroke.color)
+    lum = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
+    return QColor(17, 17, 19) if lum > 0.55 else QColor(255, 255, 255)
+
+
+def paint_marker(painter, stroke, color):
+    rect = QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    if stroke.variant == "square":
+        r = rect.height() * 0.2
+        painter.drawRoundedRect(rect, r, r)
+    else:
+        painter.drawEllipse(rect)
+    text = stroke.text or ""
+    if not text:
+        return
+    font = QFont("IBM Plex Sans")
+    font.setWeight(QFont.Weight.Bold)
+    scale = {1: 0.58, 2: 0.5}.get(len(text), 0.38)
+    font.setPixelSize(max(1, round(rect.height() * scale)))
+    painter.setFont(font)
+    painter.setPen(marker_text_color(stroke))
+    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+
+def spotlight_mask(spotlights, area, strength):
+    """(path, strength): `area` minus the union of every spotlight region
+    (in their rotated places). One fill for all of them, so overlapping
+    spotlights never dim twice or leave seams."""
+    holes = QPainterPath()
+    holes.setFillRule(Qt.FillRule.WindingFill)
+    for s in spotlights:
+        holes.addPath(local_transform(s).map(shape_path(s)))
+    if strength <= 0.0 or not spotlights:
+        return None, 0.0
+    outer = QPainterPath()
+    outer.addRect(QRectF(area))
+    return outer.subtracted(holes.simplified()), strength
