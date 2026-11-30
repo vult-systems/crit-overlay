@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QSlider,
@@ -694,7 +695,15 @@ class Overlay(QWidget):
         return (not self._ui_hidden and not self.pass_through and not self._grabbing and not getattr(self, "_capturing", False)
                 and not self._selecting)
 
+    def _sync_capture_button(self):
+        """Region Capture shows as active (amber) while its selection drag
+        is pending."""
+        btn = getattr(self, "capture_btn", None)
+        if btn is not None and btn.isChecked() != bool(self._selecting):
+            btn.setChecked(bool(self._selecting))
+
     def _sync_canvas_strip(self):
+        self._sync_capture_button()
         strip = getattr(self, "canvas_strip", None)
         if strip is None:
             return
@@ -1096,17 +1105,26 @@ class Overlay(QWidget):
         logo.setPixmap(theme.logo_pixmap(36, max(2.0, dpr)))
         h.addWidget(logo)
         text = QWidget(brand)
-        tv = QVBoxLayout(text)
-        tv.setContentsMargins(0, 0, 0, 0)
-        tv.setSpacing(0)
+        grid = QGridLayout(text)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(0)
         title = QLabel("CritOverlay", text)
         title.setObjectName("BrandTitle")
         desc = QLabel("Floating Annotation Overlay", text)
         desc.setObjectName("BrandDescriptor")
-        tv.addWidget(title)
-        tv.addWidget(desc)
-        tv.addSpacing(5)
-        tv.addWidget(HatchRule(text, 5))
+        # Identification, right-aligned on the title and descriptor lines.
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
+        self.brand_version = QLabel(f"v{C.APP_VERSION}", text)
+        self.brand_version.setObjectName("BrandMeta")
+        sys_id = QLabel("SYS/001", text)
+        sys_id.setObjectName("BrandMeta")
+        grid.addWidget(title, 0, 0, Qt.AlignmentFlag.AlignBottom)
+        grid.addWidget(self.brand_version, 0, 1, right)
+        grid.addWidget(desc, 1, 0)
+        grid.addWidget(sys_id, 1, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        grid.setRowMinimumHeight(2, 5)
+        grid.addWidget(HatchRule(text, 5), 3, 0, 1, 2)
         h.addWidget(text)
         self.brand_text = text
         self._hoverable(logo, f"{C.APP_NAME} {C.APP_VERSION}")
@@ -1163,10 +1181,10 @@ class Overlay(QWidget):
         top.addStretch(1)
         self._separator(panel, top)
         # Capture group: an area, the whole monitor, then save.
-        self.capture_btn = tool("region", "Capture an area to annotate (R)")
+        self.capture_btn = tool("region", "Capture an area to annotate (R)", True)
         self.full_capture_btn = tool("monitor", "Capture the whole monitor (Shift+R)")
         self.snap_btn = tool("snapshot", "Save the annotated image (F9)")
-        self.capture_btn.clicked.connect(self.begin_region_selection)
+        self.capture_btn.clicked.connect(lambda: (self.begin_region_selection(), self._sync_capture_button()))
         self.full_capture_btn.clicked.connect(self.capture_full_monitor)
         self.snap_btn.clicked.connect(self.capture_annotated)
         self._separator(panel, top)
@@ -2965,7 +2983,7 @@ class Overlay(QWidget):
 
     def _backdrop_icon(self, value):
         if value is None:
-            return icons.build_icon("backdrop", weight="bold", size=18)
+            return icons.build_icon("backdrop", theme.P.ink_subtle, weight="bold", size=18)
         return swatch_icon("#ffffff" if value == "white" else "#000000", 16)
 
     def _set_backdrop(self, value):

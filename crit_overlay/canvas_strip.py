@@ -64,7 +64,11 @@ _HEADER = 18
 _GAP = 8
 
 
-def _icon(name):
+def _icon(name, muted_off=False):
+    """A HUD chip icon. muted_off: dimmer while off, ink while on (the
+    neutral on-state of canvas settings)."""
+    if muted_off:
+        return icons.build_icon(name, theme.P.ink_subtle, size=ICON, weight="bold", active_color=theme.P.ink)
     return icons.build_icon(name, size=ICON, weight="bold", active_color=theme.P.active_ink)
 
 
@@ -118,9 +122,9 @@ class CanvasStrip(ChromeFrame):
             h.addWidget(w)
             return w, g
 
-        def chip(parent, layout, text, icon_name, tip, checkable=False, split=False):
-            b = ChipButton(parent, text, _icon(icon_name) if icon_name else None, ICON, split=split,
-                           object_name="HudChip")
+        def chip(parent, layout, text, icon_name, tip, checkable=False, split=False, on_style="tile"):
+            icon = _icon(icon_name, muted_off=on_style == "inset") if icon_name else None
+            b = ChipButton(parent, text, icon, ICON, split=split, object_name="HudChip", on_style=on_style)
             b.setCheckable(checkable)
             overlay._hoverable(b, tip)
             layout.addWidget(b)
@@ -138,7 +142,7 @@ class CanvasStrip(ChromeFrame):
         self.toggle = chip(self.margin_row, g, "MARGIN", "margin_band",
                            "Margin (on/off): a band around the image for notes, saved with it. Drag its "
                            "edge handles to size it; the caret has exact widths and Reset",
-                           checkable=True, split=True)
+                           checkable=True, split=True, on_style="inset")
         self.toggle.toggled.connect(overlay.set_margin_enabled)
         self.toggle.menuRequested.connect(self._show_dims)
         self.dims_btn = self.toggle  # the caret opens the exact widths
@@ -154,7 +158,7 @@ class CanvasStrip(ChromeFrame):
 
         # -- backdrop -------------------------------------------------------------
         self.backdrop_row, g = group()
-        self.backdrop_btn = chip(self.backdrop_row, g, "BACKDROP", None, "", checkable=True)
+        self.backdrop_btn = chip(self.backdrop_row, g, "BACKDROP", None, "", checkable=True, on_style="inset")
         self.backdrop_btn.clicked.connect(self._show_backdrop_menu)
         self.backdrop_opacity_field = percent_field("Strength", 10, 100, "Backdrop strength", self.backdrop_row,
                                                     track=True, width=176)

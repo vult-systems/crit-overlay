@@ -661,8 +661,14 @@ class ChipButton(QToolButton):
     menuRequested = Signal()
     CARET = 18
 
-    def __init__(self, parent=None, text="", icon=None, icon_size=None, split=False, object_name="Chip"):
+    def __init__(self, parent=None, text="", icon=None, icon_size=None, split=False, object_name="Chip",
+                 on_style="tile"):
         super().__init__(parent)
+        # How a checked HUD chip shows "on": "tile" (amber behind the icon,
+        # for view aids) or "inset" (neutral, for canvas settings).
+        self.on_style = on_style
+        if on_style != "tile":
+            self.setProperty("onstyle", on_style)
         self.setObjectName(object_name)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if text
@@ -703,7 +709,7 @@ class ChipButton(QToolButton):
     def _tile(self):
         """True when "on" shows as an amber tile behind the icon (HUD
         chips) rather than an amber chip."""
-        return self.objectName() == "HudChip"
+        return self.objectName() == "HudChip" and self.on_style == "tile"
 
     def paintEvent(self, e):
         if self.isChecked() and self._tile() and not self.icon().isNull():
@@ -724,7 +730,8 @@ class ChipButton(QToolButton):
         if not self.isEnabled():
             color = QColor(theme.P.ink_disabled)
         if self._split:
-            p.setPen(QPen(QColor(theme.P.active_ink if on_amber else theme.P.border), 1))
+            p.setPen(QPen(QColor(theme.P.active_ink if on_amber else theme.P.border_strong
+                             if self.isChecked() else theme.P.border), 1))
             x = r.left() - 0.5
             p.drawLine(QPointF(x, 6), QPointF(x, self.height() - 6))
         pen = QPen(color, 1.2)

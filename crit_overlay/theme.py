@@ -218,10 +218,15 @@ def toolbar_style(p=None):
         padding: 3px 6px 3px 6px;
         min-height: {M.chip_height - 8}px;
     }}
-    /* An on feature keeps a neutral chip; ChipButton paints an amber tile
-       behind its icon. */
+    /* On, for a canvas setting (margin, backdrop): neutral, an inset with a
+       firmer edge. On, for a view aid (guides, analysis): ChipButton paints
+       an amber tile behind the icon, the chip itself stays neutral. */
     QToolButton#HudChip:checked {{ background: transparent; color: {p.ink}; }}
     QToolButton#HudChip:checked:hover {{ background: {hover}; }}
+    QFrame#Toolbar QToolButton#HudChip[onstyle="inset"]:checked {{
+        background: {p.surface_inset}; border-color: {p.border_strong};
+    }}
+    QFrame#Toolbar QToolButton#HudChip[onstyle="inset"]:checked:hover {{ background: {p.surface_alt}; }}
     QToolButton#Seg {{ padding: 4px 10px; border: 1px solid {p.border}; border-radius: {M.radius_chip}px; }}
     QToolButton#Seg:checked {{ border-color: {p.active}; }}
     /* Selected (an option of the current tool) is quieter than active
@@ -250,6 +255,7 @@ def toolbar_style(p=None):
     QFrame#Toolbar QLabel#BrandDescriptor {{ font-size: {T.descriptor_px}px; color: {p.ink}; }}
     QFrame#Toolbar QLabel#HudHeading {{ font-size: {T.heading_px}px; font-weight: 600; color: {p.ink}; }}
     QFrame#Toolbar QLabel#HudMeta {{ font-size: {T.meta_px}px; color: {p.ink_muted}; letter-spacing: 0.3px; }}
+    QFrame#Toolbar QLabel#BrandMeta {{ font-size: {T.meta_px - 1}px; color: {p.ink_subtle}; letter-spacing: 0.3px; }}
     QFrame#Sep {{ background: {p.border}; }}
     QFrame#Rule {{ background: {p.border}; }}
     QSlider {{ min-height: 24px; }}
@@ -317,6 +323,27 @@ def field_style(p=None):
                                                   color: {p.ink}; }}
     QComboBox#FontPick QAbstractItemView::item:hover {{ background: {hover}; }}
     QComboBox#FontPick QAbstractItemView::item:selected {{ background: {p.active}; color: {p.active_ink}; }}
+"""
+
+
+def qmenu_style(p=None):
+    """Native QMenus (the tray menu) in the chrome's language."""
+    p = p or P
+    return f"""
+    QMenu {{
+        font-family: {FONT_STACK};
+        font-size: {T.body_px}px;
+        color: {p.ink};
+        background: {p.surface};
+        border: 1px solid {p.border};
+        border-radius: {M.radius_control}px;
+        padding: 5px;
+    }}
+    QMenu::item {{ padding: 6px 22px 6px 12px; border-radius: {M.radius_chip}px; background: transparent; }}
+    QMenu::item:selected {{ background: {p.ink_rgba(p.hover_a)}; color: {p.ink}; }}
+    QMenu::item:disabled {{ color: {p.ink_disabled}; }}
+    QMenu::separator {{ height: 1px; background: {p.border}; margin: 4px 6px; }}
+    QMenu::indicator {{ width: 14px; height: 14px; margin-left: 4px; }}
 """
 
 
