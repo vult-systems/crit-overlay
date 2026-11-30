@@ -12,6 +12,7 @@ python -m pyflakes crit_overlay packaging tests             # lint, as CI runs i
 python -W error -m compileall -q -f crit_overlay packaging tests
 python packaging/check_docs.py                              # Markdown links and anchors
 python -m crit_overlay --selftest                           # real run from source; exit 0 = pass
+python -m ui_lab                                            # UI Lab: live gallery of the real widgets (dev only, not shipped)
 packaging\build.bat                                         # locked build + verification + zip + SHA256SUMS
 ```
 

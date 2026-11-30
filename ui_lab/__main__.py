@@ -1,0 +1,37 @@
+"""python -m ui_lab [--page N] [--background Mockup|Surface|Dark|Artwork] [--auto]"""
+
+import argparse
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m ui_lab", description="CritOverlay UI Lab (development only)")
+    parser.add_argument("--page", type=int, default=0, help="page to open (0 is the first)")
+    parser.add_argument("--background", default="Mockup", help="Mockup, Surface, Dark or Artwork")
+    parser.add_argument("--auto", action="store_true", help="reload when a source file is saved")
+    parser.add_argument("--geometry", default="", help=argparse.SUPPRESS)
+    args, qt_args = parser.parse_known_args(argv)
+
+    app = QApplication([sys.argv[0]] + qt_args)
+    from PySide6.QtGui import QFont
+    from crit_overlay import text_fonts, theme
+    text_fonts.load()  # the bundled faces, Inter included
+    font = QFont(theme.FONT_FAMILY)
+    font.setPixelSize(theme.T.body_px)
+    app.setFont(font)
+    from .window import BACKGROUNDS, LabWindow
+    window = LabWindow(args.page, args.background if args.background in BACKGROUNDS else "Mockup", args.auto)
+    try:
+        x, y, w, h = (int(n) for n in args.geometry.split(","))
+        window.setGeometry(x, y, w, h)
+        window.show()
+    except ValueError:
+        window.resize(1360, 900)
+        window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

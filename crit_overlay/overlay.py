@@ -1112,7 +1112,7 @@ class Overlay(QWidget):
         grid.setVerticalSpacing(0)
         title = QLabel("CritOverlay", text)
         title.setObjectName("BrandTitle")
-        desc = QLabel("Floating Annotation Overlay", text)
+        desc = QLabel(C.APP_DESCRIPTOR, text)
         desc.setObjectName("BrandDescriptor")
         # Identification, right-aligned on the title and descriptor lines.
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
