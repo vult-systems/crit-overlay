@@ -255,7 +255,9 @@ crit_overlay/
   text_fonts.py         bundled fonts
   shape_popup.py        shape picker
   ui_widgets.py         scrub fields, floating panels, menu rows
-  fonts/, lucide/       bundled fonts and icons, with their licenses
+  fonts/, phosphor/     bundled fonts and icons, with their licenses
+  branding/             the CritOverlay logo (SVG)
+  theme.py              design tokens, style sheets, chrome painting
 third_party/libmypaint/ build script and glue for the brush engine
 packaging/              build script, PyInstaller spec, lock file, verifier
 docs/                   compatibility, deployment, troubleshooting, building

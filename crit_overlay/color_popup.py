@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdi
 
 from . import constants as C
 from . import icons
+from . import theme
 from .ui_widgets import make_panel, HexValidator, place_popup
 
 _COLUMNS = 8
@@ -26,7 +27,7 @@ def swatch_icon(color, size=SWATCH, ring=False):
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.setPen(QColor(255, 255, 255, 60) if not ring else QColor(255, 255, 255, 200))
+    p.setPen(QColor(theme.P.border_strong) if not ring else QColor(theme.P.ink))
     p.setBrush(QColor(color))
     p.drawRoundedRect(1, 1, size - 2, size - 2, 4, 4)
     p.end()

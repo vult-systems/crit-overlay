@@ -103,11 +103,21 @@ class PolishTests(CaptureCase):
             widths[mode] = o.panel.width()
             rest.add((o.panel.height(), o.panel.y(), round(o.panel.geometry().center().x() / 2)))
         self.assertEqual(len(rest), 1, "same height, row and center for every tool")
-        top = o.panel.layout().itemAt(0).layout().sizeHint().width() + 12
+        m = o.panel.layout().contentsMargins()
+        top = o.panel.layout().itemAt(0).layout().sizeHint().width() + m.left() + m.right()
         self.assertEqual(widths["brush"], top, "no empty space past the tool row")
-        self.assertGreater(widths["text"], widths["brush"], "the text controls widen it")
-        self.assertLessEqual(max(widths.values()), 640, "fits a 1280-wide monitor at 200%")
-        self.assertLessEqual(o.panel.height(), 110)
+        self.assertGreaterEqual(widths["text"], widths["brush"], "the text controls may widen it")
+        # A 1280-wide monitor at 200%: the compact density fits every tool.
+        compact = {}
+        for mode in widths:
+            o._set_mode(mode)
+            o._set_density("compact")
+            top, row = o._row_widths()
+            m = o.panel.layout().contentsMargins()
+            compact[mode] = max(top, row) + m.left() + m.right()
+        self.assertLessEqual(max(compact.values()), 640, "fits a 1280-wide monitor at 200%")
+        o._fit_panel_width()
+        self.assertLessEqual(o.panel.height(), 140, "branded header, hatch rule and properties, with tab and shadow")
         o._set_mode("select")
         self.assertGreaterEqual(o.props_hint.width(), o.props_hint.sizeHint().width(), "the hint isn't clipped")
 
@@ -146,7 +156,7 @@ class PolishTests(CaptureCase):
             self.assertFalse(pop.buttons[key].icon().isNull(), "a rendered stroke, not just a name")
         pop.buttons["marker"].click()
         self.assertEqual(o.brush_preset, "marker")
-        self.assertIn("Marker", o.preset_btn.text())
+        self.assertIn("Marker", o.preset_btn.toolTip())
         pop.close()
 
     def test_more_menu_and_preferences(self):

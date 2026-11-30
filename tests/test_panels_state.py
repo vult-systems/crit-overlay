@@ -6,6 +6,7 @@ from tests import qt_env  # must come before other PySide6 imports
 
 from PySide6.QtCore import QRect, QSize  # noqa: E402
 
+from PySide6.QtGui import QColor  # noqa: E402
 from crit_overlay import icons  # noqa: E402
 from tests.test_capture import CaptureCase  # noqa: E402
 
@@ -13,10 +14,13 @@ APP = qt_env.app
 
 
 def corner_dot(button):
-    """Whether the button's icon has the accent dot in its top-right."""
-    img = button.icon().pixmap(QSize(20, 20), 2.0).toImage()
-    c = img.pixelColor(img.width() - 6, 6)
-    return c.alpha() > 200 and c.blue() > 200 and c.red() < 120
+    """Whether the HUD chip shows its feature as on: the amber tile behind
+    its icon, as rendered."""
+    from crit_overlay import theme
+    amber = QColor(theme.P.active)
+    img = button.grab().toImage()
+    h = img.height()
+    return any(img.pixelColor(x, h // 2) == amber for x in range(0, min(img.width(), h)))
 
 
 class PanelStateTests(CaptureCase):

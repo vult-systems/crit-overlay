@@ -131,15 +131,20 @@ class MarginHudTests(CaptureCase):
         self.assertIn("#aa5500", o.recent_colors)
 
 
-    def test_hud_is_one_row_of_flat_icon_controls(self):
+    def test_hud_is_a_header_and_one_row_of_chips(self):
         hud = self.o.canvas_strip
         self.assertEqual(hud.height(), hud.HEIGHT)
         self.assertEqual(hud.margin_row.y(), hud.backdrop_row.y(), "margin and backdrop side by side")
         self.assertFalse(hud.sep.isHidden(), "a separator between the groups")
-        for b in (hud.toggle, hud.link_btn, hud.dims_btn, hud.color_btn, hud.backdrop_btn):
-            self.assertTrue(b.toolTip(), "icons explain themselves")
-            self.assertEqual(b.text(), "")
+        for b in (hud.toggle, hud.link_btn, hud.color_btn, hud.backdrop_btn):
+            self.assertTrue(b.toolTip(), "controls explain themselves")
+        self.assertIn("MARGIN", hud.toggle.text())
         self.assertTrue(hud.opacity_field.flat and hud.backdrop_opacity_field.flat)
+        self.assertTrue(hud.backdrop_opacity_field.isHidden(), "strength only while a backdrop is on")
+        hud.fit(300)
+        self.assertEqual(hud.toggle.text(), "", "a narrow monitor drops the captions")
+        hud.fit(4000)
+        self.assertIn("MARGIN", hud.toggle.text())
         for f in (hud.size_field, *hud.side_fields.values()):
             self.assertIs(f.window(), hud.dims_popup, "exact widths live in the ruler's panel")
 
@@ -147,7 +152,7 @@ class MarginHudTests(CaptureCase):
         o = self.o
         hud = o.canvas_strip
         image_at = o.capture.to_view(QPointF(0, 0))
-        hud.dims_btn.click()
+        hud.toggle.menuRequested.emit()  # the MARGIN chip's caret
         self.addCleanup(hud.dims_popup.close)
         self.assertFalse(hud.size_field.isHidden(), "linked: one width")
         self.assertTrue(hud.sides_box.isHidden())

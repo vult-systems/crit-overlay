@@ -82,9 +82,12 @@ QT_EXCLUDES = [
     "_tkinter",
 ]
 
-# Fonts for the text tool, with their licenses (SIL OFL 1.1; Apache 2.0 for Permanent Marker).
+# Fonts for the text tool and the interface (Inter), with their licenses
+# (SIL OFL 1.1; Apache 2.0 for Permanent Marker); Phosphor icons (MIT) and
+# the CritOverlay logo.
 datas = [(str(root / "crit_overlay" / "fonts"), "crit_overlay/fonts"),
-         (str(root / "crit_overlay" / "lucide"), "crit_overlay/lucide")]
+         (str(root / "crit_overlay" / "phosphor"), "crit_overlay/phosphor"),
+         (str(root / "crit_overlay" / "branding"), "crit_overlay/branding")]
 # The brush engine, staged by third_party/libmypaint/build_libmypaint.py
 # (build.py runs it first). Required: fail here rather than ship without it.
 _mypaint = root / "crit_overlay" / "mypaint"

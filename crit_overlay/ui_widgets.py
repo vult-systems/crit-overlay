@@ -11,13 +11,14 @@ Built on plain Qt; see the UI notes in the commit for why no widget library.
 import re
 import weakref
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QValidator
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen, QValidator
 from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QFrame, QListView, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from . import constants as C
 from . import brushes
+from . import theme
 
 
 # -- popup placement --------------------------------------------------------
@@ -123,9 +124,14 @@ class ScrubField(QWidget):
     resetRequested = Signal()
 
     def __init__(self, caption, lo, hi, to_pos, from_pos, fmt, parse, step, tooltip="", parent=None,
-                 positions=1000, width=88, title=None, reset_label=None):
+                 positions=1000, width=88, title=None, reset_label=None, track=False):
         super().__init__(parent)
         self.caption = caption
+        # Track: caption, a minimal slider rail and a readout (the
+        # reference's SIZE / OPACITY rows). Pressing the rail sets the value
+        # there; anywhere else scrubs, and a click opens the entry.
+        self.track = track
+        self._on_rail = False
         self.lo, self.hi = lo, hi
         self._to_pos, self._from_pos = to_pos, from_pos
         self._fmt, self._parse, self._step = fmt, parse, step
@@ -212,10 +218,48 @@ class ScrubField(QWidget):
         self.entry.selectAll()
 
     # interaction
+    def _caption_text(self):
+        return self.caption.upper() if self.track else self.caption
+
+    def _fonts(self):
+        cap = QFont(self.font())
+        cap.setFamily(theme.FONT_FAMILY)
+        cap.setPixelSize(theme.T.caption_px)
+        cap.setWeight(QFont.Weight.Normal)
+        if self.track:
+            cap.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.3)
+        val = QFont(cap)
+        val.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0)
+        val.setPixelSize(theme.T.value_px if self.track else 13)
+        if not self.track:
+            val.setWeight(QFont.Weight.DemiBold)
+        return cap, val
+
+    def _rail(self):
+        """(left, right) x of the slider rail, for the track style."""
+        cap, val = self._fonts()
+        fm_c, fm_v = QFontMetricsF(cap), QFontMetricsF(val)
+        widest = max(fm_v.horizontalAdvance(self._fmt(v)) for v in (self.lo, self.hi, self._value))
+        left = 4 + fm_c.horizontalAdvance(self._caption_text()) + 12
+        right = self.width() - 4 - widest - 14
+        return left, max(left + 24, right)
+
+    def _value_at(self, x):
+        left, right = self._rail()
+        frac = max(0.0, min(1.0, (x - left) / (right - left)))
+        lo, hi = self.slider.minimum(), self.slider.maximum()
+        return self._from_pos(round(lo + frac * (hi - lo)))
+
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             self._press = (e.position().x(), self._to_pos(self._value))
             self._scrubbing = False
+            # On the rail: the drag follows the knob 1:1, and a click
+            # without a drag jumps there. Elsewhere: the usual scrub.
+            self._on_rail = False
+            if self.track:
+                left, right = self._rail()
+                self._on_rail = left - 6 <= e.position().x() <= right + 6
         e.accept()
 
     def mouseMoveEvent(self, e):
@@ -227,16 +271,26 @@ class ScrubField(QWidget):
             return
         self._scrubbing = True
         span = self.slider.maximum() - self.slider.minimum()
-        scale = span / self.PX_PER_RANGE * (0.2 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0)
+        if self._on_rail:
+            left, right = self._rail()
+            px = right - left
+        else:
+            px = self.PX_PER_RANGE
+        scale = span / px * (0.2 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0)
         pos = max(self.slider.minimum(), min(self.slider.maximum(), round(pos0 + dx * scale)))
         self.setValue(self._from_pos(pos))
         e.accept()
 
     def mouseReleaseEvent(self, e):
         if self._press is not None and not self._scrubbing and e.button() == Qt.MouseButton.LeftButton:
-            self.open_popup()
+            if self._on_rail:
+                self.setValue(self._value_at(e.position().x()))
+            else:
+                self.open_popup()
         self._press = None
         self._scrubbing = False
+        self._on_rail = False
+        self.update()
         e.accept()
 
     def wheelEvent(self, e):
@@ -254,64 +308,89 @@ class ScrubField(QWidget):
         self.update()
 
     def paintEvent(self, e):
+        pal = theme.P
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        active = self._hover or self._scrubbing
-        if active or not self.flat:
-            p.setPen(QColor(255, 255, 255, 46 if active else 26))
-            p.setBrush(QColor(255, 255, 255, 34 if active else 20))
-            p.drawRoundedRect(r, 7, 7)
-        p.setPen(Qt.PenStyle.NoPen)
-        # A hairline showing where the value sits in its range.
+        enabled = self.isEnabled()
+        active = enabled and (self._hover or self._scrubbing)
+        cap_font, val_font = self._fonts()
+        cap_color = QColor(pal.ink if enabled else pal.ink_disabled)
+        val_color = QColor(pal.ink_muted if enabled else pal.ink_disabled)
         span = max(1, self.slider.maximum() - self.slider.minimum())
         frac = (self._to_pos(self._value) - self.slider.minimum()) / span
-        p.setBrush(QColor(255, 255, 255, 110))
+        if self.track:
+            if active:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(*theme.rgba_tuple(pal.ink, pal.hover_a // 2)))
+                p.drawRoundedRect(r, theme.M.radius_chip, theme.M.radius_chip)
+            cy = r.center().y()
+            p.setFont(cap_font)
+            p.setPen(cap_color)
+            p.drawText(r.adjusted(4, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       self._caption_text())
+            left, right = self._rail()
+            x = left + (right - left) * frac
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(pal.track if enabled else pal.ink_disabled))
+            p.drawRoundedRect(QRectF(left, cy - 1.5, right - left, 3), 1.5, 1.5)
+            p.setBrush(QColor(pal.ink if enabled else pal.ink_disabled))
+            p.drawRoundedRect(QRectF(left, cy - 1.5, x - left, 3), 1.5, 1.5)
+            k = 5.5 if active else 5.0
+            p.drawEllipse(QPointF(x, cy), k, k)
+            p.setFont(val_font)
+            p.setPen(val_color)
+            p.drawText(r.adjusted(0, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                       self.text())
+            p.end()
+            return
+        if active or not self.flat:
+            p.setPen(QColor(pal.border_strong if active else pal.border))
+            p.setBrush(QColor(pal.surface_alt if active else pal.surface))
+            p.drawRoundedRect(r, theme.M.radius_chip, theme.M.radius_chip)
+        p.setPen(Qt.PenStyle.NoPen)
+        # A hairline showing where the value sits in its range.
+        p.setBrush(QColor(pal.ink if enabled else pal.ink_disabled))
         p.drawRoundedRect(QRectF(r.left() + 6, r.bottom() - 4, (r.width() - 12) * frac, 2), 1, 1)
-        f = QFont(self.font())
-        f.setPixelSize(11)
-        f.setWeight(QFont.Weight.Normal)
-        p.setFont(f)
-        p.setPen(QColor("#a9a9b2"))
+        p.setFont(cap_font)
+        p.setPen(val_color)
         p.drawText(r.adjusted(8, 0, 0, -2), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                    self.caption)
-        f.setPixelSize(13)
-        f.setWeight(QFont.Weight.DemiBold)
-        p.setFont(f)
-        p.setPen(QColor("#f4f4f6"))
+        p.setFont(val_font)
+        p.setPen(cap_color)
         p.drawText(r.adjusted(0, 0, -8, -2), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                    self.text())
         p.end()
 
 
-def size_field(tooltip, parent=None):
+def size_field(tooltip, parent=None, **kw):
     def parse(text):
         try:
             return float(text.lower().replace("px", "").strip())
         except ValueError:
             return None
     return ScrubField("Size", C.MIN_SIZE, C.MAX_SIZE, brushes.size_to_slider, brushes.slider_to_size, brushes.format_size,
-                      parse, brushes.step_size, tooltip, parent)
+                      parse, brushes.step_size, tooltip, parent, **kw)
 
 
-def percent_field(caption, lo, hi, tooltip, parent=None):
+def percent_field(caption, lo, hi, tooltip, parent=None, **kw):
     def parse(text):
         try:
             return int(round(float(text.replace("%", "").strip())))
         except ValueError:
             return None
     return ScrubField(caption, lo, hi, lambda v: int(round(v)), lambda p: int(p), lambda v: f"{int(round(v))}%",
-                      parse, lambda v, s: int(round(v)) + s * 5, tooltip, parent)
+                      parse, lambda v, s: int(round(v)) + s * 5, tooltip, parent, **kw)
 
 
-def px_field(caption, lo, hi, tooltip, parent=None, width=88):
+def px_field(caption, lo, hi, tooltip, parent=None, width=88, **kw):
     def parse(text):
         try:
             return int(round(float(text.lower().replace("px", "").strip())))
         except ValueError:
             return None
     return ScrubField(caption, lo, hi, lambda v: int(round(v)), lambda p: int(p), lambda v: f"{int(round(v))}px",
-                      parse, lambda v, s: int(round(v)) + s * 2, tooltip, parent, width=width)
+                      parse, lambda v, s: int(round(v)) + s * 2, tooltip, parent, width=width, **kw)
 
 
 def angle_field(tooltip, parent=None):
@@ -355,7 +434,7 @@ class Collapsible(QWidget):
 
     def _apply(self, expanded):
         from . import icons
-        self.header.setIcon(icons.build_icon("chevron_down" if expanded else "chevron_right", C.TEXT_DIM))
+        self.header.setIcon(icons.build_icon("chevron_down" if expanded else "chevron_right", theme.P.ink_muted))
         self.header.setText(self._title)
         self.content.setVisible(expanded)
 
@@ -444,32 +523,38 @@ class MenuRow(QPushButton):
         super().paintEvent(e)
         if self._shortcut:
             p = QPainter(self)
-            p.setPen(QColor(C.TEXT_DIM))
+            p.setPen(QColor(theme.P.ink_subtle))
             p.drawText(self.rect().adjusted(0, 0, -10, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                        self._shortcut)
             p.end()
 
 
 class ToolbarGrip(QWidget):
-    """The toolbar's drag handle: drag to move the toolbar, double-click to
-    put it back."""
+    """The toolbar's drag handle, a hatched tab centered on its top edge:
+    drag to move the toolbar, double-click to put it back."""
 
     def __init__(self, parent, on_move, on_release, on_reset):
         super().__init__(parent)
         self._on_move, self._on_release, self._on_reset = on_move, on_release, on_reset
         self._grab = None
-        self.setFixedSize(14, 30)
+        self._hover = False
+        self.setFixedSize(theme.M.tab_width, theme.M.tab_height + 6)
         self.setCursor(Qt.CursorShape.SizeAllCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
     def paintEvent(self, e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 90))
-        for row in range(3):
-            for col in range(2):
-                p.drawEllipse(QRectF(3.5 + col * 5, 8 + row * 5, 2.4, 2.4))
+        hatch = QRectF(14, 3, self.width() - 28, theme.M.hatch_height + 1)
+        theme.paint_hatch(p, hatch, theme.P.ink_subtle if (self._hover or self._grab) else theme.P.hatch)
         p.end()
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
@@ -486,12 +571,177 @@ class ToolbarGrip(QWidget):
         if self._grab is not None:
             self._grab = None
             self._on_release()
+        self.update()
         e.accept()
 
     def mouseDoubleClickEvent(self, e):
         self._grab = None
         self._on_reset()
         e.accept()
+
+
+# -- chrome: panels, rules and chips from the visual system ----------------------
+
+class ChromeFrame(QFrame):
+    """A floating panel (the toolbar, the Canvas HUD) painted by the theme:
+    shadow, warm surface, hairline edge and, with `tab`, the drag tab on its
+    top edge. Its contents margins leave room for both; presses on that
+    transparent border fall through to the canvas."""
+
+    def __init__(self, parent=None, tab=False):
+        super().__init__(parent)
+        self.setObjectName("Toolbar")
+        self.setProperty("chrome", True)
+        self._tab = tab
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+    @staticmethod
+    def pads(tab=False):
+        """(left, top, right, bottom) between the widget edge and the body."""
+        s, d = theme.M.shadow_pad, theme.M.shadow_drop
+        return s, s + (theme.M.tab_height if tab else 0), s, s + d
+
+    def body_rect(self):
+        left, top, right, bottom = self.pads(self._tab)
+        return QRectF(self.rect()).adjusted(left + 0.5, top + 0.5, -right - 0.5, -bottom - 0.5)
+
+    def tab_rect(self):
+        if not self._tab:
+            return None
+        body = self.body_rect()
+        w, h = theme.M.tab_width, theme.M.tab_height
+        return QRectF(body.center().x() - w / 2, body.top() - h, w, h)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        theme.paint_chrome(p, self.body_rect(), self.tab_rect())
+        p.end()
+
+    def _outside(self, pos):
+        body = self.body_rect()
+        tab = self.tab_rect()
+        return not body.contains(pos) and not (tab is not None and tab.contains(pos))
+
+    def mousePressEvent(self, e):
+        if self._outside(e.position()):
+            e.ignore()
+            return
+        super().mousePressEvent(e)
+
+    def tabletEvent(self, e):
+        if self._outside(e.position()):
+            e.ignore()
+            return
+        super().tabletEvent(e)
+
+
+class HatchRule(QWidget):
+    """The technical separator: a band of diagonal hatch."""
+
+    def __init__(self, parent=None, height=None, expand=True):
+        super().__init__(parent)
+        self.setFixedHeight(height or theme.M.hatch_height)
+        if expand:
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        theme.paint_hatch(p, QRectF(self.rect()))
+        p.end()
+
+
+class ChipButton(QToolButton):
+    """An understated dropdown: optional icon, optional caption, and a caret.
+
+    With `split`, the caret is its own target: clicking it emits
+    menuRequested, clicking the rest works as a normal (checkable) button.
+    Otherwise the whole chip clicks."""
+
+    menuRequested = Signal()
+    CARET = 18
+
+    def __init__(self, parent=None, text="", icon=None, icon_size=None, split=False, object_name="Chip"):
+        super().__init__(parent)
+        self.setObjectName(object_name)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if text
+                                else Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.setText(self._display(text))
+        if icon is not None:
+            self.setIcon(icon)
+        s = icon_size or theme.M.icon_hud
+        self.setIconSize(QSize(s, s) if not isinstance(s, QSize) else s)
+        self.setFixedHeight(theme.M.chip_height)
+        self._split = split
+        self._label = text
+        self.setStyleSheet(f"QToolButton#{object_name} {{ padding-right: {self.CARET + 4}px; }}")
+
+    @staticmethod
+    def _display(text):
+        # QToolButton has no icon-to-text spacing property; a little room
+        # keeps the caption clear of an "on" tile.
+        return f" {text}" if text else ""
+
+    def set_compact(self, compact):
+        """Hide the caption (constrained displays); the tooltip still names it."""
+        self.setText("" if compact else self._display(self._label))
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly if compact or not self._label
+                                else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+
+    def _caret_rect(self):
+        return QRectF(self.width() - self.CARET - 4, 0, self.CARET, self.height())
+
+    def mouseReleaseEvent(self, e):
+        if self._split and e.button() == Qt.MouseButton.LeftButton and self._caret_rect().contains(e.position()):
+            self.setDown(False)
+            e.accept()
+            self.menuRequested.emit()
+            return
+        super().mouseReleaseEvent(e)
+
+    def _tile(self):
+        """True when "on" shows as an amber tile behind the icon (HUD
+        chips) rather than an amber chip."""
+        return self.objectName() == "HudChip"
+
+    def paintEvent(self, e):
+        if self.isChecked() and self._tile() and not self.icon().isNull():
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            s = self.iconSize()
+            r = QRectF(7, (self.height() - s.height()) / 2, s.width(), s.height()).adjusted(-3, -3, 3, 3)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.P.active))
+            p.drawRoundedRect(r, 4, 4)
+            p.end()
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = self._caret_rect()
+        on_amber = self.isChecked() and not self._tile()
+        color = QColor(theme.P.active_ink if on_amber else theme.P.ink_muted)
+        if not self.isEnabled():
+            color = QColor(theme.P.ink_disabled)
+        if self._split:
+            p.setPen(QPen(QColor(theme.P.active_ink if on_amber else theme.P.border), 1))
+            x = r.left() - 0.5
+            p.drawLine(QPointF(x, 6), QPointF(x, self.height() - 6))
+        pen = QPen(color, 1.2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        cx, cy = r.center().x(), r.center().y()
+        p.drawPolyline([QPointF(cx - 4, cy - 2), QPointF(cx, cy + 2), QPointF(cx + 4, cy - 2)])
+        p.end()
+
+
+def vsep(parent, height=None):
+    """A thin vertical divider between groups of controls."""
+    line = QFrame(parent)
+    line.setObjectName("Sep")
+    line.setFixedSize(1, height or 28)
+    return line
 
 
 def face(family, weight=400, px=13):

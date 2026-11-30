@@ -25,6 +25,7 @@ from . import app as app_module
 from . import constants as C
 from . import brushes
 from . import icons
+from . import theme
 from . import mypaint_engine
 from . import diagnostics
 from . import hotkeys
@@ -127,8 +128,11 @@ def _run_checks(app, overlay, opts, results):
 
     _toolbar_checks(overlay, results)
     _brush_engine_checks(overlay, results)
-    missing = [f for f in icons.LUCIDE.values() if not (icons.LUCIDE_DIR / f"{f}.svg").exists()]
-    results.check("Toolbar icons bundled (Lucide)", not missing, ", ".join(missing) or str(icons.LUCIDE_DIR))
+    missing = [n for n in icons.PHOSPHOR if icons._phosphor_file(n, "regular") is None]
+    if not theme.LOGO_SVG.exists():
+        missing.append(theme.LOGO_SVG.name)
+    results.check("Toolbar icons and logo bundled (Phosphor)", not missing,
+                  ", ".join(missing) or str(icons.PHOSPHOR_DIR))
 
     screen = QGuiApplication.primaryScreen()
     grab = screen.grabWindow(0, 0, 0, 4, 4)

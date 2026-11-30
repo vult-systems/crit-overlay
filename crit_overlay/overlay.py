@@ -50,6 +50,7 @@ from . import paths
 from . import region as region_mod
 from . import selection as sel_mod
 from . import text_fonts
+from . import theme
 from .brush_popup import BrushPopup
 from .color_popup import ColorPopup
 from .config import AppConfig
@@ -60,7 +61,8 @@ from .pass_through_badge import PassThroughBadge
 from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
-from .ui_widgets import (FontCombo, MenuRow, ScrubField, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
+from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
+                         FontCombo, MenuRow, ScrubField, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
                          size_field)
 from .color_popup import swatch_icon
 from . import brush_preview
@@ -699,6 +701,7 @@ class Overlay(QWidget):
         strip.sync()
         show = self._canvas_strip_wanted()
         if show:
+            strip.fit(self._anchor_local_rect().width() - 8)
             strip.adjustSize()
             self._place_canvas_strip()
         strip.setVisible(show)
@@ -1019,6 +1022,9 @@ class Overlay(QWidget):
         if obj is getattr(self, "panel", None) and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
             self._sync_text_bar()
             return False
+        if obj is getattr(self, "panel", None) and event.type() == QEvent.Type.Resize:
+            self._place_grip()
+            return False
         if event.type() == QEvent.Type.Enter:
             tip = obj.toolTip()
             if tip:
@@ -1054,10 +1060,12 @@ class Overlay(QWidget):
     # More menu; persistent preferences in a small Preferences popup. Tab
     # hides the toolbar.
 
-    def _tool_button(self, parent, icon_name, tooltip, checkable=False, layout=None):
+    def _tool_button(self, parent, icon_name, tooltip, checkable=False, layout=None, size=None):
         btn = QToolButton(parent)
-        btn.setIcon(icons.build_icon(icon_name))
+        btn.setIcon(icons.build_icon(icon_name, active_color=theme.P.active_ink))
         btn.setIconSize(QSize(C.ICON_SIZE, C.ICON_SIZE))
+        if size:
+            btn.setFixedSize(size, size)
         btn.setCheckable(checkable)
         btn.setAutoRaise(True)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1067,34 +1075,69 @@ class Overlay(QWidget):
         return btn
 
     @staticmethod
-    def _separator(parent, layout):
-        line = QFrame(parent)
-        line.setObjectName("Sep")
-        line.setFixedWidth(1)
-        line.setFixedHeight(20)
-        layout.addWidget(line)
+    def _separator(parent, layout, height=28):
+        layout.addSpacing(theme.M.sm)
+        layout.addWidget(vsep(parent, height))
+        layout.addSpacing(theme.M.sm)
+
+    def _build_brand(self, panel):
+        """The branded header: the halftone logo, wordmark and descriptor
+        over a hatch rule. The text collapses on narrow monitors
+        (_fit_panel_width), leaving the logo."""
+        brand = QWidget(panel)
+        h = QHBoxLayout(brand)
+        h.setContentsMargins(2, 0, 6, 0)
+        h.setSpacing(10)
+        logo = QLabel(brand)
+        logo.setObjectName("BrandLogo")
+        lw, lh = theme.logo_size(36)
+        logo.setFixedSize(lw, lh)
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        logo.setPixmap(theme.logo_pixmap(36, max(2.0, dpr)))
+        h.addWidget(logo)
+        text = QWidget(brand)
+        tv = QVBoxLayout(text)
+        tv.setContentsMargins(0, 0, 0, 0)
+        tv.setSpacing(0)
+        title = QLabel("CritOverlay", text)
+        title.setObjectName("BrandTitle")
+        desc = QLabel("Floating Annotation Overlay", text)
+        desc.setObjectName("BrandDescriptor")
+        tv.addWidget(title)
+        tv.addWidget(desc)
+        tv.addSpacing(5)
+        tv.addWidget(HatchRule(text, 5))
+        h.addWidget(text)
+        self.brand_text = text
+        self._hoverable(logo, f"{C.APP_NAME} {C.APP_VERSION}")
+        return brand
 
     def _build_panel(self):
-        panel = QFrame(self)
-        panel.setObjectName("Toolbar")
+        panel = ChromeFrame(self, tab=True)
         panel.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
         v = QVBoxLayout(panel)
-        v.setContentsMargins(6, 6, 6, 6)
-        v.setSpacing(5)
+        left, top_pad, right, bottom = ChromeFrame.pads(tab=True)
+        v.setContentsMargins(left + 12, top_pad + 9, right + 12, bottom + 6)
+        v.setSpacing(7)
         top = QHBoxLayout()
-        top.setSpacing(1)
+        top.setSpacing(6)
         v.addLayout(top)
 
         def tool(icon_name, tooltip, checkable=False):
-            return self._tool_button(panel, icon_name, tooltip, checkable, top)
+            return self._tool_button(panel, icon_name, tooltip, checkable, top, size=theme.M.tool_button)
 
+        # The drag tab sits on the top edge, centered (placed in resizeEvent
+        # of the panel via _place_grip); not part of the rows.
         self.grip = ToolbarGrip(panel, self._grip_moved, self._grip_released, self._grip_reset)
         self._hoverable(self.grip, "Drag to move the toolbar (remembered per monitor). Double-click to reset")
-        top.addWidget(self.grip)
+        panel.installEventFilter(self)
+        self.brand = self._build_brand(panel)
+        top.addWidget(self.brand)
+        self._separator(panel, top, 40)
         self.select_btn = tool("select", "Select and move (V)", True)
         self.brush_btn = tool("brush", "Brush (B). Click again to choose a brush", True)
         self.eraser_btn = tool("eraser", "Eraser (E). Click again for hard or soft", True)
-        self.shape_btn = tool(self._last_shape, "Shapes (U cycles). Click again to choose", True)
+        self.shape_btn = tool("shapes", "Shapes (U cycles). Click again to choose", True)
         self.text_btn = tool("text", "Text (T). Ctrl+Enter commits, Esc cancels", True)
         self.critique_btn = tool(self._last_critique, "Critique: numbered markers, spotlight, detail callout "
                                  "(K cycles). Click again to choose", True)
@@ -1130,13 +1173,20 @@ class Overlay(QWidget):
         self.more_btn = tool("more", "More: canvas, export, app")
         self.more_btn.clicked.connect(self._show_more_menu)
 
-        rule = QFrame(panel)
+        rule = HatchRule(panel)
         rule.setObjectName("Rule")
-        rule.setFixedHeight(1)
         v.addWidget(rule)
         self.props_bar = self._build_props_bar(panel)
         v.addWidget(self.props_bar)
         return panel
+
+    def _place_grip(self):
+        panel = getattr(self, "panel", None)
+        if panel is None:
+            return
+        tab = panel.tab_rect()
+        self.grip.move(round(tab.center().x() - self.grip.width() / 2), round(tab.top()) - 1)
+        self.grip.raise_()
 
     # -- properties row ----------------------------------------------------------
 
@@ -1164,28 +1214,35 @@ class Overlay(QWidget):
         """The properties row. Nothing in it takes keyboard focus, so typing
         text annotations and tool shortcuts keep working."""
         bar = QWidget(parent)
+        bar.setObjectName("Props")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(2, 0, 2, 0)
-        layout.setSpacing(6)
-        bar.setFixedHeight(32)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._props_gap = self._PROPS_GAP
+        layout.setSpacing(self._props_gap)
+        bar.setFixedHeight(34)
         sections = {}
 
         def section(name):
+            # Each section after the first opens with a hairline divider, as
+            # in the reference; the divider hides with its section.
             w = QWidget(bar)
             h = QHBoxLayout(w)
             h.setContentsMargins(0, 0, 0, 0)
-            h.setSpacing(2)
+            h.setSpacing(theme.M.sm)
+            div = vsep(w, 22)
+            div.setObjectName("Sep")
+            h.addWidget(div)
+            h.addSpacing(self._PROPS_GAP - theme.M.sm)
+            w.divider = div
             layout.addWidget(w)
             sections[name] = w
             return w, h
 
         w, h = section("preset")
-        self.preset_btn = QToolButton(w)
-        self.preset_btn.setObjectName("Chip")
-        self.preset_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.preset_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.preset_btn.setIconSize(QSize(44, 18))
-        self.preset_btn.setFixedWidth(150)
+        # The brush as a stroke preview with a caret; its name is in the
+        # tooltip and the picker.
+        self.preset_btn = ChipButton(w, icon_size=QSize(48, 22))
+        self.preset_btn.setFixedWidth(88)
         self.preset_btn.clicked.connect(lambda: self._show_brush_popup(self.preset_btn))
         self._hoverable(self.preset_btn, "Choose a brush (or click the Brush tool again)")
         h.addWidget(self.preset_btn)
@@ -1243,7 +1300,8 @@ class Overlay(QWidget):
         h.addWidget(self.marker_text_btn)
 
         w, h = section("marker_size")
-        self.marker_size_field = px_field("Size", 12, 160, "Marker size: drag, scroll or click", w)
+        self.marker_size_field = px_field("Size", 12, 160, "Marker size: drag, scroll or click", w, width=168,
+                                          track=True)
         self.marker_size_field.setValue(self.marker_size, emit=False)
         self.marker_size_field.valueChanged.connect(self._set_marker_size)
         h.addWidget(self.marker_size_field)
@@ -1332,14 +1390,15 @@ class Overlay(QWidget):
         self.text_bar = w
 
         w, h = section("size")
-        self.size_value_label = size_field("Size: drag, scroll or click. [ and ] step", w)
+        self.size_value_label = size_field("Size: drag, scroll or click. [ and ] step", w, track=True, width=176)
         self.size_value_label.setValue(self.brush_size, emit=False)
         self.size_value_label.valueChanged.connect(self._set_size)
         self.size_slider = self.size_value_label.slider
         h.addWidget(self.size_value_label)
 
         w, h = section("text_size")
-        self.text_size_label = px_field("Size", C.MIN_TEXT_SIZE, C.MAX_TEXT_SIZE, "Text size: drag, scroll or click", w)
+        self.text_size_label = px_field("Size", C.MIN_TEXT_SIZE, C.MAX_TEXT_SIZE, "Text size: drag, scroll or click", w,
+                                        width=168, track=True)
         self.text_size_label.setValue(self.text_size, emit=False)
         self.text_size_label.valueChanged.connect(self._set_text_size)
         self.text_size_slider = self.text_size_label.slider
@@ -1354,19 +1413,16 @@ class Overlay(QWidget):
         h.addWidget(self.angle_field)
 
         w, h = section("opacity")
-        self.opacity_value_label = percent_field("Opacity", 5, 100, "Opacity: drag, scroll or click", w)
-        self.opacity_value_label.setFixedWidth(110)
+        self.opacity_value_label = percent_field("Opacity", 5, 100, "Opacity: drag, scroll or click", w,
+                                                 track=True, width=196)
         self.opacity_value_label.setValue(int(self.opacity * 100), emit=False)
         self.opacity_value_label.valueChanged.connect(self._set_opacity)
         self.opacity_slider = self.opacity_value_label.slider
         h.addWidget(self.opacity_value_label)
 
         w, h = section("color")
-        self.color_btn = QToolButton(w)
-        self.color_btn.setObjectName("Swatch")
-        self.color_btn.setIconSize(QSize(22, 22))
-        self.color_btn.setAutoRaise(True)
-        self.color_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.color_btn = ChipButton(w, icon_size=16)
+        self.color_btn.setFixedWidth(56)
         self.color_btn.clicked.connect(self._show_color_popup)
         self._hoverable(self.color_btn, "Color: palette, any color, HEX, recent, favorites")
         h.addWidget(self.color_btn)
@@ -1379,6 +1435,8 @@ class Overlay(QWidget):
         layout.addStretch(1)
         self._props_sections = sections
         return bar
+
+    _PROPS_GAP = 12  # between property sections, split by a hairline
 
     def _fix_panel_width(self):
         """One height for every tool (the properties row is always shown
@@ -1396,13 +1454,16 @@ class Overlay(QWidget):
         panel = getattr(self, "panel", None)
         if panel is None or not hasattr(self, "_props_sections"):
             return
-        top = panel.layout().itemAt(0).layout().sizeHint().width()
-        shown = [self._props_sections[n] for n in self._PROPS.get(self._props_context(), ())]
-        for w in shown:
-            w.layout().invalidate()  # a changed hint text, a hidden field
-            w.updateGeometry()       # and the bar's cached size for it
-        row = sum(w.sizeHint().width() for w in shown) + 6 * max(0, len(shown) - 1) + 4
-        width = max(top, row) + 12
+        m = panel.layout().contentsMargins()
+        room = self._anchor_local_rect().width() - 32
+        # On a narrow monitor the wordmark gives way first, then the rows
+        # tighten (compact fields, closer tools).
+        for density in ("full", "no_brand", "compact"):
+            self._set_density(density)
+            top, row = self._row_widths()
+            width = max(top, row) + m.left() + m.right()
+            if width <= room:
+                break
         if width == panel.width():
             return
         center = panel.geometry().center().x()
@@ -1410,6 +1471,45 @@ class Overlay(QWidget):
         if panel.x() or panel.y():  # already placed
             x, y = self._clamp_panel(center - width // 2, panel.y(), self._anchor_local_rect())
             panel.move(x, y)
+
+    _TRACK_WIDTHS = {"size_value_label": (176, 88), "opacity_value_label": (196, 110),
+                     "text_size_label": (168, 88), "marker_size_field": (168, 88)}
+
+    def _set_density(self, density):
+        """full: the reference layout; no_brand: without wordmark and
+        descriptor; compact: also compact value fields and tighter spacing,
+        for small or high-scale monitors."""
+        compact = density == "compact"
+        self.brand_text.setVisible(density == "full")
+        self.brand.layout().invalidate()  # its cached hint still counts hidden text
+        self.brand.updateGeometry()
+        self.panel.layout().itemAt(0).layout().setSpacing(1 if compact else 6)
+        m = self.panel.layout().contentsMargins()
+        left, _, right, _ = ChromeFrame.pads(tab=True)
+        inner = 8 if compact else 12
+        self.panel.layout().setContentsMargins(left + inner, m.top(), right + inner, m.bottom())
+        self._props_gap = 6 if compact else self._PROPS_GAP
+        self.props_bar.layout().setSpacing(self._props_gap)
+        for name, (wide, narrow) in self._TRACK_WIDTHS.items():
+            f = getattr(self, name)
+            f.track = not compact
+            f.setFixedWidth(narrow if compact else wide)
+            f.update()
+        self._density = density
+
+    def _row_widths(self):
+        """(tool row, current properties row) widths, laid out as shown."""
+        shown = [self._props_sections[n] for n in self._PROPS.get(self._props_context(), ())]
+        for i, w in enumerate(shown):
+            w.divider.setVisible(i > 0)
+            # the first section starts flush (no divider, no gap)
+            w.layout().itemAt(1).changeSize(0 if i == 0 else self._props_gap - theme.M.sm, 0)
+            w.layout().invalidate()  # a changed hint text, a hidden field
+            w.updateGeometry()       # and the bar's cached size for it
+        row = sum(w.sizeHint().width() for w in shown) + self._props_gap * max(0, len(shown) - 1)
+        top_layout = self.panel.layout().itemAt(0).layout()
+        top_layout.invalidate()
+        return top_layout.sizeHint().width(), row
 
     def _return_focus(self):
         self.setFocus()
@@ -1433,8 +1533,11 @@ class Overlay(QWidget):
     def _update_preset_chip(self):
         key = self.brush_preset
         dpr = max(1.0, float(self.devicePixelRatioF()))
-        self.preset_btn.setIcon(QIcon(brush_preview.preview(key, self.color, 44, 18, dpr, size=5.0)))
-        self.preset_btn.setText(self._preset_label(key))
+        # In ink, like the rest of the chrome: the stroke shows the brush,
+        # the swatch beside it the color.
+        self.preset_btn.setIcon(QIcon(brush_preview.preview(key, theme.P.ink, 48, 22, dpr, size=3.0)))
+        self.preset_btn.setToolTip(f"Brush: {self._preset_label(key)} (click to choose, or click the Brush "
+                                   "tool again)")
 
     def _sync_text_bar(self):
         """Show the properties for the current tool or selection, and none
@@ -2356,11 +2459,10 @@ class Overlay(QWidget):
         self.eraser_btn.setChecked(mode == "eraser")
         if mode in SHAPES and mode != self._last_shape:
             self._last_shape = mode
-            self.shape_btn.setIcon(icons.build_icon(mode))
         self.shape_btn.setChecked(mode in SHAPES)
         if mode in CRITIQUE and mode != self._last_critique:
             self._last_critique = mode
-            self.critique_btn.setIcon(icons.build_icon(mode))
+            self.critique_btn.setIcon(icons.build_icon(mode, active_color=theme.P.active_ink))
         self.critique_btn.setChecked(mode in CRITIQUE)
         if mode in CRITIQUE:
             self.setCursor(Qt.CursorShape.CrossCursor)
@@ -2760,7 +2862,7 @@ class Overlay(QWidget):
 
     def _sync_color_swatch(self):
         color = self.selection.color if (self.mode == "select" and self.selection is not None) else self.color
-        self.color_btn.setIcon(swatch_icon(color, 22))
+        self.color_btn.setIcon(swatch_icon(color, 16))
 
     def _set_size(self, value):
         value = round(max(C.MIN_SIZE, min(C.MAX_SIZE, float(value))), 2)
@@ -2863,8 +2965,8 @@ class Overlay(QWidget):
 
     def _backdrop_icon(self, value):
         if value is None:
-            return icons.build_icon("backdrop_off")
-        return icons.build_color_swatch_icon("#ffffff" if value == "white" else "#000000")
+            return icons.build_icon("backdrop", weight="bold", size=18)
+        return swatch_icon("#ffffff" if value == "white" else "#000000", 16)
 
     def _set_backdrop(self, value):
         self.backdrop = value

@@ -1,4 +1,5 @@
-"""Procedural vector toolbar icons.
+"""Toolbar icons: Phosphor SVGs recolored to the theme, with procedural
+vector glyphs as a fallback.
 
 Drawn with QPainter at a fixed logical size instead of shipping binary
 assets, so every icon shares the same stroke weight and rounding and scales
@@ -11,6 +12,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+from . import theme
 
 SIZE = 22
 
@@ -321,39 +324,49 @@ _GLYPHS = {
 }
 
 
-# Lucide (https://lucide.dev, ISC; see lucide/LICENSE.txt): one consistent
-# 24 px outline icon set. Vendored SVGs from lucide-static 0.460.0, only the
-# ones used. Glyphs drawn above remain for anything Lucide doesn't cover
-# (backdrop off, hide to tray) and as a fallback.
-LUCIDE_DIR = Path(__file__).resolve().parent / "lucide"
-LUCIDE = {
-    "select": "mouse-pointer-2", "brush": "brush", "eraser": "eraser", "text": "type",
-    "rect": "square", "ellipse": "circle", "line": "slash", "arrow": "move-up-right",
-    "undo": "undo-2", "redo": "redo-2", "more": "ellipsis",
-    "align_left": "align-left", "align_center": "align-center", "align_right": "align-right",
-    "snapshot": "camera", "pass_through": "mouse-pointer-click", "hide_ui": "eye-off", "monitor": "monitor",
-    "region": "scan", "margin": "sliders-horizontal", "folder": "folder-open", "clear": "trash-2",
-    "exit": "x", "hide": "chevron-down", "settings": "settings",
-    "chevron_down": "chevron-down", "chevron_right": "chevron-right",
-    "fit": "minimize-2", "actual": "zoom-in", "link": "link-2", "unlink": "unlink-2",
-    "margin_band": "square-square", "close_capture": "image-off",
-    "analysis": "contrast", "mirror_h": "arrow-left-right", "mirror_v": "arrow-up-down", "compare": "eye",
-    "guides": "grid-3x3", "marker": "hash", "spotlight": "focus", "callout": "search", "rotate": "rotate-cw", "ruler": "ruler",
+# Phosphor (https://phosphoricons.com, MIT; see phosphor/LICENSE.txt): one
+# icon family, as in the reference design. Vendored SVGs from
+# @phosphor-icons/core 2.1.1, only the ones used: the regular weight for the
+# toolbar and menus, bold for the Canvas HUD's chips. The glyphs drawn above
+# remain as a fallback.
+PHOSPHOR_DIR = Path(__file__).resolve().parent / "phosphor"
+PHOSPHOR = {
+    "select": "cursor", "brush": "pencil-line", "eraser": "eraser", "text": "text-t", "shapes": "shapes",
+    "rect": "square", "ellipse": "circle", "line": "line-segment", "arrow": "arrow-up-right",
+    "undo": "arrow-counter-clockwise", "redo": "arrow-clockwise", "more": "dots-three-outline",
+    "align_left": "text-align-left", "align_center": "text-align-center", "align_right": "text-align-right",
+    "snapshot": "floppy-disk", "pass_through": "cursor-click", "hide_ui": "eye-slash", "monitor": "monitor",
+    "region": "selection", "margin": "sliders-horizontal", "folder": "folder-open", "clear": "trash",
+    "exit": "x", "hide": "tray-arrow-down", "settings": "gear-six",
+    "chevron_down": "caret-down", "chevron_right": "caret-right",
+    "fit": "arrows-in", "actual": "magnifying-glass-plus", "link": "link-simple", "unlink": "link-simple-break",
+    "margin_band": "square-logo", "close_capture": "image-broken", "backdrop": "placeholder",
+    "analysis": "image-square", "mirror_h": "arrows-left-right", "mirror_v": "arrows-down-up", "compare": "eye",
+    "guides": "grid-nine", "marker": "number-circle-one", "spotlight": "flashlight", "callout": "magnifying-glass",
+    "rotate": "arrow-arc-right", "ruler": "ruler", "preset": "paint-brush",
 }
-LUCIDE_STROKE = 1.75  # a touch lighter than Lucide's 2, for 20 px on a dark bar
+WEIGHTS = ("regular", "bold")
 _svg_cache = {}
 
 
-def _lucide_pixmap(file, color, size, dpr):
+def _phosphor_file(name, weight):
+    file = PHOSPHOR.get(name)
+    if not file:
+        return None
+    path = PHOSPHOR_DIR / weight / (f"{file}.svg" if weight == "regular" else f"{file}-{weight}.svg")
+    if not path.exists() and weight != "regular":
+        path = PHOSPHOR_DIR / "regular" / f"{file}.svg"
+    return path if path.exists() else None
+
+
+def _svg_pixmap(path, color, size, dpr):
     from PySide6.QtCore import QByteArray
     from PySide6.QtSvg import QSvgRenderer
-    key = (file, color, size, dpr)
+    key = (path, color, size, dpr)
     pm = _svg_cache.get(key)
     if pm is not None:
         return pm
-    svg = (LUCIDE_DIR / f"{file}.svg").read_text(encoding="utf-8")
-    svg = svg.replace("currentColor", QColor(color).name()).replace(
-        'stroke-width="2"', f'stroke-width="{LUCIDE_STROKE}"')
+    svg = path.read_text(encoding="utf-8").replace("currentColor", QColor(color).name())
     renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
     pm = QPixmap(round(size * dpr), round(size * dpr))
     pm.fill(Qt.GlobalColor.transparent)
@@ -366,13 +379,19 @@ def _lucide_pixmap(file, color, size, dpr):
     return pm
 
 
-def build_icon(name, color="#eeeeef", size=SIZE):
-    file = LUCIDE.get(name)
-    if file and (LUCIDE_DIR / f"{file}.svg").exists():
+def build_icon(name, color=None, size=SIZE, weight="regular", active_color=None):
+    """`name`'s icon in `color` (the theme's ink by default). With
+    `active_color`, the checked state (on amber) gets its own pixmaps."""
+    color = color or theme.P.ink
+    path = _phosphor_file(name, weight)
+    if path is not None:
         try:
             icon = QIcon()
             for dpr in (1.0, 2.0, 3.0):   # crisp at any monitor scale
-                icon.addPixmap(_lucide_pixmap(file, color, size, dpr))
+                icon.addPixmap(_svg_pixmap(path, color, size, dpr))
+                icon.addPixmap(_svg_pixmap(path, theme.P.ink_disabled, size, dpr), QIcon.Mode.Disabled)
+                if active_color:
+                    icon.addPixmap(_svg_pixmap(path, active_color, size, dpr), QIcon.Mode.Normal, QIcon.State.On)
             return icon
         except Exception:
             pass
@@ -383,14 +402,14 @@ def build_icon(name, color="#eeeeef", size=SIZE):
 
 def build_color_swatch_icon(color, size=SIZE):
     pixmap, painter = _canvas(size)
-    painter.setPen(QPen(QColor("#0c0c0d"), max(1.0, size * 0.05)))
+    painter.setPen(QPen(QColor(theme.P.border_strong), max(1.0, size * 0.05)))
     painter.setBrush(QBrush(QColor(color)))
     d = size * 0.62
     painter.drawEllipse(QRectF((size - d) / 2, (size - d) / 2, d, d))
     return _finish(pixmap, painter)
 
 
-ACTIVE = "#4dabf7"  # the selection blue: checked indicators and active-state dots
+ACTIVE = theme.P.active  # amber: checked indicators and active-state dots
 
 
 def indicator_icon(kind, checked, size=16):
@@ -405,19 +424,19 @@ def indicator_icon(kind, checked, size=16):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         r = QRectF(2.5, 2.5, size - 5, size - 5)
         if kind == "radio":
-            p.setPen(QPen(QColor(ACTIVE) if checked else QColor(255, 255, 255, 120), 1.4))
+            p.setPen(QPen(QColor(theme.P.ink) if checked else QColor(theme.P.ink_subtle), 1.4))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(r)
             if checked:
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(ACTIVE))
+                p.setBrush(QColor(theme.P.ink))
                 p.drawEllipse(r.adjusted(3, 3, -3, -3))
         else:
             if checked:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(ACTIVE))
                 p.drawRoundedRect(r, 3, 3)
-                p.setPen(QPen(QColor(255, 255, 255), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                p.setPen(QPen(QColor(theme.P.active_ink), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                               Qt.PenJoinStyle.RoundJoin))
                 path = QPainterPath()
                 path.moveTo(r.left() + r.width() * 0.24, r.top() + r.height() * 0.52)
@@ -426,7 +445,7 @@ def indicator_icon(kind, checked, size=16):
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(path)
             else:
-                p.setPen(QPen(QColor(255, 255, 255, 120), 1.4))
+                p.setPen(QPen(QColor(theme.P.ink_subtle), 1.4))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRoundedRect(r, 3, 3)
         p.end()
@@ -434,10 +453,10 @@ def indicator_icon(kind, checked, size=16):
     return icon
 
 
-def build_badged_icon(name, size=SIZE):
+def build_badged_icon(name, size=SIZE, weight="regular"):
     """`name`'s icon with a small accent dot in its top-right corner: the
     Canvas HUD's way of saying a feature is on."""
-    base = build_icon(name, size=size)
+    base = build_icon(name, size=size, weight=weight)
     icon = QIcon()
     for dpr in (1.0, 2.0, 3.0):
         pm = base.pixmap(QSize(size, size), dpr)
@@ -445,7 +464,7 @@ def build_badged_icon(name, size=SIZE):
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         d = size * 0.34
-        p.setPen(QPen(QColor(21, 21, 24), 1.5))
+        p.setPen(QPen(QColor(theme.P.surface), 1.5))
         p.setBrush(QColor(ACTIVE))
         p.drawEllipse(QRectF(size - d - 0.5, 0.5, d, d))
         p.end()

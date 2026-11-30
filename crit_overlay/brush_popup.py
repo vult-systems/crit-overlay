@@ -11,12 +11,13 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QVBoxLayout
 
+from . import theme
 from . import brush_preview
 from . import brushes
 from . import constants as C
 from .ui_widgets import make_panel, place_popup
 
-TILE_INK = "#ececef"  # previews in a neutral ink, so brushes compare on shape and texture
+TILE_INK = theme.P.ink  # previews in the theme ink, so brushes compare on shape and texture
 
 
 def label_for(key):

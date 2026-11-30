@@ -167,8 +167,8 @@ class ChromeTests(CaptureCase):
         o.panel.hide()  # as the F9 path does
         self.assertTrue(o.props_bar.isHidden(), "the context bar goes with the toolbar")
 
-    def test_lucide_icons_render(self):
-        for name in icons.LUCIDE:
+    def test_phosphor_icons_render(self):
+        for name in icons.PHOSPHOR:
             with self.subTest(name=name):
                 pm = icons.build_icon(name).pixmap(20, 20)
                 img = pm.toImage()
