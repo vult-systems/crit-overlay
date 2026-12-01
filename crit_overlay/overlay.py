@@ -2398,8 +2398,10 @@ class Overlay(QWidget):
         font = QFont(theme.MONO_FAMILY)   # canvas readouts are numbers: IBM Plex Mono
         font.setPixelSize(theme.T.value_px + 1)
         font.setWeight(QFont.Weight.Medium)
-        if hasattr(QFont, "Tag"):  # Qt 6.7+
+        try:  # tabular figures; QFont.Tag("tnum") needs PySide6 6.8 (6.7 has the type, not this constructor)
             font.setFeature(QFont.Tag("tnum"), 1)
+        except (AttributeError, TypeError):
+            pass
         painter.save()
         painter.setFont(font)
         fm = QFontMetricsF(font)
