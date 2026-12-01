@@ -47,6 +47,50 @@ class InstrumentTests(CaptureCase):
         o.undo()
         self.assertIn("step 4 of 5", strip.toolTip(), "the strip follows Ctrl+Z")
 
+    def test_history_scrubs_by_dragging_without_repeats(self):
+        o = self.o
+        strip = o.history_strip
+        self.commit(6)
+        calls = []
+        real_undo, real_redo = o.undo, o.redo
+        o.undo = lambda: (calls.append("u"), real_undo())
+        o.redo = lambda: (calls.append("r"), real_redo())
+        self.addCleanup(lambda: (setattr(o, "undo", real_undo), setattr(o, "redo", real_redo)))
+
+        def ev(kind, x):
+            t = {"press": QEvent.Type.MouseButtonPress, "move": QEvent.Type.MouseMove,
+                 "release": QEvent.Type.MouseButtonRelease}[kind]
+            buttons = Qt.MouseButton.NoButton if kind == "release" else Qt.MouseButton.LeftButton
+            strip.event(QMouseEvent(t, QPointF(x, 14), QPointF(x, 14), Qt.MouseButton.LeftButton, buttons,
+                                    Qt.KeyboardModifier.NoModifier))
+
+        x = lambda i: 8 + i * strip.STEP  # noqa: E731  dot i
+        ev("press", x(5))
+        self.assertEqual(calls, [], "pressing on the current step changes nothing")
+        for i in (5, 4, 4, 4, 3, 1):
+            ev("move", x(i))
+        self.assertEqual(len(o.history.undo_stack), 2)
+        self.assertEqual(calls, ["u"] * 4, "one undo per step crossed, none while still")
+        self.assertEqual(len(o.history.redo_stack), 4, "redo kept while scrubbing")
+        ev("move", x(4))
+        ev("release", x(4))
+        self.assertEqual((len(o.history.undo_stack), len(o.history.redo_stack)), (5, 1), "scrubbed back forward")
+        self.commit(1)
+        self.assertEqual((len(o.history.undo_stack), len(o.history.redo_stack)), (6, 0),
+                         "a new edit after undo drops the redo steps, as Ctrl+Z history does")
+
+    def test_select_glyph_renders_at_every_scale(self):
+        from crit_overlay import glyphs
+        for dpr in (1.0, 1.25, 1.5, 2.0, 3.0):
+            w = round(22 * dpr)
+            img = glyphs.render(glyphs.rows("select"), w, w, "#000000")
+            inked = sum(1 for x in range(w) for y in range(w) if img.pixelColor(x, y).alpha() > 128)
+            self.assertGreater(inked, w * w * 0.12, f"a solid silhouette at {dpr}x")
+            # the tail: ink in the lower right quarter, below the head
+            tail = sum(1 for x in range(w // 3, w // 2 + 2) for y in range(w * 3 // 4, w)
+                       if img.pixelColor(x, y).alpha() > 128)
+            self.assertGreater(tail, 0, f"the tail shows at {dpr}x")
+
     def test_long_history_shows_a_window_around_the_current_step(self):
         o = self.o
         strip = o.history_strip

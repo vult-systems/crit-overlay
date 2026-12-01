@@ -43,7 +43,8 @@ class GuideOverlayTests(CaptureCase):
         super().setUp()
         self.capture(QRect(300, 300, 600, 400))
         o = self.o
-        o.set_guides(color="#ff00ff", opacity=1.0, thickness=3.0)
+        # Solid here: these tests sample single pixels on the line (dotted has gaps).
+        o.set_guides(color="#ff00ff", opacity=1.0, thickness=3.0, style="solid")
         o.set_guide("center", True)
         # Shown: grabbing a hidden window resizes it, which refits the
         # capture and would undo the zoom under test.
@@ -82,6 +83,32 @@ class GuideOverlayTests(CaptureCase):
         o.set_guides(include_in_export=True, visible=False)
         shot = o.capture_export().toImage()
         self.assertEqual(shot.pixelColor(mid, 30).getRgb()[:3], GRAB_COLOR.getRgb()[:3], "only while shown")
+
+    def test_dotted_is_the_default_and_dots_are_even_on_screen_and_in_export(self):
+        from crit_overlay import guides as guides_mod
+        self.assertEqual(guides_mod.GuideSettings().style, "dotted")
+        o = self.o
+        o.set_guides(style="dotted", spacing=3.0, thickness=2.0)
+        shot = o.capture_export().toImage()
+        mid = shot.width() // 2
+        column = [shot.pixelColor(mid, y) for y in range(10, shot.height() - 10)]
+        on = [c.red() > 200 and c.green() < 100 and c.blue() > 200 for c in column]
+        starts = [i for i in range(1, len(on)) if on[i] and not on[i - 1]]
+        self.assertGreater(len(starts), 10, "dots, not a solid line")
+        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        self.assertLessEqual(max(gaps) - min(gaps), 1, "evenly spaced")
+        # Spacing is in dot widths, at whatever resolution the export uses.
+        runs = []
+        for st in starts:
+            n = 0
+            while st + n < len(on) and on[st + n]:
+                n += 1
+            runs.append(n)
+        diameter = sum(runs) / len(runs)
+        self.assertAlmostEqual(gaps[0] / diameter, 3.0, delta=0.8, msg="spacing in dot widths")
+        o.set_guides(style="solid")
+        shot = o.capture_export().toImage()
+        self.assertTrue(all(shot.pixelColor(mid, y).red() > 200 for y in range(20, 60)), "solid is continuous")
 
     def test_g_toggles_and_panel_sets(self):
         o = self.o

@@ -10,7 +10,7 @@ is. Colors come from the theme's palette as they paint.
 - HistoryStrip: the undo history beside Undo and Redo, as dots: done
   steps filled, the current one glowing, undone ones open. Long histories
   show a window around the current step. Click a dot to go back or
-  forward to it (through Overlay.undo / redo).
+  forward to it, or press and drag to scrub (through Overlay.undo / redo).
 """
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
@@ -152,6 +152,10 @@ class HistoryStrip(QWidget):
         done, undone = self._counts()
         total = done + undone
         start = max(0, min(done - self.WINDOW + 2, total - self.WINDOW))
+        if self._press_start is not None:      # while scrubbing: the window stays put
+            start = self._press_start
+            if not start <= done - 1 < start + self.WINDOW and done:
+                start = max(0, min(done - 1, total - self.WINDOW)) if done - 1 < start else done - self.WINDOW
         return done, total, start, min(total, start + self.WINDOW)
 
     def sync(self):
@@ -160,17 +164,47 @@ class HistoryStrip(QWidget):
                         if total else "History: nothing to undo yet")
         self.update()
 
-    def mousePressEvent(self, e):
-        done, total, start, end = self._window()
-        if not total:
+    # Scrubbing: press and drag across the strip like a timeline. The window
+    # is frozen at the press, so a step stays under the same place while
+    # you drag; past either end the steps keep going (long histories). The
+    # history moves only when the pointer reaches a new step, through
+    # Overlay.undo / redo, so redo steps are kept until a new edit.
+    _press_start = None
+    _last_target = None
+
+    def _target(self, x, start):
+        done, undone = self._counts()
+        i = start + int((x - 8 + self.STEP / 2) // self.STEP)
+        return max(0, min(done + undone, i + 1))   # dot i is the state after step i + 1
+
+    def _go_to(self, target):
+        if target == self._last_target:
             return
-        i = start + int((e.position().x() - 8 + self.STEP / 2) // self.STEP)
-        target = max(0, min(total, i + 1))        # dot i is the state after step i + 1
+        self._last_target = target
         o = self._o
         while len(o.history.undo_stack) > target and o.history.undo_stack:
             o.undo()
         while len(o.history.undo_stack) < target and o.history.redo_stack:
             o.redo()
+        self.sync()
+
+    def mousePressEvent(self, e):
+        done, total, start, end = self._window()
+        if not total or e.button() != Qt.MouseButton.LeftButton:
+            return
+        self._press_start = start
+        self._last_target = None
+        self._go_to(self._target(e.position().x(), start))
+        e.accept()
+
+    def mouseMoveEvent(self, e):
+        if self._press_start is not None:
+            self._go_to(self._target(e.position().x(), self._press_start))
+            e.accept()
+
+    def mouseReleaseEvent(self, e):
+        self._press_start = None
+        self._last_target = None
         self.sync()
 
     def paintEvent(self, e):

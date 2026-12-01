@@ -8,15 +8,17 @@ Color, width and opacity are a section below. Show guides (G) hides the
 guide without forgetting which one it is. Include in export is on by
 default and applies only while a guide is shown."""
 
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
 from . import theme
 from . import guides
+from . import strokes
 from . import icons
 from .analysis_panel import CAPTION_WIDTH, PANEL_WIDTH, SUB_WIDTH, TRACK_WIDTH, VALUE_WIDTH, _int_field
 from .color_popup import swatch_icon
 from .instrument import GuidePreview, GuideThumb
-from .ui_widgets import MenuRow, PanelHeader, percent_field, place_popup, popup_frame
+from .ui_widgets import MenuRow, PanelHeader, ScrubField, percent_field, place_popup, popup_frame
 
 
 def _heading(pop, v, text):
@@ -24,6 +26,13 @@ def _heading(pop, v, text):
     cap.setObjectName("MenuHeading")
     v.addWidget(cap)
     return cap
+
+
+def _float_parse(text):
+    try:
+        return float(text.strip())
+    except ValueError:
+        return None
 
 
 def _sub(pop, v, *widgets):
@@ -82,6 +91,29 @@ class GuidesPanel:
         v.addWidget(self.visible_row)
 
         _heading(pop, v, "APPEARANCE")
+        # Line style: dotted (the default) or solid, and the dot spacing.
+        line = QHBoxLayout()
+        line.setContentsMargins(4, 0, 0, 2)
+        line.setSpacing(2)
+        self.style_btns = {}
+        for style in ("dotted", "solid"):
+            b = QToolButton(pop)
+            b.setObjectName("Seg")
+            b.setText(strokes.LABELS[style])
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(f"{strokes.LABELS[style]} guide lines")
+            b.clicked.connect(lambda checked=False, st=style: o.set_guides(style=st))
+            line.addWidget(b)
+            self.style_btns[style] = b
+        line.addStretch(1)
+        v.addLayout(line)
+        lo, hi = strokes.SPACING_RANGE
+        self.spacing = ScrubField("Spacing", lo, hi, lambda val: round(val * 2), lambda pos: pos / 2,
+                                  lambda val: f"{val:.1f}", _float_parse, lambda val, st: val + st * 0.5,
+                                  "Dot spacing, in dot widths", pop, positions=int(hi * 2), width=TRACK_WIDTH,
+                                  track=True)
+        self.spacing.valueChanged.connect(lambda val: o.set_guides(spacing=float(val)))
         self.color_row = MenuRow(pop, None, "Color")
         self.color_row.clicked.connect(lambda: o._show_guides_color_popup(self.color_row))
         v.addWidget(self.color_row)
@@ -89,7 +121,7 @@ class GuidesPanel:
         self.width.valueChanged.connect(lambda val: o.set_guides(thickness=float(val)))
         self.opacity = percent_field("Opacity", 10, 100, "Guide opacity", pop, width=TRACK_WIDTH, track=True)
         self.opacity.valueChanged.connect(lambda val: o.set_guides(opacity=val / 100.0))
-        for f in (self.width, self.opacity):
+        for f in (self.spacing, self.width, self.opacity):
             f.flat = True
             f.caption_width, f.value_width = CAPTION_WIDTH, VALUE_WIDTH
             row = QWidget(pop)
@@ -115,6 +147,10 @@ class GuidesPanel:
         self.spiral_sub.setVisible("spiral" in g.kinds)
         self.divisions.setValue(g.divisions, emit=False)
         self.width.setValue(round(g.thickness), emit=False)
+        for style, b in self.style_btns.items():
+            b.setChecked(style == g.style)
+        self.spacing.setValue(g.spacing, emit=False)
+        self.spacing.parentWidget().setVisible(g.style == "dotted")
         self.opacity.setValue(round(g.opacity * 100), emit=False)
         self.color_row.setIcon(swatch_icon(g.color, 16))
         self.export_row.set_indicator("check", g.include_in_export)

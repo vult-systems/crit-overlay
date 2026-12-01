@@ -13,7 +13,7 @@ import math
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QPainterPath, QPen, QTransform
 
-from . import palettes
+from . import palettes, strokes
 
 PHI = (1 + math.sqrt(5)) / 2
 KINDS = ("grid", "thirds", "golden", "spiral", "center", "diagonals")
@@ -27,7 +27,7 @@ DEFAULT_COLOR = palettes.get("amber", 400).lower()
 
 class GuideSettings:
     __slots__ = ("kinds", "visible", "color", "opacity", "thickness", "divisions", "spiral_turn",
-                 "include_in_export")
+                 "include_in_export", "style", "spacing")
 
     def __init__(self):
         self.kinds = set()          # the guide that is on (one at most), or empty
@@ -38,6 +38,8 @@ class GuideSettings:
         self.divisions = 4          # grid cells per side
         self.spiral_turn = 0        # 0-3: which corner the spiral winds into
         self.include_in_export = True  # applies only while a guide is shown
+        self.style = "dotted"       # strokes.STYLES: dotted by default, solid on request
+        self.spacing = strokes.DEFAULT_SPACING   # dotted: dot spacing in dot diameters
 
     def shown(self):
         return self.visible and bool(self.kinds)
@@ -47,7 +49,7 @@ class GuideSettings:
         c.setAlphaF(max(0.05, min(1.0, self.opacity)))
         pen = QPen(c, width)
         pen.setCosmetic(cosmetic)
-        return pen
+        return strokes.apply(pen, self.style if self.style in ("solid", "dotted") else "solid", self.spacing)
 
 
 def _lines(path, rect, fractions, vertical=True, horizontal=True):

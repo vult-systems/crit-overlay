@@ -207,9 +207,36 @@ class TypePage(Page):
 
 class IconsPage(Page):
     title, group = "Icons and branding", "Foundations"
-    blurb = "The halftone logo and mark, the hatch and drag tab, and every Phosphor icon the app maps."
+    blurb = ("CritOverlay's own 11 x 11 glyph family (glyphs.py) as real tool buttons, at the toolbar size and "
+             "enlarged; the halftone logo, mark, drag tab and dot rule; and the Phosphor icons kept where no glyph "
+             "exists (menus and secondary controls).")
 
     def build(self):
+        from crit_overlay import glyphs
+        frame, v = card(self, "Glyph family (production)")
+        host = QWidget(frame)
+        f = FlowLayout(host, 6)
+        for name in sorted(glyphs.GLYPHS):
+            b = QToolButton(host)
+            b.setIcon(icons.build_icon(name, active_color="active_ink"))
+            b.setIconSize(QSize(C.ICON_SIZE, C.ICON_SIZE))
+            b.setFixedSize(theme.M.tool_button, theme.M.tool_button)
+            b.setCheckable(True)
+            b.setAutoRaise(True)
+            b.setToolTip(name)
+            f.addWidget(specimen(host, name, b))
+        v.addWidget(host)
+        big = QWidget(frame)
+        f = FlowLayout(big, 14)
+        for name in ("select", "brush", "eraser", "shapes", "text", "callout", "spotlight", "marker", "more"):
+            lab = QLabel(big)
+            icon = icons.build_icon(name, size=44)
+            theme.bind(lab, lambda w, i=icon: w.setPixmap(i.pixmap(QSize(44, 44), 2.0)))
+            lab.setFixedSize(44, 44)
+            f.addWidget(specimen(big, f"{name} 44", lab))
+        v.addWidget(big)
+        self.body.addWidget(frame)
+
         frame, v = card(self, "Branding")
         logo = QLabel(frame)
         theme.bind(logo, lambda w: w.setPixmap(theme.logo_pixmap(36, 3.0)))
@@ -225,15 +252,15 @@ class IconsPage(Page):
         hatch.setFixedWidth(240)
         v.addWidget(row(specimen(frame, "logo 96", big), specimen(frame, "logo 36 (toolbar)", logo),
                         specimen(frame, "mark 15 (HUD)", mark), specimen(frame, "drag tab", grip),
-                        specimen(frame, "hatch rule", hatch), spacing=28))
+                        specimen(frame, "dot rule", hatch), spacing=28))
         self.body.addWidget(frame)
 
         for weight in icons.WEIGHTS:
-            frame, v = card(self, f"Phosphor, {weight}")
+            frame, v = card(self, f"Phosphor, {weight} (where no glyph exists)")
             host = QWidget(frame)
             f = FlowLayout(host, 10)
             for name in sorted(icons.PHOSPHOR):
-                if icons._phosphor_file(name, weight) is None:
+                if icons._phosphor_file(name, weight) is None or glyphs.rows(name) is not None:
                     continue
                 lab = QLabel(host)
                 icon = icons.build_icon(name, size=22, weight=weight)
@@ -382,11 +409,29 @@ class ControlsPage(Page):
                         specimen(frame, "IntField", intf), specimen(frame, "Collapsible", coll), spacing=20))
         self.body.addWidget(frame)
 
+        # The Technical Instrument controls (crit_overlay.instrument), live on the sandbox.
+        from crit_overlay.instrument import HistoryStrip, PressureGraph
+        from crit_overlay.ui_widgets import DotSlider
+        frame, v = card(self, "Instrument controls")
+        dot = DotSlider()
+        dot.setRange(0, 100)
+        dot.setValue(64)
+        dot.setFixedWidth(220)
+        strip = HistoryStrip(frame, self.o)
+        strip.sync()
+        graph = PressureGraph(frame, lambda: self.o.pressure_curve, self.o._set_pressure_curve)
+        graph.setFixedWidth(260)
+        v.addWidget(row(specimen(frame, "DotSlider (a QSlider)", dot),
+                        specimen(frame, "HistoryStrip (drag to scrub)", strip),
+                        specimen(frame, "PressureGraph (click a curve)", graph), spacing=24))
+        self.body.addWidget(frame)
+        self._live = (strip, graph)
+
 
 # -- composites: the real toolbar, HUD and panels ----------------------------------------------
 
 class ToolbarPage(Page):
-    title, group = "Main toolbar", "Surfaces"
+    title, group = "Main toolbar", "Production"
     blurb = ("The app's own toolbar, driven by a sandboxed overlay. Pick a tool here or on the toolbar; "
              "clicking an active tool opens its real picker.")
 
@@ -407,7 +452,7 @@ class ToolbarPage(Page):
 
 
 class HudPage(Page):
-    title, group = "Canvas HUD", "Surfaces"
+    title, group = "Canvas HUD", "Production"
     blurb = ("The app's own Canvas HUD. Margin and the view chips need a capture. "
              "Compact is how it fits a narrow or high-scale monitor.")
 
@@ -451,7 +496,7 @@ class HudPage(Page):
 
 
 class PanelsPage(Page):
-    title, group = "Contextual panels", "Surfaces"
+    title, group = "Contextual panels", "Production"
     blurb = ("Fresh instances of every picker and panel, embedded so they stay open. "
              "They act on the sandbox: pick a brush here and the toolbar follows.")
 
@@ -499,7 +544,7 @@ class PanelsPage(Page):
 
 
 class LayoutPage(Page):
-    title, group = "Capture layout", "Combinations"
+    title, group = "Capture layout", "Production"
     blurb = "Toolbar, a sample capture and the Canvas HUD together, as on screen (scaled preview of the canvas)."
 
     def build(self):
@@ -822,7 +867,7 @@ class PaletteStudiesPage(Page):
 
 
 class MarginStudiesPage(Page):
-    title, group = "Margin studies", "Studies"
+    title, group = "Margin studies (archived)", "Archive · historical studies"
     blurb = ("Three ways the margin control and its panel could work, built from the production widgets and "
              "acting on the sandbox's real margin, so they stay in step with each other, the preview and the "
              "production Canvas HUD below. Panels are shown open for review. Lab only: production is unchanged.")
@@ -856,7 +901,7 @@ class MarginStudiesPage(Page):
 
 
 class MicrographicsPage(Page):
-    title, group = "Micrographics studies", "Studies"
+    title, group = "Micrographics studies (archived)", "Archive · historical studies"
     blurb = ("Art direction experiments from the micrographic references: dot-matrix and stippled icons, "
              "halftone, dot meters, technical illustrations, spec sheets and identifiers, rules and status. "
              "Each study is drawn on a Light and a Dark plate; the first card uses real production widgets in the "
@@ -867,7 +912,7 @@ class MicrographicsPage(Page):
 
 
 class AppliedPage(Page):
-    title, group = "Applied design studies", "Studies"
+    title, group = "Applied design studies A–D (archived)", "Archive · historical studies"
     blurb = ("D / Technical Instrument, the converged direction, first; then the three directions it draws on "
              "(Refined Instrument, Micrographic System, Technical Specimen), each as a whole interface, in context, "
              "and with the controls that matter working live. Lab only.")
