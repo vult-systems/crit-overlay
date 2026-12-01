@@ -24,9 +24,21 @@ Download the latest zip from [Releases](https://github.com/vult-systems/crit-ove
 
 **Fit the room.** One monitor at a time, lined up at its own scaling; F7 moves to the next, from laptop to projector. Pass-through (F8) lets you click into the app underneath. Lives in the tray, with a global hotkey and optional Start with Windows.
 
+## Reading the toolbar
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/toolbar-anatomy-dark.png">
+  <img src="docs/images/toolbar-anatomy-light.png" width="1024" alt="The Crit Overlay toolbar with its controls labelled. Top row, left to right: Select (V), Brush (B), Eraser (E), Shapes (U), Text (T), Critique (K), Undo (Ctrl+Z), Redo, History (drag to scrub), Clear all (Shift+Delete), Area (R), Monitor (Shift+R), Save (F9) and More. The properties row below follows the current tool; for the brush it holds the brush chip (click to choose), Size ([ and ]), Opacity (Alt+right-drag) and Color.">
+</picture>
+
+The top row holds the tools and actions; the row under it shows the current tool's settings. More in the [usage guide](docs/USAGE.md#toolbar-and-canvas-hud).
+
 ## Keyboard shortcuts
 
-New here? Start with the [keys worth learning first](docs/USAGE.md#keys-worth-learning-first) and the labelled guide to [reading the toolbar](docs/USAGE.md#reading-the-toolbar).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/keys-first-dark.png">
+  <img src="docs/images/keys-first-light.png" width="1024" alt="Keys worth learning first. Capture: R captures an area, Shift+R the whole monitor, F9 saves and opens, Ctrl+Alt+D shows or hides from any app, F7 moves to the next monitor. Draw: V select and edit, B brush, E eraser, U shapes (press again to cycle), T text, K critique tools, [ and ] size down and up. View: M margin, G composition guides, Shift+G grayscale, hold Space and drag to pan, Ctrl+0 fit to screen. Recover: Ctrl+Z undo (Ctrl+Shift+Z redoes), Esc backs out one step and then hides without discarding, F8 pass-through to the app below, Tab hides the toolbar, Shift+Delete clears all (undoable).">
+</picture>
 
 | Key | Action |
 |---|---|
