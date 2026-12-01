@@ -56,6 +56,7 @@ from .color_popup import ColorPopup
 from .config import AppConfig
 from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
 from .critique_popup import CRITIQUE_NAMES, CritiquePopup
+from .instrument import HistoryStrip, PressureGraph
 from .native_windows import set_click_through
 from .pass_through_badge import PassThroughBadge
 from .canvas_strip import CanvasStrip
@@ -1228,6 +1229,9 @@ class Overlay(QWidget):
         self.redo_btn = tool("redo", "Redo (Ctrl+Shift+Z)")
         self.undo_btn.clicked.connect(self.undo)
         self.redo_btn.clicked.connect(self.redo)
+        # The history as dots, beside undo and redo (instrument.HistoryStrip).
+        self.history_strip = HistoryStrip(panel, self)
+        top.addWidget(self.history_strip)
         self._separator(panel, top)
         self.clear_btn = tool("clear", "Clear all annotations (Shift+Delete; Ctrl+Z brings them back)")
         self.clear_btn.clicked.connect(self.clear)
@@ -1552,6 +1556,7 @@ class Overlay(QWidget):
         for small or high-scale monitors."""
         compact = density == "compact"
         self.brand_text.setVisible(density == "full")
+        self.history_strip.setVisible(not compact)   # the undo/redo buttons stay
         self.brand.layout().invalidate()  # its cached hint still counts hidden text
         self.brand.updateGeometry()
         self.panel.layout().itemAt(0).layout().setSpacing(1 if compact else 6)
@@ -1759,6 +1764,10 @@ class Overlay(QWidget):
             self.pressure_buttons[name] = b
         r.addStretch(1)
         v.addLayout(r)
+        # Every curve on one graph, the chosen one emphasized (instrument.PressureGraph).
+        self.pressure_graph = PressureGraph(pop, lambda: self.pressure_curve,
+                                            lambda n: (self._set_pressure_curve(n), self._sync_prefs()))
+        v.addWidget(self.pressure_graph)
         self._menu_heading(pop, v, "BRUSH CURSOR")
         r = QHBoxLayout()
         r.setSpacing(2)
@@ -1855,6 +1864,7 @@ class Overlay(QWidget):
     def _sync_prefs(self):
         for name, b in self.pressure_buttons.items():
             b.setChecked(name == self.pressure_curve)
+        self.pressure_graph.update()
         for name, b in self.cursor_buttons.items():
             b.setChecked(name == self.brush_cursor)
         for name, b in self.appearance_buttons.items():
@@ -4232,6 +4242,9 @@ class Overlay(QWidget):
             self._sync_text_bar()
         self.undo_btn.setEnabled(len(self.history.undo_stack) > 0)
         self.redo_btn.setEnabled(len(self.history.redo_stack) > 0)
+        strip = getattr(self, "history_strip", None)
+        if strip is not None:
+            strip.sync()
 
     # -- stroke lifecycle --------------------------------------------------
 
