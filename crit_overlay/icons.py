@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QIcon, QIconEngine, QPainter, QPainterPath, QPen, QPixmap
 
-from . import theme
+from . import glyphs, theme
 
 SIZE = 22
 
@@ -416,11 +416,67 @@ def themed(factory):
     return QIcon(_ThemeEngine(factory))
 
 
+class _GlyphEngine(QIconEngine):
+    """One of CritOverlay's dot-matrix glyphs (glyphs.py), rendered for the
+    exact size and pixel density asked for, in colors read from the palette
+    as it paints (so appearance changes need only a repaint). Rendered
+    images are cached by size, scale and color."""
+
+    _cache = {}
+
+    def __init__(self, glyph, size, color, active_color):
+        super().__init__()
+        self._glyph, self._size = glyph, size
+        self._color, self._active = color, active_color
+
+    def _color_for(self, mode, state):
+        if mode == QIcon.Mode.Disabled:
+            return theme.P.ink_disabled
+        if state == QIcon.State.On and self._active:
+            return theme.color(self._active)
+        return theme.color(self._color) or theme.P.ink
+
+    def _image(self, w, h, mode, state):
+        color = self._color_for(mode, state)
+        key = (id(self._glyph), w, h, color)
+        img = self._cache.get(key)
+        if img is None:
+            if len(self._cache) > 2000:
+                self._cache.clear()
+            img = self._cache[key] = glyphs.render(self._glyph, w, h, color)
+        return img
+
+    def paint(self, painter, rect, mode, state):
+        dev = painter.device()
+        dpr = dev.devicePixelRatioF() if dev is not None else 1.0
+        img = self._image(round(rect.width() * dpr), round(rect.height() * dpr), mode, state)
+        painter.drawImage(QRectF(rect), img)
+
+    def scaledPixmap(self, size, mode, state, scale):
+        w, h = round(size.width() * scale), round(size.height() * scale)
+        pm = QPixmap.fromImage(self._image(w, h, mode, state))
+        pm.setDevicePixelRatio(scale)
+        return pm
+
+    def pixmap(self, size, mode, state):
+        return self.scaledPixmap(size, mode, state, 1.0)
+
+    def actualSize(self, size, mode, state):
+        return size
+
+    def clone(self):
+        return _GlyphEngine(self._glyph, self._size, self._color, self._active)
+
+
 def build_icon(name, color=None, size=SIZE, weight="regular", active_color=None):
     """`name`'s icon in `color` (the theme's ink by default). With
     `active_color`, the checked state (on amber) gets its own pixmaps.
     Colors may be palette roles ("ink_subtle", "active_ink"), which follow
-    the palette when it changes."""
+    the palette when it changes. Names in CritOverlay's own family
+    (glyphs.py) are its dot-matrix glyphs; everything else is Phosphor."""
+    glyph = glyphs.rows(name)
+    if glyph is not None:
+        return QIcon(_GlyphEngine(glyph, size, color, active_color))
     return themed(lambda: _static_icon(name, theme.color(color), size, weight, theme.color(active_color)))
 
 

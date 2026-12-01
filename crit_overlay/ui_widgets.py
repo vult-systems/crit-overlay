@@ -175,7 +175,7 @@ class ScrubField(QWidget):
         self.entry.returnPressed.connect(self._apply_entry)
         head.addWidget(self.entry)
         lay.addLayout(head)
-        self.slider = QSlider(Qt.Orientation.Horizontal, self.popup)
+        self.slider = DotSlider(Qt.Orientation.Horizontal, self.popup)
         self.slider.setRange(to_pos(lo), to_pos(hi))
         self.slider.setFixedWidth(200)
         self.slider.valueChanged.connect(lambda p: self.setValue(self._from_pos(p), emit=True))
@@ -240,6 +240,7 @@ class ScrubField(QWidget):
         if self.track:
             cap.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.3)
         val = QFont(cap)
+        val.setFamily(theme.MONO_FAMILY)   # numbers in IBM Plex Mono
         val.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0)
         val.setPixelSize(theme.T.value_px if self.track else 13)
         if not self.track:
@@ -340,15 +341,28 @@ class ScrubField(QWidget):
             p.setPen(cap_color)
             p.drawText(r.adjusted(4, 0, 0, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                        self._caption_text())
+            # A dot track: fine dots for the range, the filled part in ink,
+            # a ring knob at the exact value. The dots are texture only:
+            # the knob moves continuously, nothing snaps to them.
             left, right = self._rail()
             x = left + (right - left) * frac
+            ink = QColor(pal.ink if enabled else pal.ink_disabled)
+            rest = QColor(pal.border_strong if enabled else pal.ink_disabled)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(pal.track if enabled else pal.ink_disabled))
-            p.drawRoundedRect(QRectF(left, cy - 1.5, right - left, 3), 1.5, 1.5)
-            p.setBrush(QColor(pal.ink if enabled else pal.ink_disabled))
-            p.drawRoundedRect(QRectF(left, cy - 1.5, x - left, 3), 1.5, 1.5)
-            k = 5.5 if active else 5.0
+            d = left
+            while d <= right + 0.01:
+                filled = d <= x
+                p.setBrush(ink if filled else rest)
+                rr = 1.25 if filled else 0.95
+                p.drawEllipse(QPointF(d, cy), rr, rr)
+                d += 4.0
+            k = 5.6 if active else 5.0
+            p.setPen(QPen(ink, 1.6))
+            p.setBrush(QColor(pal.surface))
             p.drawEllipse(QPointF(x, cy), k, k)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(ink)
+            p.drawEllipse(QPointF(x, cy), 1.6, 1.6)
             p.setFont(val_font)
             p.setPen(val_color)
             p.drawText(r.adjusted(0, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
@@ -557,9 +571,15 @@ class ToolbarGrip(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
     def paintEvent(self, e):
+        # A row of capsules, darker while hovered or dragged.
         p = QPainter(self)
-        hatch = QRectF(14, 3, self.width() - 28, theme.M.hatch_height + 1)
-        theme.paint_hatch(p, hatch, theme.P.ink_subtle if (self._hover or self._grab) else theme.P.hatch)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.P.ink_muted if (self._hover or self._grab) else theme.P.ink_subtle))
+        n, w, gap = 7, 3.0, 4.0
+        x = (self.width() - (n * w + (n - 1) * gap)) / 2
+        for i in range(n):
+            p.drawRoundedRect(QRectF(x + i * (w + gap), 3, w, 6.5), 1.5, 1.5)
         p.end()
 
     def enterEvent(self, e):
@@ -650,7 +670,8 @@ class ChromeFrame(QFrame):
 
 
 class HatchRule(QWidget):
-    """The technical separator: a band of diagonal hatch."""
+    """The technical separator: a dot rule (theme.paint_dot_rule). The name
+    stays from the first redesign, which drew it as diagonal hatch."""
 
     def __init__(self, parent=None, height=None, expand=True):
         super().__init__(parent)
@@ -661,7 +682,7 @@ class HatchRule(QWidget):
 
     def paintEvent(self, e):
         p = QPainter(self)
-        theme.paint_hatch(p, QRectF(self.rect()))
+        theme.paint_dot_rule(p, QRectF(self.rect()))
         p.end()
 
 
@@ -883,11 +904,105 @@ def paint_caret(painter, center, color):
     painter.drawPolyline([QPointF(cx - 4, cy - 2), QPointF(cx, cy + 2), QPointF(cx + 4, cy - 2)])
 
 
+class DotSlider(QSlider):
+    """A QSlider drawn as a dot track: Qt's slider in every behavior
+    (continuous value, drag, keys, wheel, page steps, accessibility), only
+    the painting changes. Horizontal only."""
+
+    def __init__(self, orientation=Qt.Orientation.Horizontal, parent=None):
+        super().__init__(orientation, parent)
+        self.setMinimumHeight(20)
+        self.setMouseTracking(True)
+        self._hover = False
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().leaveEvent(e)
+
+    # The pointer follows the painted track exactly (not the native style's
+    # handle metrics): press anywhere to put the value there, drag to move
+    # it. Keys and the wheel stay QSlider's.
+    def _set_from(self, x):
+        left, right = 6.0, self.width() - 6.0
+        t = max(0.0, min(1.0, (x - left) / max(1.0, right - left)))
+        self.setValue(round(self.minimum() + t * (self.maximum() - self.minimum())))
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            return super().mousePressEvent(e)
+        self.setSliderDown(True)
+        self._set_from(e.position().x())
+        e.accept()
+
+    def mouseMoveEvent(self, e):
+        if self.isSliderDown():
+            self._set_from(e.position().x())
+            e.accept()
+        else:
+            super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self.isSliderDown():
+            self.setSliderDown(False)
+            e.accept()
+        else:
+            super().mouseReleaseEvent(e)
+
+    def paintEvent(self, e):
+        pal = theme.P
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        left, right = 6.0, self.width() - 6.0
+        cy = self.height() / 2
+        span = max(1, self.maximum() - self.minimum())
+        x = left + (right - left) * (self.value() - self.minimum()) / span
+        enabled = self.isEnabled()
+        ink = QColor(pal.ink if enabled else pal.ink_disabled)
+        rest = QColor(pal.border_strong if enabled else pal.ink_disabled)
+        p.setPen(Qt.PenStyle.NoPen)
+        d = left
+        while d <= right + 0.01:
+            filled = d <= x
+            p.setBrush(ink if filled else rest)
+            r = 1.25 if filled else 0.95
+            p.drawEllipse(QPointF(d, cy), r, r)
+            d += 4.0
+        k = 5.6 if (self._hover or self.isSliderDown()) and enabled else 5.0
+        p.setPen(QPen(ink, 1.6))
+        p.setBrush(QColor(pal.surface))
+        p.drawEllipse(QPointF(x, cy), k, k)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(ink)
+        p.drawEllipse(QPointF(x, cy), 1.6, 1.6)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(pal.focus), 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(x, cy), k + 2.5, k + 2.5)
+        p.end()
+
+
+class _DotSep(QWidget):
+    """A column of small dots between groups of controls."""
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        theme.paint_dot_rule(p, QRectF(self.rect()).adjusted(0, 2, 0, -2), vertical=True, radius=0.75)
+        p.end()
+
+
 def vsep(parent, height=None):
-    """A thin vertical divider between groups of controls."""
-    line = QFrame(parent)
+    """A thin vertical divider between groups of controls: a dot column."""
+    line = _DotSep(parent)
     line.setObjectName("Sep")
-    line.setFixedSize(1, height or 28)
+    line.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+    line.setFixedSize(1, height or 28)   # as wide as the hairline it replaces: layouts are unchanged
+    line.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
     return line
 
 

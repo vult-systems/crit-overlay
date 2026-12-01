@@ -31,7 +31,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QSlider,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -63,7 +62,7 @@ from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
-                         FontCombo, MenuRow, PanelFrame, PanelHeader, ScrubField, angle_field, ToolbarGrip, close_panels,
+                         DotSlider, FontCombo, MenuRow, PanelFrame, PanelHeader, ScrubField, angle_field, ToolbarGrip, close_panels,
                          percent_field, place_popup, px_field, size_field)
 from .color_popup import swatch_icon
 from . import brush_preview
@@ -1045,7 +1044,7 @@ class Overlay(QWidget):
         cap.setObjectName("SliderCaption")
         layout.addWidget(cap)
 
-        slider = QSlider(Qt.Orientation.Horizontal, row)
+        slider = DotSlider(Qt.Orientation.Horizontal, row)
         slider.setRange(minimum, maximum)
         slider.setValue(initial)
         slider.setFixedWidth(70)
@@ -1780,7 +1779,7 @@ class Overlay(QWidget):
         v.addLayout(r)
         self._menu_heading(pop, v, "STABILIZER")
         r = QHBoxLayout()
-        self.smoothing_slider = QSlider(Qt.Orientation.Horizontal, pop)
+        self.smoothing_slider = DotSlider(Qt.Orientation.Horizontal, pop)
         self.smoothing_slider.setRange(0, 90)
         self.smoothing_slider.setValue(int(self.smoothing * 100))
         self.smoothing_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -2301,9 +2300,9 @@ class Overlay(QWidget):
         tabular figures so a changing value doesn't jitter. `center` puts
         `top_left`'s x at the middle of the pill, `right` at its right."""
         pal = theme.P
-        font = QFont(theme.FONT_FAMILY)
+        font = QFont(theme.MONO_FAMILY)   # canvas readouts are numbers: IBM Plex Mono
         font.setPixelSize(theme.T.value_px + 1)
-        font.setWeight(QFont.Weight.DemiBold)
+        font.setWeight(QFont.Weight.Medium)
         if hasattr(QFont, "Tag"):  # Qt 6.7+
             font.setFeature(QFont.Tag("tnum"), 1)
         painter.save()

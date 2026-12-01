@@ -28,6 +28,9 @@ _HERE = Path(__file__).resolve().parent
 LOGO_SVG = _HERE / "branding" / "crit-overlay-logo.svg"
 FONT_FAMILY = "Inter"
 FONT_STACK = '"Inter", "Segoe UI", "IBM Plex Sans"'
+# Numbers, readouts and technical identifiers (bundled, like Inter).
+MONO_FAMILY = "IBM Plex Mono"
+MONO_STACK = '"IBM Plex Mono", "Cascadia Mono", "Consolas"'
 
 
 # -- tokens ---------------------------------------------------------------------
@@ -441,18 +444,22 @@ def toolbar_style(p=None):
         letter-spacing: 1px;
         padding: 2px 4px;
     }}
-    QFrame#Toolbar QLabel#SliderValue {{ color: {p.ink_muted}; font-size: {T.value_px}px; min-width: 32px; }}
+    QFrame#Toolbar QLabel#SliderValue {{ color: {p.ink_muted}; font-size: {T.value_px}px; min-width: 32px;
+                                         font-family: {MONO_STACK}; }}
     QFrame#Toolbar QLabel#HudCaption {{ color: {p.ink_muted}; font-size: {T.caption_px}px; font-weight: 600; padding: 0 8px; }}
     QFrame#Toolbar QLabel#Hint {{ color: {p.ink_muted}; font-size: {T.body_px}px; padding: 0 6px; }}
     QFrame#Toolbar QLabel#BrandTitle {{ font-size: {T.title_px}px; font-weight: 600; color: {p.ink}; }}
     QFrame#Toolbar QLabel#BrandDescriptor {{ font-size: {T.descriptor_px}px; color: {p.ink}; }}
     QFrame#Toolbar QLabel#HudHeading {{ font-size: {T.heading_px}px; font-weight: 600; color: {p.ink}; }}
-    QFrame#Toolbar QLabel#HudMeta {{ font-size: {T.meta_px}px; color: {p.ink_muted}; letter-spacing: 0.3px; }}
-    QFrame#Toolbar QLabel#BrandMeta {{ font-size: {T.meta_px - 1}px; color: {p.ink_subtle}; letter-spacing: 0.3px; }}
+    QFrame#Toolbar QLabel#HudMeta {{ font-size: {T.meta_px}px; color: {p.ink_muted}; letter-spacing: 0.3px;
+                                     font-family: {MONO_STACK}; }}
+    QFrame#Toolbar QLabel#BrandMeta {{ font-size: {T.meta_px - 1}px; color: {p.ink_subtle}; letter-spacing: 0.3px;
+                                       font-family: {MONO_STACK}; }}
     QWidget#PanelHeader QLabel#PanelTitle {{ font-size: {T.heading_px}px; font-weight: 600; color: {p.ink}; }}
     QWidget#PanelHeader[level="compact"] QLabel#PanelTitle {{ font-size: {T.body_px + 1}px; }}
     QWidget#PanelHeader QLabel#PanelDescriptor {{ font-size: {T.caption_px}px; color: {p.ink_muted}; }}
-    QWidget#PanelHeader QLabel#PanelMeta {{ font-size: {T.meta_px - 1}px; color: {p.ink_subtle}; letter-spacing: 0.3px; }}
+    QWidget#PanelHeader QLabel#PanelMeta {{ font-size: {T.meta_px - 1}px; color: {p.ink_subtle}; letter-spacing: 0.3px;
+                                            font-family: {MONO_STACK}; }}
     QWidget#PanelHeader QLabel#PanelCaption {{
         color: {p.ink_subtle}; font-size: 10px; font-weight: 600; letter-spacing: 1px;
     }}
@@ -601,6 +608,29 @@ def paint_hatch(painter, rect, color=None, step=None, width=1.0):
     while x < rect.right() + run:
         painter.drawLine(QPointF(x, rect.bottom()), QPointF(x + run, rect.top()))
         x += step
+    painter.restore()
+
+
+def paint_dot_rule(painter, rect, color=None, step=4.0, radius=0.9, vertical=False):
+    """A row (or column) of small dots: the separator of the Technical
+    Instrument design, where the first redesign used diagonal hatch."""
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QColor, QPainter
+    rect = QRectF(rect)
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color or P.border_strong))
+    if vertical:
+        x, y = rect.center().x(), rect.top() + radius
+        while y <= rect.bottom() - radius:
+            painter.drawEllipse(QPointF(x, y), radius, radius)
+            y += step
+    else:
+        x, y = rect.left() + radius, rect.center().y()
+        while x <= rect.right() - radius:
+            painter.drawEllipse(QPointF(x, y), radius, radius)
+            x += step
     painter.restore()
 
 
