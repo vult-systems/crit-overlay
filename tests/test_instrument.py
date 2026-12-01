@@ -6,8 +6,8 @@ import unittest
 
 from tests import qt_env  # noqa: F401  must come before other PySide6 imports
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QSize, Qt  # noqa: E402
-from PySide6.QtGui import QIcon, QMouseEvent  # noqa: E402
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt  # noqa: E402
+from PySide6.QtGui import QIcon, QImage, QMouseEvent, QPainter  # noqa: E402
 
 from crit_overlay import constants as C  # noqa: E402
 from crit_overlay import glyphs, icons, theme  # noqa: E402
@@ -196,19 +196,36 @@ class InstrumentTests(CaptureCase):
         d.drag_to("top", QPointF(img.center().x(), img.top() - bh * 0.1))
         self.assertEqual(len(set(o.margins)), 1, "linked: every side moves together")
 
-    def test_view_mode_thumbnails_show_the_real_effect(self):
+    def test_view_mode_thumbnails_are_designed_previews(self):
         o = self.o
-        self.capture(QRect(300, 300, 600, 400))
-        o.canvas_strip.analysis_panel.show_at(o.canvas_strip.analysis_btn)
         panel = o.canvas_strip.analysis_panel
+
+        def shots():
+            out = {}
+            for mode, t in panel.mode_rows.items():
+                img = QImage(68, 44, QImage.Format.Format_ARGB32_Premultiplied)
+                img.fill(0)
+                p = QPainter(img)
+                t.paint_preview(p, QRectF(0, 0, 68, 44))
+                p.end()
+                out[mode] = img
+            return out
+        before = shots()
+        self.capture(QRect(300, 300, 600, 400))
+        panel.show_at(o.canvas_strip.analysis_btn)
         self.addCleanup(panel.popup.close)
-        gray = panel.mode_rows["grayscale"]._image(40, 24)
-        px = [gray.pixelColor(x, y) for x in range(0, 40, 5) for y in range(0, 24, 5)]
-        self.assertTrue(all(abs(c.red() - c.green()) <= 1 and abs(c.green() - c.blue()) <= 1 for c in px),
-                        "grayscale is grayscale (not a halftone, not tinted)")
-        panel.mode_rows["values"].click()
+        after = shots()
+        for mode in panel.mode_rows:
+            self.assertEqual(before[mode], after[mode], f"{mode}: the same with or without a capture")
+        thumb = panel.mode_rows["values"]
+        o.set_analysis(steps=6)
+        self.assertEqual(len(thumb.bands()), 6, "the value bands follow the group count")
+        self.assertEqual(thumb.bands(), sorted(thumb.bands(), reverse=True), "light to dark")
+        thumb.click()
         self.assertEqual(o.analysis.mode, "values")
-        self.assertTrue(panel.mode_rows["values"].isChecked())
+        panel.sync()
+        self.assertTrue(thumb.isChecked())
+        self.assertIsNotNone(o._display_image, "the canvas shows the real effect")
 
     def test_critique_diagram_follows_the_numbering(self):
         from crit_overlay.instrument import CritiqueDiagram

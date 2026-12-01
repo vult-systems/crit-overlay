@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+**Changed**
+
+- The Technical Instrument interface: CritOverlay's dot-matrix icons
+  throughout the toolbar, Canvas HUD, pickers, More menu and Preferences,
+  dotted from 150% scaling at every icon size; a standalone capsule drag
+  handle; the critique panel and the View mode previews redrawn as
+  technical illustrations.
+- Brush options shows the stabilizer and the brush cursor directly.
+  Preferences keeps only app-wide settings (appearance, input diagnostic,
+  startup, reset); the pressure response, stabilizer and brush cursor are
+  in Brush options.
+
+**Added**
+
+- An Outline width for detail callouts and spotlight edges, separate from
+  their size.
+
+**Fixed**
+
+- The Margin chip's on tile sits under its icon.
+
 ## v2.0.0
 
 A new production baseline: editable annotations, the libmypaint brush

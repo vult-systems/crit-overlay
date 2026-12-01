@@ -17,7 +17,6 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from . import analysis
 from . import constants as C
 from . import guides as guides_mod
 from . import strokes
@@ -645,57 +644,58 @@ class GuidePreview(QWidget):
 # -- view mode ------------------------------------------------------------------------------
 
 class ModeThumb(_Checkable):
-    """A view mode as a thumbnail of the capture in that mode, made by the
-    real analysis code (analysis.apply) on a small copy. Without a capture,
-    a tonal ramp in that mode."""
+    """A view mode as D's designed preview, never the capture: the
+    interface explains the mode, the canvas shows it exactly (analysis.apply
+    on the real image, unchanged).
 
-    _cache = {}
+    - Original: the designed scene in color.
+    - Grayscale: the scene as a halftone in ink, tone as dot size.
+    - Value groups: flat bands from light to dark, one per group (the group
+      count), as a notan reads."""
+
+    BOX_H = 44
 
     def __init__(self, parent, overlay, mode, label, on_click):
         super().__init__(parent, on_click)
         self._o, self.mode, self.label = overlay, mode, label
-        self.setFixedSize(70, 58)
+        self.setFixedSize(70, 60)
 
-    def _image(self, w, h):
-        o = self._o
-        steps = o.analysis.steps
-        src = capture_thumb(o, w, h)
-        key = (self.mode, id(src), w, h, steps)
-        img = self._cache.get(key)
-        if img is None:
-            if len(self._cache) > 30:
-                self._cache.clear()
-            if src is None:
-                src = QImage(w, h, QImage.Format.Format_RGB32)
-                q = QPainter(src)
-                grad = QLinearGradient(0, 0, w, 0)
-                grad.setColorAt(0, QColor("#2b4a6a"))
-                grad.setColorAt(0.5, QColor("#d9a066"))
-                grad.setColorAt(1, QColor("#f3f1ec"))
-                q.fillRect(0, 0, w, h, grad)
-                q.end()
-            adj = analysis.Adjustments()
-            adj.mode, adj.steps = self.mode, steps
-            img = self._cache[key] = src if self.mode == "original" else analysis.apply(src, adj)
-        return img
+    def bands(self):
+        """The value groups preview's band lightnesses, light to dark."""
+        n = max(2, int(self._o.analysis.steps))
+        return [0.85 - k * 0.66 / (n - 1) for k in range(n)]
+
+    def paint_preview(self, p, box):
+        P = theme.P
+        p.save()
+        p.setClipRect(box)
+        if self.mode == "original":
+            dev = p.device()
+            dpr = dev.devicePixelRatioF() if dev is not None else 1.0
+            p.drawImage(box, scene(max(1, round(box.width() * dpr)), max(1, round(box.height() * dpr))))
+        elif self.mode == "grayscale":
+            p.fillRect(box, QColor(P.surface_alt))
+            halftone(p, box, None, box.width() / 22, P.ink)
+        else:
+            levels = self.bands()
+            h = box.height() / len(levels)
+            for k, light in enumerate(levels):
+                p.fillRect(QRectF(box.left(), box.top() + k * h, box.width(), h + 0.5), QColor.fromHsvF(0, 0, light))
+        p.restore()
 
     def paintEvent(self, e):
         P = theme.P
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        dev = p.device()
-        dpr = dev.devicePixelRatioF() if dev is not None else 1.0
-        box = QRectF(1, 1, self.width() - 2, 40)
-        img = self._image(max(1, round(box.width() * dpr)), max(1, round(box.height() * dpr)))
-        sw, sh = box.width() * dpr, box.height() * dpr
-        p.drawImage(box, img, QRectF((img.width() - sw) / 2, (img.height() - sh) / 2, sw, sh))
+        box = QRectF(1, 1, self.width() - 2, self.BOX_H)
+        self.paint_preview(p, box)
         on = self._checked
         p.setPen(QPen(QColor(P.active if on else P.border_strong), 2 if on else 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(box, 3, 3)
+        p.drawRect(box)
         p.setFont(sans(9, QFont.Weight.DemiBold if on else QFont.Weight.Normal))
-        p.setPen(QColor(P.ink if on else P.ink_muted))
-        p.drawText(QRectF(0, 43, self.width(), 14), Qt.AlignmentFlag.AlignCenter, self.label)
+        p.setPen(QColor(P.ink if on else P.ink_subtle))
+        p.drawText(QRectF(1, box.bottom() + 3, self.width(), 13), Qt.AlignmentFlag.AlignLeft, self.label)
         p.end()
 
 

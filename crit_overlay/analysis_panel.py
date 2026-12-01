@@ -1,8 +1,8 @@
 """The Canvas HUD's image analysis panel.
 
-One view mode at a time, picked from thumbnails of the capture in each
-mode (original, grayscale, value groups), with the group count under them
-while Value groups is on.
+One view mode at a time, picked from D's designed previews of each mode
+(original, grayscale, value groups; the value bands follow the group
+count), with the group count under them while Value groups is on.
 Adjustments (squint, exposure, contrast) apply in every mode and have their
 own section and reset. Mirroring flips the whole view; its check boxes say
 whether it is on. Hold to see the original, Include in export, and Reset
@@ -73,8 +73,8 @@ class AnalysisPanel:
         self.steps = _int_field("Groups", 2, 10, lambda val: f"{int(val)}", 1, "How many value bands", pop,
                                 width=SUB_WIDTH)
         self.steps.valueChanged.connect(lambda val: o.set_analysis(steps=int(val)))
-        # Each mode as a thumbnail of the capture in that mode, made by the
-        # real analysis code (instrument.ModeThumb).
+        # Each mode as D's designed preview (instrument.ModeThumb); the
+        # canvas itself shows the real effect.
         thumbs = QHBoxLayout()
         thumbs.setSpacing(6)
         for mode in analysis.MODES:
@@ -83,6 +83,7 @@ class AnalysisPanel:
             self.mode_rows[mode] = thumb
         thumbs.addStretch(1)
         v.addLayout(thumbs)
+        v.addSpacing(4)
         self.mode_rows["original"].setToolTip("The capture as it is")
         self.mode_rows["grayscale"].setToolTip("Grayscale (Shift+G): values without hue")
         self.mode_rows["values"].setToolTip("Flat value bands, for a notan or value study")

@@ -74,8 +74,11 @@ rotation and so on.
 The **More** menu has Close capture (back to drawing on the live screen),
 Fit and Actual pixels, the screenshots folder, pass-through, Hide
 interface, Next monitor, Preferences and Exit. **Preferences** holds the
-pen pressure response (Soft, Normal, Firm), the brush cursor, the
-stabilizer, the input diagnostic and Start with Windows.
+app-wide settings: appearance, the input diagnostic, Start with Windows and
+the factory reset. How the brush feels is in **Brush options** (click the
+Brush tool again): the brushes, size, opacity, per-brush pressure controls,
+the pressure response (Soft, Normal, Firm), the stabilizer and the brush
+cursor.
 
 The **Canvas HUD** sits under a capture (at the bottom of the screen
 without one). It holds the margin, the backdrop, composition guides and
@@ -100,7 +103,9 @@ image analysis.
 
 ## Critique tools
 
-Press **K** or use the critique button on the toolbar.
+Press **K** or use the critique button on the toolbar. Click the button
+again for the critique panel: the three tools, a diagram of what the
+current one will do, and its settings.
 
 - **Numbered markers** count up as you place them. Shift+N restarts at 1.
   Markers work anywhere.
@@ -109,6 +114,9 @@ Press **K** or use the critique button on the toolbar.
   resized and rotated with Select.
 - **Detail callouts** magnify part of the image in a separate view, with
   independent Zoom and Size. Drag the source or the view to place them.
+- **Outline** (critique panel) sets the stroke width of callout rings and
+  spotlight edges, apart from their size. It changes the selected or
+  just-made one and the next ones.
 - All three export at full resolution. Spotlights and callouts need a
   capture.
 
