@@ -190,6 +190,32 @@ class InstrumentTests(CaptureCase):
         o.zoom_at(QPointF(500, 500), 2.0)
         self.assertIn(f"{round(o.capture.scale * 100)}%", o.canvas_strip.meta.text(), "follows the zoom")
 
+    def test_brush_options_share_one_state_with_the_toolbar_and_preferences(self):
+        o = self.o
+        o._set_mode("brush")
+        o._show_brush_popup(o.preset_btn)
+        pop = o._brush_popup
+        self.addCleanup(pop.close)
+        pop.size_field.setValue(24.0)
+        self.assertEqual((o.brush_size, o.size_value_label.value()), (24.0, 24.0), "the toolbar field follows")
+        pop.opacity_field.setValue(60)
+        self.assertAlmostEqual(o.opacity, 0.6)
+        self.assertEqual(o.opacity_slider.value(), 60)
+        pop.curve_btns["firm"].click()
+        self.assertEqual(o.pressure_curve, "firm")
+        box = pop.pressure_graph._box()
+        click(pop.pressure_graph, box.left() + box.width() * 0.5, box.bottom() - 0.5 ** 0.6 * box.height())
+        self.assertEqual(o.pressure_curve, "soft", "the graph picks the curve clicked")
+        pop.smoothing.setValue(40)
+        self.assertAlmostEqual(o.smoothing, 0.4)
+        self.assertEqual(o.smoothing_slider.value(), 40, "Preferences' stabilizer follows")
+        pop.cursor_btns["crosshair"].click()
+        self.assertEqual(o.brush_cursor, "crosshair")
+        o._show_prefs()
+        self.addCleanup(o.prefs_popup.close)
+        self.assertTrue(o.pressure_buttons["soft"].isChecked() and o.cursor_buttons["crosshair"].isChecked())
+        self.assertTrue(all(not b.icon().isNull() for b in pop.buttons.values()), "real stroke samples")
+
     def test_dot_slider_keeps_continuous_values(self):
         s = DotSlider()
         s.setRange(0, 1000)
