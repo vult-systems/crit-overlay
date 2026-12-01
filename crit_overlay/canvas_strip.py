@@ -4,7 +4,7 @@ The main toolbar holds the creative tools and the selected tool's
 properties; the More menu holds application commands. What belongs to the
 canvas sits here, next to the canvas it changes:
 
-    [mark] Canvas / Controls ///////////////////////////////// SYS / 002
+    [mark] Canvas / Controls ///////////////////////////////// CO / 002
     [MARGIN v] [# v] OPACITY --o-- | [BACKDROP v] (STRENGTH) | [GUIDES v] | [VIEW MODE v]
 
 - Margin: the band around the image for written notes, saved with it. The

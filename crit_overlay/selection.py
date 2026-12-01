@@ -9,7 +9,7 @@ new Strokes; committed strokes are never changed in place (see History).
 import math
 
 from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QPainterPathStroker, QPolygonF, QTransform
+from PySide6.QtGui import QPainterPath, QPainterPathStroker, QPolygonF, QTransform
 
 from . import brush
 from . import brushes
@@ -71,6 +71,41 @@ def hit(stroke, pos, tolerance):
     stroker = QPainterPathStroker()
     stroker.setWidth(brush.line_width(stroke) + 2 * tolerance)
     return stroker.createStroke(brush.shape_path(stroke)).contains(pos)
+
+
+def erase_hit(stroke, pos, radius):
+    """Does an eraser of `radius` at `pos` (canvas coordinates) touch this
+    structured annotation? What is drawn counts, not the bounding box: an
+    outline (and a callout's connectors) within reach, or anywhere inside
+    a filled region (a marker, spotlight, callout region or view, a filled
+    rectangle or ellipse), or the text's block."""
+    if not selectable(stroke) or not is_annotation(stroke):
+        return False
+    local = to_local(stroke, pos)
+    if stroke.shape == "callout":
+        kind = stroke.variant or "ellipse"
+        regions = [brush.callout_source_rect(stroke)]
+        if stroke.extra.get("dest") is not None:
+            regions.append(QRectF(stroke.extra["dest"]))
+        for r in regions:
+            if _filled_hit(brush._region_path(kind, r), local, radius):
+                return True
+        if stroke.extra.get("lines", True):
+            for a, b in brush.callout_lines(stroke):
+                path = QPainterPath(a)
+                path.lineTo(b)
+                stroker = QPainterPathStroker()
+                stroker.setWidth(brush.line_width(stroke) + 2 * radius)
+                if stroker.createStroke(path).contains(local):
+                    return True
+        return False
+    return hit(stroke, pos, radius)
+
+
+def is_annotation(stroke):
+    """A structured annotation (shape, text, critique), not a freehand
+    stroke: the eraser removes these whole."""
+    return stroke.shape is not None
 
 
 def _filled_hit(path, pos, tolerance):

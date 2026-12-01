@@ -442,12 +442,20 @@ class RefineTests(SelectCase):
         self.assertEqual(edited.text, "abcd")
         self.assertEqual(o.history.strokes.index(edited), len(o.history.strokes) - 2)
 
-    def erase_across_top_edge(self, x=300):
+    def legacy_erase(self, a, b):
+        """An eraser stroke as earlier versions drew it, cutting annotations
+        partly. The eraser now removes annotations whole; the partial cut
+        can still come from a moved drawing's absorbed erasers, and this
+        keeps those mechanics covered."""
         o = self.o
         o._set_mode("eraser")
         o._set_size(20)
         o._set_smoothing(0)
-        self.draw_line((x, 170), (x, 230))
+        with mock.patch.object(sel_mod, "is_annotation", lambda st: False):
+            self.draw_line(a, b)
+
+    def erase_across_top_edge(self, x=300):
+        self.legacy_erase((x, 170), (x, 230))
 
     def test_erased_gap_moves_with_shape(self):
         o = self.o
@@ -474,10 +482,7 @@ class RefineTests(SelectCase):
         b = o.capture.to_view(QPointF(300, 200))
         self.drag((a.x(), a.y()), (b.x(), b.y()))
         gap = o.capture.to_view(QPointF(200, 100))
-        o._set_mode("eraser")
-        o._set_size(20)
-        o._set_smoothing(0)
-        self.draw_line((gap.x(), gap.y() - 20), (gap.x(), gap.y() + 20))
+        self.legacy_erase((gap.x(), gap.y() - 20), (gap.x(), gap.y() + 20))
         o._set_mode("select")
         self.click(a.x() + 20, a.y())
         self.drag((b.x(), b.y()), (b.x() + (b.x() - a.x()), b.y()))  # double the width

@@ -177,8 +177,8 @@ class TypePage(Page):
     def build(self):
         frame, v = card(self, "Type roles")
         for name, text in (("BrandTitle", "CritOverlay"), ("BrandDescriptor", C.APP_DESCRIPTOR),
-                           ("BrandMeta", "v2.0.0   SYS/001"), ("HudHeading", "Canvas /  Controls"),
-                           ("HudMeta", "SYS / 002"), ("SliderCaption", "OPACITY"), ("MenuHeading", "PRESSURE RESPONSE"),
+                           ("BrandMeta", "v2.0.0   CO/001"), ("HudHeading", "Canvas /  Controls"),
+                           ("HudMeta", "CO / 002"), ("SliderCaption", "OPACITY"), ("MenuHeading", "PRESSURE RESPONSE"),
                            ("SliderValue", "100%"), ("Hint", "Drag to capture an area")):
             lab = QLabel(text, frame)
             lab.setObjectName(name)
@@ -300,7 +300,7 @@ class HeadersPage(Page):
         grid.setHorizontalSpacing(24)
         for i, (key, value) in enumerate(theme.PANEL_IDS.items()):
             grid.addWidget(QLabel(key, frame), i % 6, (i // 6) * 2)
-            meta = QLabel(f"SYS / {value}", frame)
+            meta = QLabel(f"CO / {value}", frame)
             meta.setObjectName("HudMeta")
             grid.addWidget(meta, i % 6, (i // 6) * 2 + 1)
         v.addLayout(grid)
@@ -519,7 +519,7 @@ class PanelsPage(Page):
         add("Eraser  001.2", eraser, lambda p: [b.setChecked(s == o.eraser_style) for s, b in p.buttons.items()])
         add("Shapes  001.3", ShapePopup(o), lambda p: [b.setChecked(s == o.mode) for s, b in p.buttons.items()])
         add("Critique  001.4", CritiquePopup(o), lambda p: p.sync())
-        add("Fill  001.7", FillPopup(o), lambda p: p.sync())
+        add("Fill  001.3.1", FillPopup(o), lambda p: p.sync())
         for target, caption in (("brush", "Color  001.5"), ("margin", "Margin color"), ("guides", "Guide color")):
             add(caption, ColorPopup(o, target), lambda p: p.sync(), live=False)
         guides = GuidesPanel(o)

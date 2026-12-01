@@ -345,7 +345,7 @@ class Specimen(Style):
         num = SPECIMEN_NUMBERS.get(title, "00")
         text(p, r.left(), r.top() + 22, num, mono(24, QFont.Weight.Medium, 0.5), P.ink)
         text(p, r.left() + 42, r.top() + 10, title, sans(12, QFont.Weight.DemiBold), P.ink)
-        text(p, r.left() + 42, r.top() + 24, f"SYS / {sysid}", mono(9), P.ink_subtle)
+        text(p, r.left() + 42, r.top() + 24, f"CO / {sysid}", mono(9), P.ink_subtle)
         tag = icon.upper()
         w = advance(tag, mono(8, QFont.Weight.DemiBold, 1.0)) + 14
         pill = QRectF(r.right() - w, r.top() + 4, w, 14)
@@ -1020,7 +1020,7 @@ def toolbar(s, p, x, y, w=860):
     if s.key == "C":
         text(p, cx, top.top() + 26, "T / 01", mono(22, QFont.Weight.Medium, 0.6), P.ink)
         text(p, cx + 92, top.top() + 14, "CritOverlay", sans(12, QFont.Weight.DemiBold), P.ink)
-        text(p, cx + 92, top.top() + 30, "BRUSH  ·  SYS / 001", mono(9), P.ink_subtle)
+        text(p, cx + 92, top.top() + 30, "BRUSH  ·  CO / 001", mono(9), P.ink_subtle)
         cx += 210
     else:
         plain = s.key in ("A", "D")
@@ -1029,11 +1029,11 @@ def toolbar(s, p, x, y, w=860):
         p.drawPixmap(QRectF(cx, top.top() + 5, lw, lh), logo, QRectF(logo.rect()))
         nf = sans(13, QFont.Weight.DemiBold) if plain else mono(12, QFont.Weight.DemiBold, 1.0)
         text(p, cx + lw + 8, top.top() + 17, "CritOverlay" if plain else "CRITOVERLAY", nf, P.ink)
-        text(p, cx + lw + 8, top.top() + 32, "Visual Critique Toolkit" if plain else "SYS / 001  V2.0.0",
+        text(p, cx + lw + 8, top.top() + 32, "Visual Critique Toolkit" if plain else "CO / 001  V2.0.0",
              sans(10) if plain else mono(9), P.ink_muted)
         if s.key == "D":
             text(p, cx + lw + 136, top.top() + 17, "v2.0.0", mono(9), P.ink_subtle)
-            text(p, cx + lw + 136, top.top() + 32, "SYS/001", mono(9), P.ink_subtle)
+            text(p, cx + lw + 136, top.top() + 32, "CO/001", mono(9), P.ink_subtle)
             cx += 40
         cx += lw + 150
     s.vsep(p, cx, top.top() + 6, top.bottom() - 4)
@@ -1127,7 +1127,7 @@ def hud(s, p, x, y, w=860):
     text(p, head.left() + mw + 8, head.top() + 12, title, f, P.ink)
     tw = advance(title, f)
     s.rule(p, QRectF(head.left() + mw + 18 + tw, head.top() + 4, head.width() - mw - tw - 90, 8))
-    text(p, head.right() - 56, head.top() + 12, "SYS / 002", mono(9), P.ink_subtle)
+    text(p, head.right() - 56, head.top() + 12, "CO / 002", mono(9), P.ink_subtle)
     row = QRectF(r.left() + 12, r.top() + 30, r.width() - 24, 26)
     cx = row.left()
 

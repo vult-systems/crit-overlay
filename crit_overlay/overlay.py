@@ -173,6 +173,10 @@ class Overlay(QWidget):
         self.selection = None
         self._floating = None
         self._hidden_stroke = None
+        # ids of strokes left out of the canvas for now: annotations an
+        # eraser gesture has touched (removed when it ends).
+        self._hidden_ids = set()
+        self._erased = []   # what the eraser gesture under way removes, in history order
         self._drag = None
         self._last_select_press = (0.0, None)
         self._annotation_clipboard = None
@@ -1190,7 +1194,7 @@ class Overlay(QWidget):
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
         self.brand_version = QLabel(f"v{C.APP_VERSION}", text)
         self.brand_version.setObjectName("BrandMeta")
-        sys_id = QLabel("SYS/001", text)
+        sys_id = QLabel("CO/001", text)
         sys_id.setObjectName("BrandMeta")
         grid.addWidget(title, 0, 0, Qt.AlignmentFlag.AlignBottom)
         grid.addWidget(self.brand_version, 0, 1, right)
@@ -3192,7 +3196,8 @@ class Overlay(QWidget):
 
     def _visible_spotlights(self):
         hidden = self._hidden_stroke
-        out = [st for st in self.history if st.shape == "spotlight" and st is not hidden]
+        out = [st for st in self.history if st.shape == "spotlight" and st is not hidden
+               and id(st) not in self._hidden_ids]
         for extra in (self._floating, self.current):
             if extra is not None and extra.shape == "spotlight" and len(extra.points) >= 2:
                 out.append(extra)
@@ -3745,6 +3750,8 @@ class Overlay(QWidget):
         self._panel_moved_in_capture = False
         self.history.clear()
         self.current = None
+        self._erased = []
+        self._hidden_ids.clear()
         self.cursor_pos = None  # window coordinates until the next move
         self.lazy_pos = None
         self._fit_capture()
@@ -4390,6 +4397,7 @@ class Overlay(QWidget):
         if self.current is not None:
             self.current = None
             self._live_layer = None
+            self._drop_erasing()
         if len(self.history) == 0:
             self.update()
             return
@@ -4455,6 +4463,9 @@ class Overlay(QWidget):
         # its time step, pressure and tilt, and does its own dynamics. A
         # mouse (no pressure sensor) paints at full pressure.
         self.current.brush = self._stroke_spec(use_eraser)
+        if use_eraser:
+            self._erased = []
+            self._erase_objects(QPointF(pos), QPointF(pos))
         self.current.dtimes = [0.0]
         self.current.tilts = [self._tilt]
         self._mp_has_pressure = self._input_has_pressure
@@ -4540,6 +4551,8 @@ class Overlay(QWidget):
         self._mp_last_time = now
         pr = (pressure if pressure > 0 else 0.0) if self._mp_has_pressure else mypaint_engine.MOUSE_PRESSURE
         self._stroke_pressure = pr
+        if self.current.eraser:
+            self._erase_objects(self.current.points[-1][0], at)
         self.current.points.append((at, pr))
         self.current.dtimes.append(dt)
         self.current.tilts.append(self._tilt)
@@ -4679,6 +4692,19 @@ class Overlay(QWidget):
             self.lazy_pos = None
             self._live_layer = None
             self._live_layer_origin = None
+            erased, self._erased = self._erased, []
+            if finished.eraser and erased:
+                # One undo step: the touched annotations out, the eraser
+                # (what it erased of the drawings) in.
+                self._hidden_ids.clear()
+                self.history.change(erased, [finished] if finished.points else [])
+                if self.selection is not None and not self.history.contains(self.selection):
+                    self.selection = None
+                self._rebuild_canvas()
+                self._refresh_history_buttons()
+                self._sync_text_bar()
+                self.update()
+                return
             replaced = ([st for st in self.history if st.shape == "spotlight"]
                         if finished.points and finished.shape == "spotlight" and not self.spot_multi else [])
             if replaced:
@@ -4705,6 +4731,42 @@ class Overlay(QWidget):
                     self.update(shape_rect.united(self._stroke_view_rect(finished)))
             else:
                 self.update()
+
+    def _erase_objects(self, a, b):
+        """Structured annotations the eraser touches between a and b (stroke
+        coordinates) leave the canvas now and the history when the gesture
+        ends (_end_stroke). Freehand strokes are erased partly, as drawn."""
+        radius = max(0.5 / self._view_scale(), self.current.size / 2)
+        candidates = [st for st in self.history if sel_mod.is_annotation(st) and not st.eraser
+                      and id(st) not in self._hidden_ids]
+        if not candidates:
+            return
+        dist = math.hypot(b.x() - a.x(), b.y() - a.y())
+        steps = max(1, int(math.ceil(dist / max(radius * 0.5, 0.5 / self._view_scale()))))
+        reach = QRectF(a, b).normalized().adjusted(-radius, -radius, radius, radius)
+        touched = []
+        for st in candidates:
+            if not sel_mod.bounds(st).adjusted(-radius, -radius, radius, radius).intersects(reach):
+                continue
+            for i in range(steps + 1):
+                t = i / steps
+                if sel_mod.erase_hit(st, QPointF(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t), radius):
+                    touched.append(st)
+                    break
+        if touched:
+            self._hidden_ids.update(id(st) for st in touched)
+            order = {id(st): i for i, st in enumerate(self.history)}
+            self._erased = sorted(self._erased + touched, key=lambda st: order[id(st)])
+            self._rebuild_canvas()
+            self.update()
+
+    def _drop_erasing(self):
+        """An eraser gesture that ends without committing: what it touched
+        comes back."""
+        if self._erased or self._hidden_ids:
+            self._erased = []
+            self._hidden_ids.clear()
+            self._rebuild_canvas()
 
     def _stroke_view_rect(self, stroke):
         """Window rect covering a shape annotation as drawn (rotation,
@@ -4826,6 +4888,7 @@ class Overlay(QWidget):
             if event_type == QEvent.Type.TabletRelease:
                 self._tablet_contact = False
                 if self.current is not None:
+                    self._drop_erasing()
                     self.current = None
                     self.lazy_pos = None
                     self.update()
@@ -5222,7 +5285,7 @@ class Overlay(QWidget):
                     absorbers.setdefault(id(eraser), []).append(stroke)
             drawn = set()
             for stroke in self.history:
-                if stroke is hidden:
+                if stroke is hidden or id(stroke) in self._hidden_ids:
                     continue
                 self._draw_stroke(painter, stroke)
                 drawn.add(id(stroke))

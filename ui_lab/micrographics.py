@@ -19,7 +19,7 @@ Motifs, and the function each could carry:
 - capsule code strips: an identity "fingerprint" for a capture or export;
 - concentric dotted rings and leader lines: technical illustrations of
   what a tool does (spotlight, callout, margin dimensions);
-- monospaced spec sheets and big identifiers: capture metadata, SYS IDs;
+- monospaced spec sheets and big identifiers: capture metadata, CO IDs;
 - hatch, dot and dash rules, capsule handles, soft status glows.
 """
 
@@ -576,7 +576,7 @@ def study_type(p, r, pal):
     caption(p, x1, y0 + 14, "IDENTIFIERS", pal)
     p.setFont(mono(34, QFont.Weight.Medium, 1.0))
     p.setPen(QColor(pal.ink))
-    p.drawText(QPointF(x1, y0 + 66), "SYS / 002")
+    p.drawText(QPointF(x1, y0 + 66), "CO / 002")
     pill = QRectF(x1 + 2, y0 + 74, 178, 16)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor(pal.active))
@@ -586,7 +586,7 @@ def study_type(p, r, pal):
     p.drawText(pill, Qt.AlignmentFlag.AlignCenter, "CANVAS / CONTROLS")
     p.setFont(mono(10))
     p.setPen(QColor(pal.ink_muted))
-    for i, line in enumerate(("TOOLBAR      SYS / 001", "HUD          SYS / 002", "MARGIN       002.1",
+    for i, line in enumerate(("TOOLBAR      CO / 001", "HUD          CO / 002", "MARGIN       002.1",
                               "GUIDES       002.3")):
         p.drawText(QPointF(x1, y0 + 116 + i * 16), line)
 

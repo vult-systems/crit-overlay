@@ -256,14 +256,17 @@ class Type:
     descriptor_px: int = 12
     caption_px: int = 11      # SIZE, OPACITY, MARGIN...
     value_px: int = 11
-    meta_px: int = 11         # SYS / 002
+    meta_px: int = 11         # CO / 002
 
 
 T = Type()
 
 
-# Panel identification: the toolbar is SYS / 001 and the Canvas HUD
-# SYS / 002; the panels each one opens are numbered under it.
+# Panel identification (CO: CritOverlay): the toolbar is CO / 001 and
+# the Canvas HUD CO / 002. The panels each one opens are numbered under it
+# in the order of their controls; a panel opened from another panel takes
+# a third level (Shapes 001.3 opens Fill 001.3.1), and a color picker
+# opened for a panel shows that panel's number.
 PANEL_IDS = {
     "toolbar": "001",
     "brush": "001.1",
@@ -272,7 +275,8 @@ PANEL_IDS = {
     "critique": "001.4",
     "color": "001.5",
     "prefs": "001.6",
-    "fill": "001.7",
+    "fill": "001.3.1",
+    "text": "001.7",
     "hud": "002",
     "margin": "002.1",
     "backdrop": "002.2",
@@ -282,9 +286,9 @@ PANEL_IDS = {
 
 
 def panel_id(key, prefix=True):
-    """'SYS / 001.1' (or '001.1' without the prefix) for a panel key."""
+    """'CO / 001.1' (or '001.1' without the prefix) for a panel key."""
     n = PANEL_IDS[key]
-    return f"SYS / {n}" if prefix else n
+    return f"CO / {n}" if prefix else n
 
 
 def color(value):
