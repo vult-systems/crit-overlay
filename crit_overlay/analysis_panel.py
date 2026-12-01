@@ -1,7 +1,7 @@
 """The Canvas HUD's image analysis panel.
 
 One view mode at a time (radio dots): original, grayscale, value groups,
-saturation, with the group count right under Value groups and only there.
+with the group count right under Value groups and only there.
 Adjustments (squint, exposure, contrast) apply in every mode and have their
 own section and reset. Mirroring flips the whole view; its check boxes say
 whether it is on. Hold to see the original, Include in export, and Reset
@@ -79,7 +79,6 @@ class AnalysisPanel:
             if mode == "values":
                 self.steps_sub = _row(pop, v, self.steps, indent=26)
         self.mode_rows["values"].setToolTip("Flat value bands, for a notan or value study")
-        self.mode_rows["saturation"].setToolTip("Brighter where colors are more saturated")
 
         _heading(pop, v, "ADJUSTMENTS · ALL MODES")
         self.blur = _int_field("Squint", 0, 60, lambda val: f"{int(val)}px", 2, "Blur, as if squinting", pop)

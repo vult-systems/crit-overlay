@@ -72,12 +72,16 @@ class GuideOverlayTests(CaptureCase):
 
     def test_viewport_only_unless_included(self):
         o = self.o
+        self.assertTrue(o.guides.include_in_export, "in exports by default")
         shot = o.capture_export().toImage()
         mid = shot.width() // 2
-        self.assertEqual(shot.pixelColor(mid, 30).getRgb()[:3], GRAB_COLOR.getRgb()[:3], "not in exports by default")
-        o.set_guides(include_in_export=True)
-        shot = o.capture_export().toImage()
         self.assertEqual(shot.pixelColor(mid, 30).name(), "#ff00ff")
+        o.set_guides(include_in_export=False)
+        shot = o.capture_export().toImage()
+        self.assertEqual(shot.pixelColor(mid, 30).getRgb()[:3], GRAB_COLOR.getRgb()[:3], "left out when unticked")
+        o.set_guides(include_in_export=True, visible=False)
+        shot = o.capture_export().toImage()
+        self.assertEqual(shot.pixelColor(mid, 30).getRgb()[:3], GRAB_COLOR.getRgb()[:3], "only while shown")
 
     def test_g_toggles_and_panel_sets(self):
         o = self.o
@@ -91,8 +95,9 @@ class GuideOverlayTests(CaptureCase):
         panel = hud.guides_panel
         self.addCleanup(panel.popup.close)
         panel.rows["thirds"].click()
+        self.assertEqual(o.guides.kinds, {"thirds"}, "one guide at a time: it replaces the current one")
         panel.rows["spiral"].click()
-        self.assertEqual(o.guides.kinds, {"center", "thirds", "spiral"})
+        self.assertEqual(o.guides.kinds, {"spiral"})
         panel.turn_row.click()
         self.assertEqual(o.guides.spiral_turn, 1)
         panel.divisions.setValue(8)

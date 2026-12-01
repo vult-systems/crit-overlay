@@ -50,11 +50,13 @@ class StartupTests(CaptureCase):
     def test_fresh_settings_give_the_factory_state(self):
         o = self.o
         state = snapshot(o)
-        self.assertEqual(state[:2], ("brush", palettes.get("crimson", 500).lower()))
+        self.assertEqual(state[:2], ("brush", palettes.get("amber", 400).lower()))
+        self.assertEqual(o._last_critique, "callout", "detail callout represents the critique tools")
+        self.assertTrue(o.guides.include_in_export, "guides go in exports by default (while shown)")
         self.assertEqual((o.margin_enabled, o.backdrop, o.guides.kinds, o.analysis.mode), (False, None, set(),
                                                                                            "original"))
         self.assertEqual((o.margin_width, o.margin_color), (C.DEFAULT_MARGIN_SIZE, palettes.get("paper", 50).lower()))
-        self.assertEqual(o.guides.color, palettes.get("sky", 300).lower())
+        self.assertEqual(o.guides.color, palettes.get("amber", 400).lower())
         self.assertEqual(snapshot(self.new_overlay()), state, "the same every time")
 
     def test_session_state_does_not_carry_over(self):

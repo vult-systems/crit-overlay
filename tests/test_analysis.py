@@ -28,12 +28,11 @@ class ProcessingTests(unittest.TestCase):
         for color, expect in (("#ff0000", 54), ("#00ff00", 182), ("#0000ff", 18), ("#808080", 128)):
             self.assertAlmostEqual(analysis.luma(solid(color)).pixelColor(3, 2).red(), expect, delta=1, msg=color)
 
-    def test_value_groups_and_saturation(self):
+    def test_value_groups(self):
         curve = analysis.value_curve(3)
         self.assertEqual((curve[0], curve[128], curve[255]), (0, 128, 255))
         self.assertEqual(len(set(analysis.value_curve(5))), 5)
-        self.assertEqual(analysis.chroma(solid("#c86432")).pixelColor(1, 1).red(), 200 - 50)
-        self.assertEqual(analysis.chroma(solid("#777777")).pixelColor(1, 1).red(), 0, "gray has no saturation")
+        self.assertEqual(analysis.MODES, ("original", "grayscale", "values"), "no saturation map")
 
     def test_apply_keeps_size_ratio_and_the_original(self):
         src = solid("#3366cc", 801, 333)

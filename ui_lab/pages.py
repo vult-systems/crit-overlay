@@ -24,7 +24,7 @@ from crit_overlay.ui_widgets import (ChipButton, Collapsible, FontCombo, HatchRu
                                      size_field)
 
 from .layout import FlowLayout, LabCombo, card, row, specimen
-from . import studies
+from . import margin_studies, studies
 from .sandbox import MODES, embed, fresh, sample_image
 
 
@@ -809,4 +809,39 @@ class PaletteStudiesPage(Page):
         self.status.setText(f"Copied the {theme.P.name} tokens")
 
 
-PAGES = (TokensPage, PaletteStudiesPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage, PanelsPage, LayoutPage)
+class MarginStudiesPage(Page):
+    title, group = "Margin studies", "Studies"
+    blurb = ("Three ways the margin control and its panel could work, built from the production widgets and "
+             "acting on the sandbox's real margin, so they stay in step with each other, the preview and the "
+             "production Canvas HUD below. Panels are shown open for review. Lab only: production is unchanged.")
+
+    def build(self):
+        frame, v = card(self, "Live preview and the production HUD")
+        self.preview = margin_studies.MarginPreview(frame, self.o)
+        v.addWidget(self.preview)
+        self.slot = QVBoxLayout()
+        v.addLayout(self.slot)
+        self.body.addWidget(frame)
+        host, f = self.flow(18)
+        self.studies = []
+        for cls in margin_studies.STUDIES:
+            study = cls(self)
+            study.frame.setParent(host)
+            f.addWidget(study.frame)
+            self.studies.append(study)
+
+    def shown(self):
+        self.sandbox.set_capture(True)
+        self.o._sync_canvas_strip()
+        self.sandbox.claim(self.o.canvas_strip, self.slot, 0, Qt.AlignmentFlag.AlignLeft)
+        self.refresh()
+
+    def refresh(self):
+        super().refresh()
+        for study in self.studies:
+            study.refresh()
+        self.preview.update()
+
+
+PAGES = (TokensPage, PaletteStudiesPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage,
+         PanelsPage, LayoutPage, MarginStudiesPage)

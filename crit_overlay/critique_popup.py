@@ -1,15 +1,16 @@
-"""A one-row popup for picking the critique tool (numbered marker,
-spotlight, detail callout), opened from the toolbar's critique button.
-Same pattern as ShapePopup."""
+"""A one-row popup for picking the critique tool (detail callout,
+spotlight, numbered marker: models.CRITIQUE's order), opened from the
+toolbar's critique button. Same pattern as ShapePopup."""
 
 from . import theme
 from .shape_popup import tool_row
 from .ui_widgets import PanelFrame, place_popup
 
+CRITIQUE_NAMES = {"callout": "Detail callout", "spotlight": "Spotlight", "marker": "Numbered marker"}
 CRITIQUE_LABELS = {
-    "marker": "Numbered marker: click to place the next number",
-    "spotlight": "Spotlight: drag a region; the rest of the image dims",
     "callout": "Detail callout: drag a region to magnify",
+    "spotlight": "Spotlight: drag a region; the rest of the image dims",
+    "marker": "Numbered marker: click to place the next number",
 }
 
 

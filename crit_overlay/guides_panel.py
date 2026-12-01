@@ -1,10 +1,11 @@
 """The Canvas HUD's composition guides panel.
 
-Guides combine, so each has a check box. A guide's own setting sits right
-under it and only while it is on (grid size under Grid, the turn under
-Golden spiral). What every guide shares (color, width, opacity) is its own
-section below. Show guides (G) hides them all without forgetting which are
-on; Clear guides turns them all off."""
+One guide at a time (radio dots): picking another replaces it, picking
+the one that is on turns it off. Its own setting sits right under it and
+only while it is on (grid size under Grid, the turn under Golden spiral).
+Color, width and opacity are a section below. Show guides (G) hides the
+guide without forgetting which one it is. Include in export is on by
+default and applies only while a guide is shown."""
 
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -59,6 +60,7 @@ class GuidesPanel:
         self.turn_row.clicked.connect(lambda: o.set_guides(spiral_turn=(o.guides.spiral_turn + 1) % 4))
         for kind in guides.KINDS:
             row = MenuRow(pop, None, guides.LABELS[kind])
+            row.setToolTip(f"{guides.LABELS[kind]} (click again to turn it off)")
             row.clicked.connect(lambda checked=False, k=kind: o.set_guide(k, k not in o.guides.kinds))
             v.addWidget(row)
             self.rows[kind] = row
@@ -67,7 +69,7 @@ class GuidesPanel:
             elif kind == "spiral":
                 self.spiral_sub = _sub(pop, v, self.turn_row)
 
-        _heading(pop, v, "APPEARANCE · ALL GUIDES")
+        _heading(pop, v, "APPEARANCE")
         self.color_row = MenuRow(pop, None, "Color")
         self.color_row.clicked.connect(lambda: o._show_guides_color_popup(self.color_row))
         v.addWidget(self.color_row)
@@ -85,20 +87,16 @@ class GuidesPanel:
             v.addWidget(row)
 
         self.export_row = MenuRow(pop, None, "Include in export")
-        self.export_row.setToolTip("Save the guides with F9 (on screen only otherwise)")
+        self.export_row.setToolTip("Save the guide with F9 while it is shown (on screen only otherwise)")
         self.export_row.clicked.connect(lambda: o.set_guides(include_in_export=not o.guides.include_in_export))
         v.addWidget(self.export_row)
-        self.clear_row = MenuRow(pop, None, "Clear guides")
-        self.clear_row.setToolTip("Turn every guide off")
-        self.clear_row.clicked.connect(lambda: o.set_guides(kinds=set()))
-        v.addWidget(self.clear_row)
         pop.setFixedWidth(PANEL_WIDTH)
 
     def sync(self):
         g = self._overlay.guides
         self.visible_row.set_indicator("check", g.visible)
         for kind, row in self.rows.items():
-            row.set_indicator("check", kind in g.kinds)
+            row.set_indicator("radio", kind in g.kinds)
             row.setEnabled(g.visible)
         self.grid_sub.setVisible("grid" in g.kinds)
         self.spiral_sub.setVisible("spiral" in g.kinds)
@@ -107,7 +105,7 @@ class GuidesPanel:
         self.opacity.setValue(round(g.opacity * 100), emit=False)
         self.color_row.setIcon(swatch_icon(g.color, 16))
         self.export_row.set_indicator("check", g.include_in_export)
-        self.clear_row.setEnabled(bool(g.kinds))
+        self.export_row.setEnabled(g.shown())
         self.popup.adjustSize()
 
     def show_at(self, anchor):

@@ -21,9 +21,8 @@ LABELS = {"grid": "Grid", "thirds": "Rule of thirds", "golden": "Golden ratio", 
           "center": "Center lines", "diagonals": "Diagonals"}
 
 
-# Sky 300: a light, cool line that reads over most artwork without
-# competing with red critique marks.
-DEFAULT_COLOR = palettes.get("sky", 300).lower()
+# Amber 400, the drawing default too: one warm critique color.
+DEFAULT_COLOR = palettes.get("amber", 400).lower()
 
 
 class GuideSettings:
@@ -31,14 +30,14 @@ class GuideSettings:
                  "include_in_export")
 
     def __init__(self):
-        self.kinds = set()          # which guides are on
+        self.kinds = set()          # the guide that is on (one at most), or empty
         self.visible = True         # G hides and shows them all
         self.color = DEFAULT_COLOR
         self.opacity = 0.8
         self.thickness = 1.0        # screen px (image px in an export)
         self.divisions = 4          # grid cells per side
         self.spiral_turn = 0        # 0-3: which corner the spiral winds into
-        self.include_in_export = False
+        self.include_in_export = True  # applies only while a guide is shown
 
     def shown(self):
         return self.visible and bool(self.kinds)

@@ -56,7 +56,7 @@ from .brush_popup import BrushPopup
 from .color_popup import ColorPopup
 from .config import AppConfig
 from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
-from .critique_popup import CritiquePopup
+from .critique_popup import CRITIQUE_NAMES, CritiquePopup
 from .native_windows import set_click_through
 from .pass_through_badge import PassThroughBadge
 from .canvas_strip import CanvasStrip
@@ -149,7 +149,7 @@ class Overlay(QWidget):
         # The shape the toolbar's shape button selects (see _set_mode).
         self._last_shape = "rect"
         # Critique tools (session settings; see models.CRITIQUE).
-        self._last_critique = "marker"
+        self._last_critique = CRITIQUE[0]   # detail callout on a fresh start
         self._critique_popup = None
         self._reset_critique_settings()
         self._last_critique_made = None  # the tool's settings edit it until another tool is picked
@@ -1065,7 +1065,11 @@ class Overlay(QWidget):
         # WindowStaysOnTopHint. Track the text ourselves and draw our own
         # tip (self.hover_tip, a child of this window) from eventFilter()
         # instead.
+        # The text stays in toolTip() (it changes with state, and tests and
+        # accessibility read it); eventFilter() swallows Qt's own ToolTip
+        # event for these widgets, so only one tip ever shows.
         widget.setToolTip(tooltip)
+        widget.setProperty("crit_hover_tip", True)
         widget.installEventFilter(self)
         return widget
 
@@ -1076,12 +1080,19 @@ class Overlay(QWidget):
         if obj is getattr(self, "panel", None) and event.type() == QEvent.Type.Resize:
             self._place_grip()
             return False
+        if event.type() == QEvent.Type.ToolTip and obj.property("crit_hover_tip"):
+            return True   # hover_tip shows it; a native tip as well would be a second one
         if event.type() == QEvent.Type.Enter:
             tip = obj.toolTip()
             if tip:
                 self._pending_hover = (obj, tip)
                 self._hover_tip_timer.start(400)
-        elif event.type() == QEvent.Type.Leave:
+        elif event.type() == QEvent.Type.Leave or (
+                event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.TabletPress)
+                and obj.property("crit_hover_tip")):
+            # Leaving, or pressing: a press opens a picker right where the
+            # tip would appear (the critique and shape pickers), and the
+            # picker's own buttons have tips of their own.
             self._hover_tip_timer.stop()
             self._pending_hover = None
             self.hover_tip.hide()
@@ -1201,8 +1212,7 @@ class Overlay(QWidget):
         self.eraser_btn = tool("eraser", "Eraser (E). Click again for hard or soft", True)
         self.shape_btn = tool("shapes", "Shapes (U cycles). Click again to choose", True)
         self.text_btn = tool("text", "Text (T). Ctrl+Enter commits, Esc cancels", True)
-        self.critique_btn = tool(self._last_critique, "Critique: numbered markers, spotlight, detail callout "
-                                 "(K cycles). Click again to choose", True)
+        self.critique_btn = tool(self._last_critique, self._critique_tip(self._last_critique), True)
         self.critique_btn.clicked.connect(self._on_critique_button)
         self.select_btn.clicked.connect(lambda: self._set_mode("select"))
         self.brush_btn.clicked.connect(self._on_brush_button)
@@ -1333,8 +1343,8 @@ class Overlay(QWidget):
 
         w, h = section("critique_type")
         self.critique_type_btns = {}
-        for tool, tip in (("marker", "Numbered marker"), ("spotlight", "Spotlight"), ("callout", "Detail callout")):
-            b = self._tool_button(w, tool, f"{tip} (K cycles)", True, h)
+        for tool in CRITIQUE:
+            b = self._tool_button(w, tool, f"{CRITIQUE_NAMES[tool]} (K cycles)", True, h)
             b.setIconSize(QSize(18, 18))
             b.clicked.connect(lambda checked=False, t=tool: self._set_mode(t))
             self.critique_type_btns[tool] = b
@@ -2663,6 +2673,7 @@ class Overlay(QWidget):
         if mode in CRITIQUE and mode != self._last_critique:
             self._last_critique = mode
             self.critique_btn.setIcon(icons.build_icon(mode, active_color="active_ink"))
+            self.critique_btn.setToolTip(self._critique_tip(mode))
         self.critique_btn.setChecked(mode in CRITIQUE)
         if mode in CRITIQUE:
             self.setCursor(Qt.CursorShape.CrossCursor)
@@ -2783,7 +2794,12 @@ class Overlay(QWidget):
         else:
             nxt = self._last_critique
         self._set_mode(nxt)
-        self._toast({"marker": "Numbered marker", "spotlight": "Spotlight", "callout": "Detail callout"}[nxt], 900)
+        self._toast(CRITIQUE_NAMES[nxt], 900)
+
+    @staticmethod
+    def _critique_tip(tool):
+        names = ", ".join(CRITIQUE_NAMES[t].lower() for t in CRITIQUE)
+        return f"{CRITIQUE_NAMES[tool]} (K). K cycles {names}; click again to choose"
 
     def restart_numbering(self):
         """Shift+N: the next marker is 1 again."""
@@ -3290,7 +3306,7 @@ class Overlay(QWidget):
 
     # -- image analysis -------------------------------------------------------
     #
-    # Original, grayscale, value groups or saturation, with squint blur,
+    # Original, grayscale or value groups, with squint blur,
     # exposure and contrast, all on a copy of the image (analysis.py).
     # Annotations sit on their own layer and never change. Mirroring flips
     # the whole view, so annotations, guides and callouts stay on the
@@ -3388,9 +3404,8 @@ class Overlay(QWidget):
     # -- composition guides -------------------------------------------------
 
     def set_guide(self, kind, on):
-        kinds = set(self.guides.kinds)
-        (kinds.add if on else kinds.discard)(kind)
-        self.set_guides(kinds=kinds, visible=True)
+        """One guide at a time: turning one on replaces the current one."""
+        self.set_guides(kinds={kind} if on else set(), visible=True)
 
     def set_guides(self, **values):
         for name, value in values.items():
@@ -4170,16 +4185,27 @@ class Overlay(QWidget):
         self.update()
         QApplication.processEvents()
 
+    def _restore_step_state(self, entry, index):
+        """Tool state recorded with an undo step: index 0 before, 1 after."""
+        for name, values in entry.state.items():
+            setattr(self, name, values[index])
+        if entry.state:
+            self._sync_critique_widgets()
+
     def undo(self):
         self._commit_text()
-        if self.history.undo():
+        entry = self.history.undo()
+        if entry:
+            self._restore_step_state(entry, 0)
             self._rebuild_canvas()
             self._refresh_history_buttons()
             self.update()
 
     def redo(self):
         self._commit_text()
-        if self.history.redo():
+        entry = self.history.redo()
+        if entry:
+            self._restore_step_state(entry, 1)
             self._rebuild_canvas()
             self._refresh_history_buttons()
             self.update()
@@ -4277,8 +4303,12 @@ class Overlay(QWidget):
             st.extra = {"text": self.marker_text}
             st.points = [(QPointF(pos.x() - side / 2, pos.y() - side / 2), brush.SHAPE_PRESSURE),
                          (QPointF(pos.x() + side / 2, pos.y() + side / 2), brush.SHAPE_PRESSURE)]
+            # The next number belongs to this undo step: undoing the marker
+            # gives its number back, redo takes it again. Other steps
+            # (strokes, edits) don't touch it.
+            before = self.marker_next
             self.marker_next += 1
-            self.history.commit(st)
+            self.history.commit(st, state={"marker_next": (before, self.marker_next)})
             self._commit_stroke_to_canvas(st)
             self._refresh_history_buttons()
             self._last_critique_made = st

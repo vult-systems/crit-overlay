@@ -14,9 +14,9 @@ from . import palettes as _pal
 
 # Factory default colors, from the curated palettes (palettes.py). Saved
 # preferences keep whatever the user chose.
-# Drawing (brush, shapes, lines, arrows, text, markers, callouts): Crimson
-# 500, a clear critique red that holds up on dark and mid-tone artwork.
-ACCENT = _pal.get("crimson", 500).lower()   # QColor.name() spelling
+# Drawing (brush, shapes, lines, arrows, text, markers, callouts): Amber
+# 400, a warm critique mark that reads on light, mid-tone and dark artwork.
+ACCENT = _pal.get("amber", 400).lower()   # QColor.name() spelling
 
 # Annotation presets live in palettes.py (the curated families).
 

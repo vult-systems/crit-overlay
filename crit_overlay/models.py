@@ -80,7 +80,7 @@ class TextStyle:
 SHAPES = ("rect", "ellipse", "line", "arrow")
 # Critique annotations: numbered markers, spotlights (the image dims around
 # them) and magnified detail callouts.
-CRITIQUE = ("marker", "spotlight", "callout")
+CRITIQUE = ("callout", "spotlight", "marker")   # toolbar order and K's cycle; the first is the default
 
 
 class History:
@@ -125,14 +125,19 @@ class History:
     def contains(self, stroke):
         return any(s is stroke for s in self.strokes)
 
-    def commit(self, stroke):
-        self.change([], [stroke])
+    def commit(self, stroke, state=None):
+        self.change([], [stroke], state=state)
 
-    def change(self, removed, added, merge_key=None):
+    def change(self, removed, added, merge_key=None, state=None):
         """Remove `removed` strokes and append `added` as one undo step.
         With merge_key, a change that continues the previous one (same key,
         replacing what it added) folds into it, so dragging a slider over a
-        selection is one undo step."""
+        selection is one undo step.
+
+        state: tool state that belongs to this step, {attribute: (before,
+        after)} on the owner (the marker tool's next number). Undo puts
+        back the befores and redo the afters; steps without it leave that
+        state alone."""
         last = self.undo_stack[-1] if self.undo_stack else None
         if (merge_key is not None and last is not None and last.merge_key == merge_key
                 and len(removed) == 1 and len(last.added) == 1 and last.added[0] is removed[0]):
@@ -140,7 +145,7 @@ class History:
             self.strokes.extend(added)
             last.added = list(added)
         else:
-            entry = _Change([(self._index(s), s) for s in removed], list(added), merge_key)
+            entry = _Change([(self._index(s), s) for s in removed], list(added), merge_key, state=state)
             self._apply(entry)
             self.undo_stack.append(entry)
         self.redo_stack.clear()
@@ -161,21 +166,23 @@ class History:
         self.redo_stack.clear()
 
     def undo(self):
+        """Undo the last step; returns it (truthy), or None."""
         if not self.undo_stack:
-            return False
+            return None
         entry = self.undo_stack.pop()
         self._revert(entry)
         entry.merge_key = None
         self.redo_stack.append(entry)
-        return True
+        return entry
 
     def redo(self):
+        """Redo the last undone step; returns it (truthy), or None."""
         if not self.redo_stack:
-            return False
+            return None
         entry = self.redo_stack.pop()
         self._apply(entry)
         self.undo_stack.append(entry)
-        return True
+        return entry
 
     def clear(self):
         self.strokes.clear()
@@ -190,9 +197,10 @@ class History:
 
 
 class _Change:
-    __slots__ = ("removed", "added", "merge_key", "positions")
+    __slots__ = ("removed", "added", "merge_key", "positions", "state")
 
-    def __init__(self, removed, added, merge_key=None, positions=None):
+    def __init__(self, removed, added, merge_key=None, positions=None, state=None):
+        self.state = state or {}  # {attribute: (before, after)}, see History.change
         self.removed = removed  # [(index before the change, stroke)]
         self.added = added
         self.merge_key = merge_key

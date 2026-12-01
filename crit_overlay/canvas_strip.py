@@ -16,9 +16,10 @@ canvas sits here, next to the canvas it changes:
   only while one is on. Shown even with no margin, and on the full monitor
   (then the HUD sits at the bottom).
 - Composition guides and image analysis (VIEW MODE) open their panels.
-  Like Margin and Backdrop they are canvas display settings, not tools:
-  on shows as a neutral inset with the icon in full ink, never the active
-  color.
+  Like Backdrop they are canvas display settings, not tools: on shows as
+  a neutral inset with the icon in full ink. Margin is the exception: its
+  chip switches it on and opens its settings, so on shows the active
+  color's tile behind the icon.
 
 A child widget of the overlay, like the toolbar: no separate window, so it
 never takes focus or pen input away from the canvas, and it hides with the
@@ -144,7 +145,10 @@ class CanvasStrip(ChromeFrame):
         self.toggle = chip(self.margin_row, g, "MARGIN", "margin_band",
                            "Margin (on/off): a band around the image for notes, saved with it. Drag its "
                            "edge handles to size it; the caret has exact widths and Reset",
-                           checkable=True, split=True, on_style="inset")
+                           checkable=True, split=True, on_style="tile")
+        # Margin is a setting you switch on and then edit, so "on" must be
+        # unmistakable: the active color's tile behind its icon. The view
+        # chips (guides, view mode) stay neutral.
         self.toggle.toggled.connect(overlay.set_margin_enabled)
         self.toggle.menuRequested.connect(self._show_dims)
         self.dims_btn = self.toggle  # the caret opens the exact widths
@@ -358,7 +362,7 @@ class CanvasStrip(ChromeFrame):
         a = o.analysis
         self.analysis_btn.setChecked(a.is_active())
         self.analysis_btn.setToolTip(
-            f"View mode (image analysis): {analysis_label(a)}. Grayscale (Shift+G), value groups, saturation, "
+            f"View mode (image analysis): {analysis_label(a)}. Grayscale (Shift+G), value groups, "
             "squint, mirror (Shift+H); hold O for the original")
         if self.analysis_panel.popup.isVisible():
             self.analysis_panel.sync()

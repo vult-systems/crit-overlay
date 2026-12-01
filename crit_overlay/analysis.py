@@ -1,7 +1,6 @@
 """Image analysis for critique: non-destructive views of the captured image.
 
-Grayscale, value grouping, a saturation map, squint blur, exposure and
-contrast. Each works on a copy and never on the capture itself or the
+Grayscale, value grouping, squint blur, exposure and contrast. Each works on a copy and never on the capture itself or the
 annotations above it.
 
 Done with Qt alone: per-channel tone curves go through bytes.translate (a
@@ -15,9 +14,8 @@ Kept free of Overlay state so it can be unit-tested directly.
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 
-MODES = ("original", "grayscale", "values", "saturation")
-MODE_LABELS = {"original": "Original", "grayscale": "Grayscale", "values": "Value groups",
-               "saturation": "Saturation"}
+MODES = ("original", "grayscale", "values")
+MODE_LABELS = {"original": "Original", "grayscale": "Grayscale", "values": "Value groups"}
 # Rec. 709 luma weights: green carries most of the lightness we see.
 LUMA = (0.2126, 0.7152, 0.0722)
 
@@ -144,17 +142,6 @@ def luma(image):
     return _combine(parts, QPainter.CompositionMode.CompositionMode_Plus, w, h, dpr)
 
 
-def chroma(image):
-    """Colorfulness: max(R, G, B) - min(R, G, B) per pixel, as Grayscale8
-    (white is fully saturated, black is neutral gray)."""
-    dpr = image.devicePixelRatio()
-    buf, w, h = _bytes_of(image)
-    chans = [_gray(bytes(buf[i::4]), w, h, 1.0) for i in range(3)]
-    hi = _combine(chans, QPainter.CompositionMode.CompositionMode_Lighten, w, h, 1.0)
-    lo = _combine(chans, QPainter.CompositionMode.CompositionMode_Darken, w, h, 1.0)
-    return _combine([hi, lo], QPainter.CompositionMode.CompositionMode_Difference, w, h, dpr)
-
-
 def blur(image, radius):
     """Squint: an area-averaged downscale and a smooth upscale. radius in
     logical px; about a box blur that wide."""
@@ -188,8 +175,6 @@ def apply(image, adj):
         gray = luma(img)
         w, h = gray.width(), gray.height()
         img = _gray(_gray_bytes(gray).translate(value_curve(adj.steps)), w, h, dpr)
-    elif adj.mode == "saturation":
-        img = chroma(img)
     out = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
     out.setDevicePixelRatio(dpr)
     return out

@@ -63,6 +63,36 @@ class MarkerTests(CritiqueCase):
         o.undo()
         self.assertEqual(len(o.history), 3)
 
+    def test_next_number_follows_undo_and_redo(self):
+        o = self.o
+        o._set_mode("marker")
+        self.click_doc(100, 100)
+        self.click_doc(200, 100)
+        self.assertEqual((o.marker_next, o.marker_number.value()), (3, 3))
+        o._set_mode("rect")
+        self.drag_doc((50, 250), (150, 300))
+        o.undo()                                   # an unrelated step
+        self.assertEqual(o.marker_next, 3, "undoing a shape leaves the numbering alone")
+        o.undo()
+        self.assertEqual((o.marker_next, len(o.history)), (2, 1), "undoing marker 2 gives its number back")
+        o.undo()
+        self.assertEqual(o.marker_next, 1)
+        o.redo()
+        self.assertEqual(o.marker_next, 2)
+        o.redo()
+        self.assertEqual(o.marker_next, 3)
+        o.redo()                                   # the rectangle again
+        self.assertEqual(o.marker_next, 3)
+        # A chosen starting number: undo returns to it, not to 1.
+        o._set_mode("marker")
+        o._set_marker_next(10)
+        self.click_doc(300, 100)
+        self.assertEqual((o.history.strokes[-1].text, o.marker_next), ("10", 11))
+        o.undo()
+        self.assertEqual(o.marker_next, 10)
+        o._set_mode("marker")
+        self.assertEqual(o.marker_number.value(), 10, "the Next field shows it")
+
     def test_select_edit_number_style_size_and_duplicate(self):
         o = self.o
         o._set_mode("marker")
@@ -359,19 +389,43 @@ class ToolTests(CritiqueCase):
     def test_k_cycles_and_toolbar_group(self):
         o = self.o
         acts = {a.shortcut().toString(): a for a in o.actions()}
+        self.assertIn("Detail callout (K)", o.critique_btn.toolTip(), "callout represents the group at first")
         acts["K"].trigger()
-        self.assertEqual(o.mode, "marker")
+        self.assertEqual(o.mode, "callout")
         acts["K"].trigger()
         self.assertEqual(o.mode, "spotlight")
         acts["K"].trigger()
-        self.assertEqual(o.mode, "callout")
+        self.assertEqual(o.mode, "marker")
+        self.assertIn("Numbered marker (K)", o.critique_btn.toolTip())
         self.assertTrue(o.critique_btn.isChecked())
         o.critique_btn.click()  # again: the picker
         self.addCleanup(lambda: o._critique_popup and o._critique_popup.close())
         self.assertTrue(o._critique_popup.isVisible())
+        self.assertEqual(list(o._critique_popup.buttons), ["callout", "spotlight", "marker"])
+        self.assertEqual(list(o.critique_type_btns), ["callout", "spotlight", "marker"])
         o._critique_popup.buttons["marker"].click()
         self.assertEqual(o.mode, "marker")
         self.assertEqual(o.cursor().shape(), Qt.CursorShape.CrossCursor)
+
+    def test_one_tooltip_per_control(self):
+        """Toolbar and HUD controls show the overlay's own tip only: Qt's
+        native tip is swallowed, and a press (which opens a picker where
+        the tip would be) cancels it."""
+        from PySide6.QtCore import QEvent, QPoint
+        from PySide6.QtGui import QEnterEvent, QHelpEvent, QMouseEvent
+        o = self.o
+        for widget in (o.critique_btn, o.shape_btn, o.canvas_strip.toggle, o.canvas_strip.guides_btn):
+            with self.subTest(widget=widget.toolTip()[:30]):
+                self.assertTrue(o.eventFilter(widget, QHelpEvent(QEvent.Type.ToolTip, QPoint(4, 4),
+                                                                 widget.mapToGlobal(QPoint(4, 4)))),
+                                "no native tooltip as well")
+        b = o.critique_btn
+        o.eventFilter(b, QEnterEvent(QPointF(4, 4), QPointF(4, 4), QPointF(b.mapToGlobal(QPoint(4, 4)))))
+        self.assertTrue(o._hover_tip_timer.isActive())
+        o.eventFilter(b, QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(4, 4), QPointF(4, 4),
+                                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                                     Qt.KeyboardModifier.NoModifier))
+        self.assertFalse(o._hover_tip_timer.isActive() or o.hover_tip.isVisible(), "a press cancels the tip")
 
     def test_spotlight_and_callout_need_a_capture(self):
         o = self.o

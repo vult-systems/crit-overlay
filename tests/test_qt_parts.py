@@ -85,9 +85,9 @@ class ConfigTests(unittest.TestCase):
 
     def test_factory_colors_come_from_the_palettes_and_saved_ones_stay(self):
         from crit_overlay import guides, palettes
-        self.assertEqual(C.DEFAULT_COLOR, palettes.get("crimson", 500).lower())
+        self.assertEqual(C.DEFAULT_COLOR, palettes.get("amber", 400).lower())
         self.assertEqual(C.DEFAULT_MARGIN_COLOR, palettes.get("paper", 50).lower())
-        self.assertEqual(guides.GuideSettings().color, palettes.get("sky", 300).lower())
+        self.assertEqual(guides.GuideSettings().color, palettes.get("amber", 400).lower())
         fresh = AppConfig(self.path).load()
         self.assertEqual((fresh["color"], fresh["margin_color"]), (C.DEFAULT_COLOR, C.DEFAULT_MARGIN_COLOR))
         # Colors that are just the old factory defaults follow the new ones

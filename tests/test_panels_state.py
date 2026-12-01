@@ -55,28 +55,29 @@ class PanelStateTests(CaptureCase):
         self.assertFalse(panel.mirror_h.isChecked())
         self.assertFalse(corner_dot(hud.analysis_btn))
 
-    def test_guides_combine_with_checks_and_contextual_settings(self):
+    def test_one_guide_at_a_time_with_contextual_settings(self):
         o, hud = self.o, self.hud
         hud.guides_btn.click()
         panel = hud.guides_panel
         self.addCleanup(panel.popup.close)
         self.assertTrue(panel.grid_sub.isHidden() and panel.spiral_sub.isHidden())
+        self.assertFalse(panel.export_row.isEnabled(), "export applies only while a guide is shown")
         panel.rows["grid"].click()
-        panel.rows["spiral"].click()
-        self.assertEqual(o.guides.kinds, {"grid", "spiral"})
-        self.assertTrue(panel.rows["grid"].isChecked() and panel.rows["spiral"].isChecked(), "they combine")
         self.assertFalse(panel.grid_sub.isHidden(), "grid size under Grid")
+        self.assertTrue(panel.export_row.isEnabled())
+        panel.rows["spiral"].click()
+        self.assertEqual(o.guides.kinds, {"spiral"}, "the new guide replaces the old one")
+        self.assertTrue(panel.rows["spiral"].isChecked() and not panel.rows["grid"].isChecked())
+        self.assertTrue(panel.grid_sub.isHidden())
         self.assertFalse(panel.spiral_sub.isHidden(), "the turn under Golden spiral")
         self.assertTrue(corner_dot(hud.guides_btn))
-        panel.rows["grid"].click()
-        self.assertTrue(panel.grid_sub.isHidden())
         panel.visible_row.click()
         self.assertFalse(o.guides.shown())
         self.assertFalse(corner_dot(hud.guides_btn), "hidden guides: no dot")
-        self.assertEqual(o.guides.kinds, {"spiral"}, "hiding keeps which are on")
+        self.assertEqual(o.guides.kinds, {"spiral"}, "hiding keeps which one is on")
         panel.visible_row.click()
-        panel.clear_row.click()
-        self.assertEqual(o.guides.kinds, set())
+        panel.rows["spiral"].click()
+        self.assertEqual(o.guides.kinds, set(), "picking the guide that is on turns it off")
 
     def test_indicator_icons_differ_by_state(self):
         on = icons.indicator_icon("check", True).pixmap(QSize(16, 16), 2.0).toImage()
