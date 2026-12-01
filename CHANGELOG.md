@@ -13,6 +13,9 @@
   spotlights, callouts), selected annotations included. The properties row
   shows a critique chip that opens it, plus opacity, rotation and color;
   its old critique controls are gone.
+- The View mode previews are one dot-matrix plate of the same scene:
+  Original in its own colors, Grayscale as a halftone, Value groups as
+  bands.
 - Brush tiles and the brush chip show a designed specimen per brush,
   still painted by the brush engine.
 - Brush options shows the stabilizer and the brush cursor directly.

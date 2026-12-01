@@ -648,12 +648,17 @@ class ModeThumb(_Checkable):
     interface explains the mode, the canvas shows it exactly (analysis.apply
     on the real image, unchanged).
 
-    - Original: the designed scene in color.
+    The three are one specimen plate: the same scene on the same dot grid
+    (COLS across), on the panel's inset surface.
+
+    - Original: the scene as a dot-matrix screen in its own colors, every
+      dot the same size: the whole image, unaltered.
     - Grayscale: the scene as a halftone in ink, tone as dot size.
-    - Value groups: flat bands from light to dark, one per group (the group
-      count), as a notan reads."""
+    - Value groups: D's flat bands from light to dark, one per group (the
+      group count), as a notan reads, in the same dots."""
 
     BOX_H = 44
+    COLS = 22
 
     def __init__(self, parent, overlay, mode, label, on_click):
         super().__init__(parent, on_click)
@@ -663,24 +668,34 @@ class ModeThumb(_Checkable):
     def bands(self):
         """The value groups preview's band lightnesses, light to dark."""
         n = max(2, int(self._o.analysis.steps))
-        return [0.85 - k * 0.66 / (n - 1) for k in range(n)]
+        return [0.78 - k * 0.64 / (n - 1) for k in range(n)]
 
     def paint_preview(self, p, box):
         P = theme.P
         p.save()
         p.setClipRect(box)
-        if self.mode == "original":
-            dev = p.device()
-            dpr = dev.devicePixelRatioF() if dev is not None else 1.0
-            p.drawImage(box, scene(max(1, round(box.width() * dpr)), max(1, round(box.height() * dpr))))
-        elif self.mode == "grayscale":
-            p.fillRect(box, QColor(P.surface_alt))
-            halftone(p, box, None, box.width() / 22, P.ink)
+        p.fillRect(box, QColor(P.surface_alt))
+        cell = box.width() / self.COLS
+        rows = max(2, int(box.height() / cell))
+        if self.mode == "grayscale":
+            halftone(p, box, None, cell, P.ink)
         else:
-            levels = self.bands()
-            h = box.height() / len(levels)
-            for k, light in enumerate(levels):
-                p.fillRect(QRectF(box.left(), box.top() + k * h, box.width(), h + 0.5), QColor.fromHsvF(0, 0, light))
+            if self.mode == "original":
+                # The scene sampled once per dot: a COLS x rows image is
+                # exactly one color per cell.
+                src = scene(self.COLS, rows)
+                color_at = lambda c, r: QColor(src.pixel(c, r))  # noqa: E731
+            else:
+                levels = self.bands()
+                color_at = lambda c, r: QColor.fromHsvF(0, 0, levels[min(len(levels) - 1,  # noqa: E731
+                                                                        r * len(levels) // rows)])
+            ch = box.height() / rows
+            rad = min(cell, ch) * 0.46
+            p.setPen(Qt.PenStyle.NoPen)
+            for r_ in range(rows):
+                for c in range(self.COLS):
+                    p.setBrush(color_at(c, r_))
+                    p.drawEllipse(QPointF(box.left() + (c + 0.5) * cell, box.top() + (r_ + 0.5) * ch), rad, rad)
         p.restore()
 
     def paintEvent(self, e):

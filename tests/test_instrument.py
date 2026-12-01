@@ -217,6 +217,13 @@ class InstrumentTests(CaptureCase):
         after = shots()
         for mode in panel.mode_rows:
             self.assertEqual(before[mode], after[mode], f"{mode}: the same with or without a capture")
+        # One plate: every preview is dots on the same grid. The Original is
+        # in the scene's colors (it reads as the full image), Grayscale in ink.
+        orig, gray = after["original"], after["grayscale"]
+        hues = {orig.pixelColor(x, y).hue() for x in range(0, 68, 3) for y in range(0, 44, 3)
+                if orig.pixelColor(x, y).saturation() > 40}
+        self.assertGreater(len(hues), 3, "Original shows the scene's color")
+        self.assertFalse(any(gray.pixelColor(x, y).saturation() > 40 for x in range(68) for y in range(44)))
         thumb = panel.mode_rows["values"]
         o.set_analysis(steps=6)
         self.assertEqual(len(thumb.bands()), 6, "the value bands follow the group count")
