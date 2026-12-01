@@ -41,6 +41,19 @@
 - Callout connectors are the outer tangents of the source and view (their
   outer corners for rect callouts), on the canvas and in the critique
   panel's illustration alike.
+- Text: Enter accepts, Shift+Enter breaks a line (Ctrl+Enter still
+  accepts). Clicking an existing text with the Text tool edits it.
+- The eraser removes annotations it touches whole (rectangles, ellipses,
+  lines, arrows, text, callouts, spotlights, markers) and still erases
+  drawings partly; one eraser stroke is one undo step.
+- The Text tool's properties row: a font chip opening the typography
+  panel in place of the font and weight lists, and rotation as a dot
+  track (for every rotatable selection).
+- The curated annotation fonts are IBM Plex Sans, IBM Plex Sans Condensed,
+  IBM Plex Mono, IBM Plex Serif and Kalam. Barlow Condensed, Architects
+  Daughter and Permanent Marker are still bundled, under More fonts, so
+  existing text and saved choices keep their look.
+- The toolbar and Canvas HUD identifiers read CO / 001 and CO / 002.
 - Brush options shows the stabilizer and the brush cursor directly.
   Preferences keeps only app-wide settings (appearance, input diagnostic,
   startup, reset); the pressure response, stabilizer and brush cursor are
@@ -60,6 +73,19 @@
   opacity, and fill-only shapes (outline off), from a Fill panel opened by
   the fill swatch in the properties row.
 - The composition guides' width takes half-pixel steps.
+- Multi-selection: Shift+click, marquee and Shift+marquee; move, delete,
+  copy, paste and duplicate together; shared properties (line style,
+  width, opacity, color, fill) edit every selected item, with mixed
+  values shown as such. Each operation is one undo step.
+- Freehand drawings can be selected and moved, alone or with others. The
+  brush engine repaints them where they land, keeping texture, pressure
+  and erased parts.
+- The typography panel (click the Text tool again, or the font chip): a
+  live specimen on cap-height and baseline guides, the curated families
+  set in their own faces, More fonts (the other bundled families and the
+  installed system fonts, filterable), real styles, size, opacity,
+  alignment, rotation and color.
+- IBM Plex Sans Condensed and IBM Plex Serif are bundled (SIL OFL 1.1).
 
 **Fixed**
 

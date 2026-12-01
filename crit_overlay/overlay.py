@@ -57,6 +57,7 @@ from .color_popup import ColorPopup
 from .config import AppConfig
 from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
 from .fill_popup import FillPopup, fill_icon
+from .text_popup import TypographyPopup, font_chip_label, rotation_track
 from .critique_popup import (CRITIQUE_NAMES, OUTLINE_RANGE, CritiquePopup, dim_field, marker_size_field, next_field,
                              outline_field, zoom_field)
 from .instrument import HistoryStrip
@@ -66,7 +67,7 @@ from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
-                         DotSlider, FontCombo, MenuRow, PanelFrame, PanelHeader, angle_field, ToolbarGrip, close_panels,
+                         DotSlider, MenuRow, PanelFrame, PanelHeader, ToolbarGrip, close_panels,
                          percent_field, place_popup, px_field, size_field)
 from .color_popup import mixed_swatch_icon, swatch_icon
 from . import brush_preview
@@ -1239,14 +1240,15 @@ class Overlay(QWidget):
         self.brush_btn = tool("brush", "Brush (B). Click again to choose a brush", True)
         self.eraser_btn = tool("eraser", "Eraser (E). Click again for hard or soft", True)
         self.shape_btn = tool("shapes", "Shapes (U cycles). Click again to choose", True)
-        self.text_btn = tool("text", "Text (T). Enter accepts, Shift+Enter breaks a line, Esc cancels", True)
+        self.text_btn = tool("text", "Text (T). Click again for typography. Enter accepts, Shift+Enter breaks a "
+                                     "line, Esc cancels", True)
         self.critique_btn = tool(self._last_critique, self._critique_tip(self._last_critique), True)
         self.critique_btn.clicked.connect(self._on_critique_button)
         self.select_btn.clicked.connect(lambda: self._set_mode("select"))
         self.brush_btn.clicked.connect(self._on_brush_button)
         self.eraser_btn.clicked.connect(self._on_eraser_button)
         self.shape_btn.clicked.connect(self._on_shape_button)
-        self.text_btn.clicked.connect(lambda: self._set_mode("text"))
+        self.text_btn.clicked.connect(self._on_text_button)
         for btn, mode in ((self.select_btn, "select"), (self.brush_btn, "brush"), (self.eraser_btn, "eraser"),
                           (self.text_btn, "text")):
             btn.setChecked(self.mode == mode)
@@ -1420,16 +1422,14 @@ class Overlay(QWidget):
             self.line_style_btns[style] = b
 
         w, h = section("text")
-        self.font_combo = FontCombo(132, w)
-        for family in text_fonts.FAMILIES:
-            self.font_combo.add_face(family, family, text_fonts.DEFAULT_WEIGHT)
-        self.font_combo.currentTextChanged.connect(self._set_text_family)
-        self._hoverable(self.font_combo, "Font")
-        h.addWidget(self.font_combo)
-        self.weight_combo = FontCombo(88, w)
-        self.weight_combo.currentIndexChanged.connect(self._weight_picked)
-        self._hoverable(self.weight_combo, "Weight")
-        h.addWidget(self.weight_combo)
+        # The face as a chip ("Aa" in it, its short name and style, a caret)
+        # opening the typography panel, as the brush chip opens Brush options.
+        self.font_chip = ChipButton(w, "", None, QSize(20, 16))
+        self.font_chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.font_chip.setFixedWidth(200)
+        self.font_chip.clicked.connect(lambda: self._show_text_popup(self.font_chip))
+        self._hoverable(self.font_chip, "Typography: family, style, size, alignment (or click the Text tool again)")
+        h.addWidget(self.font_chip)
         self._sync_font_widgets()
         self.align_btns = {}
         for align in C.TEXT_ALIGNS:
@@ -1464,7 +1464,7 @@ class Overlay(QWidget):
         h.addWidget(self.text_size_label)
 
         w, h = section("rotation")
-        self.angle_field = angle_field("Rotation: drag, scroll (15\u00b0 steps), or click to type or reset", w)
+        self.angle_field = rotation_track(w, 180)
         self.angle_field.setValue(0, emit=False)
         self.angle_field.valueChanged.connect(lambda v: self._set_rotation(v, merge_key="rotation"))
         self.angle_field.resetRequested.connect(lambda: self._set_rotation(0))
@@ -1542,7 +1542,7 @@ class Overlay(QWidget):
             panel.move(x, y)
 
     _TRACK_WIDTHS = {"size_value_label": (176, 88), "opacity_value_label": (196, 110),
-                     "text_size_label": (168, 88), "outline_field": (164, 88), "callout_zoom_field": (150, 84),
+                     "text_size_label": (168, 88), "outline_field": (164, 88), "angle_field": (180, 96), "callout_zoom_field": (150, 84),
                      "spot_dim_field": (150, 84), "marker_size_field": (150, 84), "marker_next_field": (124, 76)}
 
     def _set_density(self, density):
@@ -1976,27 +1976,53 @@ class Overlay(QWidget):
         self._text_style_changed("family")
 
     def _sync_font_widgets(self):
-        """Point the font and weight pickers at text_family and text_weight,
-        listing only the weights bundled for that family."""
+        """The font chip shows text_family at text_weight; the typography
+        panel, while open, follows."""
         family, weight = self.text_family, self.text_weight
-        for combo in (self.font_combo, self.weight_combo):
-            combo.blockSignals(True)
-        self.font_combo.setCurrentText(family)
-        self.font_combo.show_face(family, text_fonts.DEFAULT_WEIGHT)
-        self.weight_combo.clear()
-        weights = text_fonts.WEIGHTS[family]
-        for w in weights:
-            self.weight_combo.add_face(text_fonts.WEIGHT_NAMES[w], family, w, w)
-        self.weight_combo.setCurrentIndex(weights.index(weight))
-        self.weight_combo.setEnabled(len(weights) > 1)
-        self.weight_combo.show_face(family, weight)
-        for combo in (self.font_combo, self.weight_combo):
-            combo.blockSignals(False)
+        chip = getattr(self, "font_chip", None)
+        if chip is not None:
+            def glyph():
+                pm = QPixmap(40, 32)
+                pm.setDevicePixelRatio(2)
+                pm.fill(Qt.GlobalColor.transparent)
+                p = QPainter(pm)
+                p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+                f = QFont(family)
+                f.setPixelSize(14)
+                f.setWeight(QFont.Weight(int(weight)))
+                p.setFont(f)
+                p.setPen(QColor(theme.P.ink))
+                p.drawText(QRectF(0, 0, 20, 16), Qt.AlignmentFlag.AlignCenter, "Aa")
+                p.end()
+                return QIcon(pm)
+            chip.setIcon(icons.themed(glyph))
+            label = font_chip_label(family, weight)
+            chip.setText(ChipButton._display(label))
+            chip._label = label
+            chip.setToolTip(f"{family} {text_fonts.WEIGHT_NAMES.get(weight, weight)}: typography panel "
+                            "(or click the Text tool again)")
+        self._sync_text_popup()
 
-    def _weight_picked(self, index):
-        weight = self.weight_combo.itemData(index)
-        if weight is not None:
-            self._set_text_weight(weight)
+    def _sync_text_popup(self):
+        pop = getattr(self, "_text_popup", None)
+        if pop is not None and pop.isVisible():
+            pop.sync()
+
+    def _on_text_button(self):
+        was_text = self.mode == "text"
+        self._set_mode("text")
+        if was_text:
+            self._show_text_popup(self.text_btn)
+
+    def _show_text_popup(self, anchor):
+        if getattr(self, "_text_popup", None) is None:
+            self._text_popup = TypographyPopup(self)
+        self._text_popup.show_below(anchor)
+
+    def _show_text_color_popup(self, anchor):
+        if getattr(self, "_text_color_popup", None) is None:
+            self._text_color_popup = ColorPopup(self)
+        self._text_color_popup.show_below(anchor)
 
     def _set_text_size(self, value):
         self.text_size = int(value)
@@ -2008,6 +2034,7 @@ class Overlay(QWidget):
             widget.blockSignals(True)
             widget.setValue(self.text_size)
             widget.blockSignals(False)
+        self._sync_text_popup()
 
     def _set_text_weight(self, weight):
         self.text_weight = text_fonts.weight(self.text_family, weight)
@@ -2019,6 +2046,7 @@ class Overlay(QWidget):
         for a, btn in self.align_btns.items():
             btn.setChecked(a == align)
         self._text_style_changed("align")
+        self._sync_text_popup()
 
     # -- text editing -------------------------------------------------------
 
@@ -3560,6 +3588,7 @@ class Overlay(QWidget):
         self.opacity_value_label.mixed = (self.mode == "select"
                                           and len({round(m.opacity, 3) for m in self.group}) > 1)
         self.opacity_value_label.update()
+        self._sync_text_popup()
 
     def _sync_color_swatch(self):
         if self.mode == "select" and self.group:

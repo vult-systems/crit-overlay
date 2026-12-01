@@ -247,7 +247,7 @@ class SelectTests(SelectCase):
         text = self.make_text("abc")
         c = brush.text_rect(text).center()
         self.click(c.x(), c.y())
-        o.font_combo.setCurrentText("IBM Plex Mono")
+        o._set_text_family("IBM Plex Mono")
         o._set_text_align("right")
         o._set_text_size(64)
         sel = o.selection

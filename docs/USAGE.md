@@ -10,7 +10,7 @@
 | B | Brush (click the toolbar button again to choose a brush) |
 | E | Eraser (click again for hard or soft) |
 | U | Shapes: rectangle, ellipse, line, arrow (press again to cycle) |
-| T | Text (Ctrl+Enter commits, Esc cancels) |
+| T | Text (click again for typography). Enter accepts, Shift+Enter breaks a line, Esc cancels |
 | K | Critique tools: numbered marker, spotlight, detail callout (press again to cycle) |
 | [ / ] | Size down / up |
 | Alt + right-drag | Size (sideways) and opacity (up and down) on the canvas, for brushes, erasers and shapes |
@@ -91,6 +91,12 @@ image analysis.
   opacity (each brush has its own pressure settings), and tilt-aware
   brushes respond to pen tilt. Erasers remove strokes from the image and
   the margin alike.
+- **The eraser** erases drawings partly, as always, and removes any
+  annotation it touches whole: rectangles, ellipses, lines, arrows, text,
+  callouts, spotlights and markers. Touching means what is drawn: an
+  outline, or inside a filled shape, marker, spotlight or callout. Passing
+  through the empty middle of an outline doesn't count. One stroke of the
+  eraser is one undo step.
 - **Shapes and text** stay editable. With **Select** (V), click one to
   move it, drag a corner to resize, drag the round handle (or type an
   angle) to rotate, and change its color, size or font from the properties
@@ -115,10 +121,30 @@ image analysis.
   it changes only that one. Every edit is one undo step. Markers are the
   exception: their settings always set up the next marker, so the one you
   just placed stays as it is until you select it.
-- **Fonts:** IBM Plex Sans (default), IBM Plex Mono, Barlow Condensed,
-  Kalam, Architects Daughter and Permanent Marker, with their real weights.
-- Freehand strokes can't be selected; erase or undo them instead. One
-  annotation is selected at a time.
+- **Text:** click to type; Enter accepts, Shift+Enter starts a new line
+  and Esc cancels. Click an existing text with the Text tool (or
+  double-click it with Select) to edit it. Tool shortcuts type as letters
+  while you edit.
+- **Typography:** click the Text tool again, or the font chip in the
+  properties row, for the typography panel: a live specimen, the family,
+  its real styles, size, opacity, alignment, rotation (for a selected
+  text) and color. The row keeps the font chip, size, alignment, opacity
+  and color.
+- **Fonts:** IBM Plex Sans (default), IBM Plex Sans Condensed, IBM Plex
+  Mono, IBM Plex Serif and Kalam, with their real weights. **More fonts**
+  lists Barlow Condensed, Architects Daughter and Permanent Marker (still
+  bundled) and every font installed on the computer, with a filter.
+- **Selecting several:** with Select, Shift+click adds or removes one, and
+  dragging from empty canvas draws a marquee around what you want
+  (Shift+drag adds to the selection). Click empty canvas to clear it.
+  Drag any selected item, or use the arrow keys, to move them all; Delete,
+  Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D work on all of them. The properties
+  row shows what they have in common (line style, width, opacity, color,
+  fill) and changes all of them; different values show as MIXED. Each
+  change is one undo step.
+- **Drawings** (freehand strokes) select and move like annotations, alone
+  or with others, keeping their brush texture, pressure and anything
+  erased from them. They don't resize or rotate.
 
 ## Critique tools
 

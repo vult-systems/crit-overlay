@@ -18,6 +18,7 @@ from crit_overlay.canvas_strip import CanvasStrip
 from crit_overlay.color_popup import ColorPopup, swatch_icon
 from crit_overlay.critique_popup import CritiquePopup
 from crit_overlay.fill_popup import FillPopup
+from crit_overlay.text_popup import TypographyPopup
 from crit_overlay.guides_panel import GuidesPanel
 from crit_overlay.shape_popup import ShapePopup
 from crit_overlay.ui_widgets import (ChipButton, Collapsible, FontCombo, HatchRule, HexValidator, IntField,
@@ -520,6 +521,7 @@ class PanelsPage(Page):
         add("Shapes  001.3", ShapePopup(o), lambda p: [b.setChecked(s == o.mode) for s, b in p.buttons.items()])
         add("Critique  001.4", CritiquePopup(o), lambda p: p.sync())
         add("Fill  001.3.1", FillPopup(o), lambda p: p.sync())
+        add("Typography  001.7", TypographyPopup(o), lambda p: p.sync())
         for target, caption in (("brush", "Color  001.5"), ("margin", "Margin color"), ("guides", "Guide color")):
             add(caption, ColorPopup(o, target), lambda p: p.sync(), live=False)
         guides = GuidesPanel(o)

@@ -13,7 +13,7 @@ import weakref
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QIcon, QPainter, QPen, QValidator
-from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QFrame, QListView, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+from PySide6.QtWidgets import (QAbstractSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from . import constants as C
@@ -1059,49 +1059,3 @@ def vsep(parent, height=None):
     line.setFixedSize(1, height or 28)   # as wide as the hairline it replaces: layouts are unchanged
     line.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
     return line
-
-
-def face(family, weight=400, px=13):
-    """A QFont for one bundled face at a pixel size."""
-    font = QFont(family)
-    font.setPixelSize(px)
-    font.setWeight(QFont.Weight(int(weight)))
-    return font
-
-
-class FontCombo(QComboBox):
-    """A compact font or weight picker whose entries are drawn in their own
-    face. The closed box shows the current face too."""
-
-    ROW_PX = 15
-
-    def __init__(self, width, parent=None):
-        super().__init__(parent)
-        self.setObjectName("FontPick")
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setFixedWidth(width)
-        self.setView(QListView(self))
-        self.setMaxVisibleItems(10)
-
-    def showPopup(self):
-        # The list is as wide as its widest name, not the compact box.
-        view = self.view()
-        view.setMinimumWidth(max(self.width(), view.sizeHintForColumn(0) + 32))
-        super().showPopup()
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        color = theme.P.ink_muted if self.isEnabled() else theme.P.ink_disabled
-        paint_caret(p, QPointF(self.width() - 11, self.height() / 2), color)
-        p.end()
-
-    def add_face(self, label, family, weight, data=None):
-        self.addItem(label, data)
-        self.setItemData(self.count() - 1, face(family, weight, self.ROW_PX), Qt.ItemDataRole.FontRole)
-
-    def show_face(self, family, weight):
-        """Draw the closed box in `family` at `weight`. A widget's own style
-        sheet wins over the toolbar's font rule."""
-        self.setStyleSheet(f'QComboBox#FontPick {{ font-family: "{family}"; font-size: 13px; font-weight: {int(weight)}; }}')

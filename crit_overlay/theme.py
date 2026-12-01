@@ -529,18 +529,12 @@ def field_style(p=None):
     QComboBox:hover {{ border-color: {p.border_strong}; }}
     QComboBox QAbstractItemView {{ color: {p.ink}; background: {p.surface};
                                    selection-background-color: {p.active}; selection-color: {p.active_ink}; }}
-    QComboBox#FontPick {{ min-width: 0px; padding: 2px 20px 2px 8px; combobox-popup: 0; }}
-    QComboBox#FontPick:disabled {{ color: {p.ink_disabled}; }}
-    QComboBox#FontPick::drop-down {{ border: none; width: 18px; }}
-    QComboBox#FontPick::down-arrow {{ image: none; width: 0px; height: 0px; }}
-    QComboBox#FontPick > QFrame {{ background: {p.surface}; border: none; }}
-    QComboBox#FontPick QAbstractItemView {{
-        padding: 4px; border: 1px solid {p.border}; outline: 0;
-    }}
-    QComboBox#FontPick QAbstractItemView::item {{ min-height: 30px; padding: 0 8px; border-radius: {M.radius_chip}px;
-                                                  color: {p.ink}; }}
-    QComboBox#FontPick QAbstractItemView::item:hover {{ background: {hover}; }}
-    QComboBox#FontPick QAbstractItemView::item:selected {{ background: {p.active}; color: {p.active_ink}; }}
+    /* The typography panel's More fonts list: rows in their own face. */
+    QListWidget#FontList {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: {M.radius_chip}px;
+                            padding: 3px; outline: 0; }}
+    QListWidget#FontList::item {{ min-height: 24px; padding: 0 6px; border-radius: {M.radius_chip}px; color: {p.ink}; }}
+    QListWidget#FontList::item:hover {{ background: {hover}; }}
+    QListWidget#FontList::item:selected {{ background: {p.surface_inset}; color: {p.ink}; }}
 """
 
 
