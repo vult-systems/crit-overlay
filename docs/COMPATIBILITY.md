@@ -127,7 +127,7 @@ follows from reading the code but hasn't been run.
 | No live drawing region | Area selection always captures; the live region from v1.5.0-rc.2 (#10) can't be set from the UI. Its code remains, and `--selftest` still checks that path on every monitor. | #26 |
 | Hotkey while an elevated app has focus | Untested. Use the tray icon if Ctrl+Alt+D doesn't respond there. | #33 item 16 |
 | Startup watchdog exit code | A launch stopped by the watchdog exits with an arbitrary code (low byte 1). The next launch's message and `faulthandler.log` are what to go by. | #19 |
-| Python 3.9 source runs | Still work for old lab installs, but 3.9 gets no security fixes. The release build bundles 3.13. | #8 |
+| Python 3.9 source runs | Still work for old lab installs, but 3.9 gets no security fixes. The release build bundles 3.13. With PySide6 6.7, the Margin chip's on tile sits a few pixels off its icon (6.7 lays tool-button icons out differently); the build bundles 6.8. | #8 |
 
 ## Manual validation outstanding
 

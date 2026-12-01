@@ -172,7 +172,10 @@ class ChromeTests(CaptureCase):
             with self.subTest(name=name):
                 pm = icons.build_icon(name).pixmap(20, 20)
                 img = pm.toImage()
-                self.assertTrue(any(img.pixelColor(x, y).alpha() > 0 for x in range(20) for y in range(20)))
+                # The whole pixmap: it comes back at the device scale (45 px
+                # on PySide6 6.7 at 150%, 30 px on 6.8).
+                self.assertTrue(any(img.pixelColor(x, y).alpha() > 0
+                                    for x in range(img.width()) for y in range(img.height())))
 
     def test_tab_key_reaches_the_shortcut_not_text_editing(self):
         o = self.o
