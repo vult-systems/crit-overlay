@@ -12,18 +12,7 @@ APP_DESCRIPTOR = "Visual Critique Toolkit"  # the product line under the name
 
 ACCENT = "#ff4b4b"
 
-COLOR_PALETTE = [
-    "#ff4b4b",  # red (default)
-    "#ff9f43",  # orange
-    "#ffd43b",  # yellow
-    "#51cf66",  # green
-    "#22b8cf",  # cyan
-    "#4dabf7",  # blue
-    "#9775fa",  # violet
-    "#f06595",  # pink
-    "#f8f9fa",  # near-white
-    "#212529",  # near-black
-]
+# Annotation presets live in palettes.py (the curated families).
 
 # Brush defaults
 DEFAULT_COLOR = ACCENT

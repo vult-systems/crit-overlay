@@ -190,6 +190,33 @@ class PolishTests(CaptureCase):
         self.assertFalse(hasattr(pop, "pick_btn"), "no eyedropper")
         pop.close()
 
+    def test_palette_presets_and_tones(self):
+        from crit_overlay import palettes
+        self.assertEqual([len(f.colors) for f in palettes.FAMILIES], [10] * 10)
+        self.assertEqual(palettes.get("coral", 500), "#E2664B")
+        self.assertEqual([f.signature_color for f, _t in palettes.SIGNATURES],
+                         ["#F3F1EC", "#DAD6CD", "#6B6F76", "#1F1E1C", "#3A4FD1", "#4C93C9", "#E2664B", "#E0A23A",
+                          "#6E8A6A", "#C23B3B"])
+        o = self.o
+        o.add_favorite_color("#123456")
+        o._show_color_popup()
+        pop = o._color_popup
+        grid = pop.palette_grid
+        swatches = [grid.itemAt(i).widget() for i in range(grid.count())]
+        self.assertEqual(len(swatches), 12, "ten signatures, white and black")
+        self.assertIn("Coral 500", swatches[6].toolTip())
+        self.assertIn("#E2664B", swatches[6].toolTip())
+        self.assertFalse(pop.tones.expanded(), "the ramps start folded away")
+        pop.family_buttons["INDIGO"].click()
+        tones = [pop.tone_row.itemAt(i).widget() for i in range(pop.tone_row.count())]
+        tones = [t for t in tones if t is not None]
+        self.assertEqual(len(tones), 10)
+        self.assertIn("Indigo 900", tones[-1].toolTip())
+        tones[-1].click()
+        self.assertEqual(o.color.name(), "#10175f")
+        self.assertIn("#123456", o.favorite_colors, "favorites are kept")
+        pop.close()
+
     def test_brush_picker_tiles(self):
         o = self.o
         o._set_mode("brush")

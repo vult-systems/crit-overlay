@@ -2,7 +2,8 @@
 
 A large swatch of the current color with a HEX entry,
 a saturation/value field with a hue strip for any color,
-the crit palette, the colors you used last, and favorites you pin (click
+the palette presets (each family's signature tone, white and black, and
+every tone under All tones), the colors you used last, and favorites you pin (click
 + to pin the current color, right-click a favorite to remove it). The native
 QColorDialog is one click away for anything else. It closes on Esc, on losing activation, or when the canvas is pressed
 (ui_widgets.make_panel).
@@ -12,15 +13,15 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
 
-from . import constants as C
-from . import icons, theme
-from .ui_widgets import HexValidator, PanelFrame, PanelHeader, place_popup
+from . import icons, palettes, theme
+from .ui_widgets import Collapsible, HexValidator, PanelFrame, PanelHeader, place_popup
 
 # Header title and panel ID for each target.
 _HEADERS = {"brush": ("Color", "color"), "margin": ("Margin color", "margin"), "guides": ("Guide color", "guides")}
 
-_COLUMNS = 8
+_COLUMNS = 6
 SWATCH = 18
+TONE = 14   # the All tones swatches: ten fit the panel's width
 
 
 def swatch_icon(color, size=SWATCH, ring=False):
@@ -231,9 +232,15 @@ class ColorPopup(PanelFrame):
         outer.addWidget(self.sv)
         outer.addWidget(self.hue)
 
+        # Presets: each palette family's signature tone, then white and
+        # black. The full ramps are one click away under All tones.
         self.palette_grid = self._grid(outer, "PALETTE")
-        for i, hex_color in enumerate(C.COLOR_PALETTE):
-            self.palette_grid.addWidget(self._swatch(hex_color), i // _COLUMNS, i % _COLUMNS)
+        presets = [(f.signature_color, f.label(t)) for f, t in palettes.SIGNATURES]
+        presets += [(c, f"{name}  ·  {c}") for name, c in palettes.BASICS]
+        for i, (hex_color, tip) in enumerate(presets):
+            self.palette_grid.addWidget(self._swatch(hex_color, tip=tip), i // _COLUMNS, i % _COLUMNS)
+        self.palette_grid.setColumnStretch(_COLUMNS, 1)
+        self._build_tones(outer)
 
         self.recent_label, self.recent_row = self._row(outer, "RECENT")
         self.fav_label, self.fav_row = self._row(outer, "FAVORITES")
@@ -259,13 +266,57 @@ class ColorPopup(PanelFrame):
         outer.addWidget(host)
         return cap, h
 
-    def _swatch(self, color, favorite=False):
+    def _build_tones(self, outer):
+        """All tones: a row of family dots and the chosen family's ten tones.
+        Twenty swatches at most, never all hundred."""
+        o = self._overlay
+        if getattr(o, "palette_family", None) not in palettes.BY_NAME:
+            o.palette_family = "CORAL"
+        body = QWidget(self)
+        v = QVBoxLayout(body)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(3)
+        fam = QHBoxLayout()
+        fam.setSpacing(1)
+        self.family_buttons = {}
+        for f in palettes.FAMILIES:
+            b = QToolButton(body)
+            b.setObjectName("Swatch")
+            b.setCheckable(True)
+            b.setAutoRaise(True)
+            b.setIconSize(QSize(TONE, TONE))
+            b.setToolTip(f"{f.name.capitalize()} ({f.role.lower()})")
+            b.clicked.connect(lambda checked=False, n=f.name: self._show_family(n))
+            fam.addWidget(b)
+            self.family_buttons[f.name] = b
+        fam.addStretch(1)
+        v.addLayout(fam)
+        self.tone_row = QHBoxLayout()
+        self.tone_row.setSpacing(1)
+        v.addLayout(self.tone_row)
+        self.tones = Collapsible("ALL TONES", body, getattr(o, "palette_tones_open", False), self)
+        self.tones.toggled.connect(lambda on: setattr(o, "palette_tones_open", on))
+        outer.addWidget(self.tones)
+        self._show_family(o.palette_family)
+
+    def _show_family(self, name):
+        self._overlay.palette_family = name
+        for n, b in self.family_buttons.items():
+            b.setChecked(n == name)
+            b.setIcon(swatch_icon(palettes.BY_NAME[n].signature_color, TONE, ring=n == name))
+        self._clear(self.tone_row)
+        f = palettes.BY_NAME[name]
+        for tone in palettes.TONES:
+            self.tone_row.addWidget(self._swatch(f.tone(tone), tip=f.label(tone), size=TONE))
+        self.tone_row.addStretch(1)
+
+    def _swatch(self, color, favorite=False, tip=None, size=SWATCH):
         b = QToolButton(self)
         b.setObjectName("Swatch")
-        b.setIcon(swatch_icon(color))
-        b.setIconSize(QSize(SWATCH, SWATCH))
+        b.setIcon(swatch_icon(color, size))
+        b.setIconSize(QSize(size, size))
         b.setAutoRaise(True)
-        b.setToolTip(f"{QColor(color).name()}{'  (right-click to remove)' if favorite else ''}")
+        b.setToolTip(f"{tip or QColor(color).name()}{'  (right-click to remove)' if favorite else ''}")
         b.clicked.connect(lambda checked=False, c=color: self._pick(c))
         if favorite:
             b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

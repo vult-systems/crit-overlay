@@ -2,11 +2,12 @@
 (real ChromeFrame bodies, so the toolbar style sheets apply inside them)
 and labelled specimens."""
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from crit_overlay import theme
-from crit_overlay.ui_widgets import ChromeFrame
+from crit_overlay.ui_widgets import ChromeFrame, paint_caret
 
 
 class FlowLayout(QLayout):
@@ -114,3 +115,28 @@ def row(*widgets, spacing=8):
         h.addWidget(x)
     h.addStretch(1)
     return w
+
+
+def _combo_style():
+    p = theme.P
+    return (f"QComboBox {{ color: {p.ink}; background: {p.surface}; border: 1px solid {p.border};"
+            f" border-radius: {theme.M.radius_chip}px; padding: 3px 24px 3px 8px; }}"
+            f" QComboBox:hover {{ border-color: {p.border_strong}; }}"
+            " QComboBox::drop-down { border: none; width: 20px; }"
+            " QComboBox::down-arrow { image: none; width: 0px; height: 0px; }")
+
+
+class LabCombo(QComboBox):
+    """A combo box for the lab's own controls, with the chrome's caret (as
+    the font list draws)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        theme.style(self, _combo_style)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        paint_caret(p, QPointF(self.width() - 12, self.height() / 2), QColor(theme.P.ink_muted))
+        p.end()

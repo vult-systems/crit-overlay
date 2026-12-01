@@ -17,16 +17,17 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QPoint, QPointF, QRectF, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QFileSystemWatcher, QPoint, QRectF, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
                                QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from crit_overlay import constants as C
 from crit_overlay import icons, theme
-from crit_overlay.ui_widgets import HatchRule, paint_caret
+from crit_overlay.ui_widgets import HatchRule
 
-from .pages import PAGES
+from .layout import LabCombo
+from .pages import PAGES, PaletteStudiesPage
 from .sandbox import WIDTHS, Sandbox, sample_image
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -65,22 +66,8 @@ def lab_style(p=None):
     QLabel#LabPageTitle {{ font-size: 20px; font-weight: 600; color: {p.ink}; }}
     QLabel#LabBlurb {{ color: {p.ink_muted}; }}
     QLabel#LabCaption {{ color: {p.ink_muted}; font-size: {theme.T.caption_px}px; }}
-    QComboBox#LabCombo {{ padding: 3px 24px 3px 8px; border-radius: {theme.M.radius_chip}px; }}
-    QComboBox#LabCombo::drop-down {{ border: none; width: 20px; }}
-    QComboBox#LabCombo::down-arrow {{ image: none; width: 0px; height: 0px; }}
     QStatusBar {{ background: {p.surface}; color: {p.ink_muted}; border-top: 1px solid {p.border}; }}
 """ + theme.field_style(p)
-
-
-class LabCombo(QComboBox):
-    """A combo box with the chrome's own caret (as the font list draws)."""
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        paint_caret(p, QPointF(self.width() - 12, self.height() / 2), QColor(theme.P.ink_muted))
-        p.end()
 
 
 class Backdrop(QWidget):
@@ -107,7 +94,7 @@ class Backdrop(QWidget):
         else:
             # The mockup's grey has a graphite counterpart, so page text
             # (in the palette's ink) stays readable in either appearance.
-            mockup = "#c4c4c4" if theme.P.name == "light" else "#38383b"
+            mockup = "#c4c4c4" if QColor(theme.P.surface).lightnessF() > 0.5 else "#38383b"
             p.fillRect(rect, QColor({"Mockup": mockup, "Surface": theme.P.surface_alt,
                                      "Dark": "#1e1e1e"}[self.mode]))
 
@@ -208,7 +195,6 @@ class LabWindow(QMainWindow):
             lambda n: "Follow the Windows app mode" if n == "system" else f"Show the {n} appearance").buttons
         h.addWidget(self.appearance_buttons["light"].parentWidget())
         self.widths = LabCombo(bar)
-        self.widths.setObjectName("LabCombo")
         self.widths.setToolTip("Lay out the toolbar and Canvas HUD as on a monitor this wide (logical px)")
         for value, label in WIDTHS:
             self.widths.addItem(label, value)
@@ -333,6 +319,7 @@ class LabWindow(QMainWindow):
     def _set_appearance(self, name):
         """Switch live, through the app's own Preferences path."""
         self.appearance = name
+        PaletteStudiesPage.current = None   # an approved appearance ends a study preview
         self.sandbox.overlay._set_appearance(name)
         self.appearance_buttons[name].setChecked(True)
         page = self.current_page()
@@ -348,6 +335,8 @@ class LabWindow(QMainWindow):
             args.append("--auto")
         if self._width:
             args += ["--width", str(self._width)]
+        if PaletteStudiesPage.current:
+            args += ["--study", PaletteStudiesPage.current]
         subprocess.Popen(args, cwd=str(ROOT))
         self.close()
 
