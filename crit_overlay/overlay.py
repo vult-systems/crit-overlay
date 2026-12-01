@@ -46,6 +46,7 @@ from . import compat
 from . import constants as C
 from . import icons
 from . import native_windows
+from . import strokes
 from . import paths
 from . import region as region_mod
 from . import selection as sel_mod
@@ -932,6 +933,7 @@ class Overlay(QWidget):
         self.callout_shape = "ellipse"   # or "rect"
         self.callout_mag = 2.0
         self.callout_lines = True
+        self.line_style = "solid"        # new rectangles, ellipses, lines, arrows, callouts (strokes.STYLES)
 
     def _apply_preferences(self, saved):
         """Set every saved preference from AppConfig.load(): at startup
@@ -1268,17 +1270,17 @@ class Overlay(QWidget):
     _PROPS = {
         "brush": ("preset", "size", "opacity", "color"),
         "eraser": ("eraser_style", "size", "opacity"),
-        "shape": ("shape_type", "size", "opacity", "color"),
+        "shape": ("shape_type", "line_style", "size", "opacity", "color"),
         "text": ("text", "text_size", "opacity", "color"),
         "select_text": ("text", "text_size", "rotation", "opacity", "color"),
-        "select_shape": ("size", "rotation", "opacity", "color"),
-        "select_line": ("size", "opacity", "color"),
+        "select_shape": ("line_style", "size", "rotation", "opacity", "color"),
+        "select_line": ("line_style", "size", "opacity", "color"),
         "marker": ("critique_type", "marker_opts", "marker_size", "opacity", "color"),
         "spotlight": ("critique_type", "spot_opts", "color"),
-        "callout": ("critique_type", "callout_opts", "color"),
+        "callout": ("critique_type", "callout_opts", "line_style", "color"),
         "select_marker": ("marker_opts", "marker_size", "opacity", "color"),
         "select_spotlight": ("spot_opts", "size", "rotation", "color"),
-        "select_callout": ("callout_opts", "size", "color"),
+        "select_callout": ("callout_opts", "line_style", "size", "color"),
         "select_none": ("hint",),
     }
     _HINTS = {
@@ -1441,6 +1443,14 @@ class Overlay(QWidget):
         self.callout_lines_btn.clicked.connect(lambda checked: self._set_callout(lines=checked))
         self._hoverable(self.callout_lines_btn, "Lines joining the region to its magnified view")
         h.addWidget(self.callout_lines_btn)
+
+        w, h = section("line_style")
+        self.line_style_btns = {}
+        for style in strokes.STYLES:
+            b = self._tool_button(w, f"line_{style}", f"{strokes.LABELS[style]} line", True, h)
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(lambda checked=False, st=style: self._set_line_style(st))
+            self.line_style_btns[style] = b
 
         w, h = section("text")
         self.font_combo = FontCombo(132, w)
@@ -1623,6 +1633,7 @@ class Overlay(QWidget):
         bar = getattr(self, "props_bar", None)
         if bar is None or not hasattr(self, "_props_sections"):
             return
+        self._sync_line_style()
         panel_off = self.panel.isHidden() and self.panel.testAttribute(Qt.WidgetAttribute.WA_WState_ExplicitShowHide)
         ctx = self._props_context()
         wanted = set() if panel_off else set(self._PROPS.get(ctx, ()))
@@ -2933,6 +2944,31 @@ class Overlay(QWidget):
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self.update()
+
+    def _styled_selection(self):
+        s = self.selection
+        if self.mode == "select" and s is not None and (s.shape in SHAPES or s.shape == "callout"):
+            return s
+        return None
+
+    def _set_line_style(self, style):
+        """The line style of the selected shape or callout (one undo step),
+        or of the next ones drawn."""
+        if style not in strokes.STYLES:
+            return
+        if self._styled_selection() is not None:
+            self._modify_selection(lambda s: s.extra.__setitem__("line", style))
+        else:
+            self.line_style = style
+        self._sync_line_style()
+
+    def _sync_line_style(self):
+        if not hasattr(self, "line_style_btns"):
+            return
+        sel = self._styled_selection()
+        current = brush.line_style(sel) if sel is not None else self.line_style
+        for style, b in self.line_style_btns.items():
+            b.setChecked(style == current)
 
     def _sync_critique_widgets(self):
         if not hasattr(self, "marker_style_btns"):
@@ -4274,6 +4310,8 @@ class Overlay(QWidget):
         base = self.eraser_size if use_eraser else self.brush_size
         strength = self.eraser_opacity if use_eraser else self.opacity
         self.current = Stroke(self.color, base / self._view_scale(), strength, use_eraser, shape)
+        if shape is not None:
+            self.current.extra["line"] = self.line_style
         self._live_layer = None
         self._live_layer_origin = None
         if shape is not None:
@@ -4341,7 +4379,7 @@ class Overlay(QWidget):
             st.extra = {"edge": self.spot_edge}
         else:
             st.variant = self.callout_shape
-            st.extra = {"lines": self.callout_lines}
+            st.extra = {"lines": self.callout_lines, "line": self.line_style}
         st.points = [(QPointF(pos), brush.SHAPE_PRESSURE), (QPointF(pos), brush.SHAPE_PRESSURE)]
         self.current = st
         self._live_layer = None

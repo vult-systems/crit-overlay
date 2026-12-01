@@ -80,6 +80,11 @@ GLYPHS = {
                "###########", "###########", ".#########.", ".#########.", "...#####..."],
 }
 GLYPHS["redo"] = [row[::-1] for row in GLYPHS["undo"]]
+# Line styles (the properties row of shapes, lines and callouts).
+_BLANK = "..........."
+GLYPHS["line_solid"] = [_BLANK] * 4 + ["###########", "###########"] + [_BLANK] * 5
+GLYPHS["line_dotted"] = [_BLANK] * 4 + ["##..##..##.", "##..##..##."] + [_BLANK] * 5
+GLYPHS["line_dashed"] = [_BLANK] * 4 + ["####...####", "####...####"] + [_BLANK] * 5
 
 # Production icon names that are the same glyph.
 ALIASES = {"clear": "trash", "region": "capture", "snapshot": "save", "margin_band": "margin", "preset": "brush"}

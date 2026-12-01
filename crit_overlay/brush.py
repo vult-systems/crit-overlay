@@ -17,6 +17,8 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QFontMetricsF, QPainter, QPainterPath,
                            QPalette, QPen, QPixmap, QTextDocument, QTextOption, QTransform)
 
+from . import strokes
+
 MIN_WIDTH_FACTOR = 0.35
 PRESSURE_WIDTH_FACTOR = 1.15
 
@@ -205,10 +207,7 @@ def render_shape_layer(stroke, dpr=1.0):
         elif stroke.shape == "callout":
             paint_callout(painter, stroke, color)
         else:
-            painter.setPen(QPen(color, shape_width(stroke.size), Qt.PenStyle.SolidLine,
-                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(shape_path(stroke))
+            paint_styled_shape(painter, stroke, color)
         painter.restore()
         # Erasers are in canvas coordinates: drawn after the rotation is undone.
         if stroke.erasures:
@@ -435,20 +434,62 @@ def callout_lines(stroke):
     return [(_support(kind, src, sx * nx, sx * ny), _support(kind, dest, sx * nx, sx * ny)) for sx in (1, -1)]
 
 
+def line_style(stroke):
+    """A geometric annotation's line style (strokes.STYLES); solid unless set."""
+    style = stroke.extra.get("line", "solid")
+    return style if style in strokes.STYLES else "solid"
+
+
+def styled_pen(color, width, style):
+    pen = QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    return strokes.apply(pen, style)
+
+
+def paint_styled_shape(painter, stroke, color):
+    """Rectangles, ellipses, lines and arrows in their line style. An arrow's
+    head stays solid, so it always reads as a head."""
+    style = line_style(stroke)
+    width = shape_width(stroke.size)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    if stroke.shape == "arrow" and style != "solid":
+        (a, _), (b, _) = stroke.points[0], stroke.points[-1]
+        painter.setPen(styled_pen(color, width, style))
+        painter.drawLine(a, b)
+        painter.setPen(styled_pen(color, width, "solid"))
+        painter.drawPath(_arrow_head(stroke))
+        return
+    painter.setPen(styled_pen(color, width, style))
+    painter.drawPath(shape_path(stroke))
+
+
+def _arrow_head(stroke):
+    (a, _), (b, _) = stroke.points[0], stroke.points[-1]
+    path = QPainterPath()
+    dx, dy = b.x() - a.x(), b.y() - a.y()
+    length = math.hypot(dx, dy)
+    if length > 0:
+        w = shape_width(stroke.size)
+        head = min(max(w * 3.0, 10.0), length * 0.5)
+        back = math.atan2(-dy, -dx)
+        for side in (-1, 1):
+            ang = back + side * ARROW_HEAD_ANGLE
+            path.moveTo(b)
+            path.lineTo(b.x() + head * math.cos(ang), b.y() + head * math.sin(ang))
+    return path
+
+
 def paint_callout(painter, stroke, color):
     kind = stroke.variant or "ellipse"
     src = callout_source_rect(stroke)
     dest = stroke.extra.get("dest")
-    pen = QPen(color, shape_width(stroke.size), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-               Qt.PenJoinStyle.RoundJoin)
+    pen = styled_pen(color, shape_width(stroke.size), line_style(stroke))
     painter.setBrush(Qt.BrushStyle.NoBrush)
     if dest is None:  # being drawn: the source region only
         painter.setPen(pen)
         painter.drawPath(_region_path(kind, src))
         return
     if stroke.extra.get("lines", True):
-        thin = QPen(pen)
-        thin.setWidthF(max(1.0, pen.widthF() * 0.6))
+        thin = styled_pen(color, max(1.0, shape_width(stroke.size) * 0.6), line_style(stroke))
         painter.setPen(thin)
         for a, b in callout_lines(stroke):
             painter.drawLine(a, b)

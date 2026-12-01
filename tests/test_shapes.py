@@ -49,6 +49,44 @@ class ShapeOverlayTests(CaptureCase):
     def ink(self, x, y):
         return self.painted(x, y)
 
+    def test_line_styles_draw_select_transform_undo(self):
+        o = self.o
+        o._set_color(QColor(255, 0, 0))
+        o._set_opacity(100)
+        o._set_mode("line")
+        self.assertTrue(o.line_style_btns["solid"].isChecked(), "solid by default")
+        o._set_line_style("dotted")
+        self.drag((200, 300), (700, 300))
+        line = o.history.strokes[-1]
+        self.assertEqual(line.extra["line"], "dotted")
+        row = [self.painted(x, 300)[0] > 150 for x in range(220, 680)]
+        gaps = sum(1 for i in range(1, len(row)) if row[i - 1] and not row[i])
+        self.assertGreater(gaps, 8, "dotted: separate dots along the line (spacing is in dot widths)")
+        layer = brush.render_shape_layer(line, 1.0)
+        self.assertIsNotNone(layer, "renders for export too")
+        # select it, change its style (one undo step), move it, undo, redo
+        o._set_mode("select")
+        o._set_selection(line)
+        self.assertTrue(o.line_style_btns["dotted"].isChecked(), "the selection's style shows")
+        o._set_line_style("dashed")
+        styled = o.selection
+        self.assertEqual(styled.extra["line"], "dashed")
+        self.assertEqual(o.line_style, "dotted", "editing a selection leaves the next-shape style")
+        moved = styled.copy()
+        moved.points = [(QPointF(p.x() + 10, p.y() + 5), pr) for p, pr in moved.points]
+        self.assertEqual(moved.extra["line"], "dashed", "a transformed copy keeps its style")
+        o.undo()
+        self.assertEqual(o.history.strokes[-1].extra["line"], "dotted")
+        o.redo()
+        self.assertEqual(o.history.strokes[-1].extra["line"], "dashed")
+
+    def test_arrow_head_stays_solid_when_dashed(self):
+        s = Stroke(QColor(255, 0, 0), 6, 1.0, shape="arrow")
+        s.points = [(QPointF(0, 0), 0.65), (QPointF(200, 0), 0.65)]
+        s.extra["line"] = "dashed"
+        self.assertIsNotNone(brush.render_shape_layer(s, 1.0))
+        self.assertGreater(brush._arrow_head(s).length(), 0)
+
     def setUp(self):
         super().setUp()
         self.o._set_color(QColor(255, 0, 0))
