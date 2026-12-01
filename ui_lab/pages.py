@@ -868,17 +868,20 @@ class MicrographicsPage(Page):
 
 class AppliedPage(Page):
     title, group = "Applied design studies", "Studies"
-    blurb = ("Three complete design directions for CritOverlay (Refined Instrument, Micrographic System, Technical "
-             "Specimen), each as a whole interface, in context, and with the controls that matter working live. "
-             "Lab only.")
+    blurb = ("D / Technical Instrument, the converged direction, first; then the three directions it draws on "
+             "(Refined Instrument, Micrographic System, Technical Specimen), each as a whole interface, in context, "
+             "and with the controls that matter working live. Lab only.")
 
     def build(self):
         applied.build(self)
 
     def shown(self):
-        # Direction A keeps the production toolbar: show the real one there.
+        # The real production toolbar and HUD, for comparison with D.
         if self.applied_slots:
-            self.sandbox.claim(self.o.panel, self.applied_slots[0].layout(), 0, Qt.AlignmentFlag.AlignLeft)
+            slot = self.applied_slots[0].layout()
+            self.sandbox.claim(self.o.panel, slot, 0, Qt.AlignmentFlag.AlignLeft)
+            self.o._sync_canvas_strip()
+            self.sandbox.claim(self.o.canvas_strip, slot, 0, Qt.AlignmentFlag.AlignLeft)
 
     def refresh(self):
         super().refresh()

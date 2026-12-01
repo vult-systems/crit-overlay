@@ -21,7 +21,7 @@ palette study with its overrides), cached by layout.Plate. Annotation
 colors in the previews come from palettes.py and never follow the theme.
 """
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
 
@@ -30,6 +30,7 @@ from crit_overlay import guides as guides_mod
 from crit_overlay import icons
 from crit_overlay.models import Stroke
 
+from . import instrument as ins
 from . import micrographics as mg
 from .layout import FlowLayout, Plate, card
 from .sandbox import sample_image
@@ -352,7 +353,44 @@ class Specimen(Style):
         p.drawLine(QPointF(r.left(), r.center().y()), QPointF(r.right(), r.center().y()))
 
 
-STYLES = {"A": Refined, "B": Micro, "C": Specimen}
+class Instrument(Style):
+    """D / Technical Instrument: A's structure and Inter, B's micrographic
+    language, C's diagrams made compact."""
+    key = "D"
+
+    def icon(self, p, r, name, color):
+        ins.draw_icon(p, r, name, color)
+
+    def value_font(self):
+        return mono(11, QFont.Weight.Medium, 0.3)
+
+    def header(self, p, r, title, sysid, icon):
+        P = self.pal
+        ins.draw_icon(p, QRectF(r.left(), r.top() + 2, 14, 14), icon, P.ink)
+        f = sans(12, QFont.Weight.DemiBold)
+        text(p, r.left() + 21, r.top() + 13, title, f, P.ink)
+        tw = advance(title, f)
+        idw = advance(sysid, mono(9))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(P.border_strong))
+        x = r.left() + 30 + tw
+        while x < r.right() - idw - 8:
+            p.drawEllipse(QPointF(x, r.top() + 9.5), 0.9, 0.9)
+            x += 4
+        text(p, r.right() - idw, r.top() + 13, sysid, mono(9), P.ink_subtle)
+        return 22
+
+    def slider(self, p, r, label, frac, value):
+        ins.track(p, self.pal, r, label, frac, value)
+
+    def rule(self, p, r):
+        Micro.rule(self, p, r)
+
+    def vsep(self, p, x, top, bottom):
+        Micro.vsep(self, p, x, top, bottom)
+
+
+STYLES = {"A": Refined, "B": Micro, "C": Specimen, "D": Instrument}
 # Direction C numbers its panels like plates in a specimen book.
 SPECIMEN_NUMBERS = {"Brushes": "01", "Color": "02", "Margin": "03", "Composition guides": "04", "View mode": "05",
                     "Detail callout": "06", "Spotlight": "07", "Numbered marker": "08", "Capture": "09"}
@@ -452,9 +490,12 @@ def brush_panel(s, w):
     P = s.pal
     pn = Panel(s, w, "Brushes", "001.1", "brush")
     pn.add(46, lambda p, r: _brush_tiles(p, r, s))
-    pn.slider("Size", 0.42, "012.0" if s.key != "A" else "12px").slider("Opacity", 0.8, "080%")
+    pn.slider("Size", 0.42, {"A": "12px", "D": "12.0 px"}.get(s.key, "012.0"))
+    pn.slider("Opacity", 0.8, "80%" if s.key == "D" else "080%")
     pn.caption("Pressure response")
-    if s.key == "A":
+    if s.key == "D":
+        pn.add(66, lambda p, r: ins.paint_curves(p, P, QRectF(r.left(), r.top(), 210, r.height()), "normal"))
+    elif s.key == "A":
         def row(p, r):
             s.seg(p, QRectF(r.left(), r.top(), 150, 24), ("Soft", "Normal", "Firm"), "Normal")
             box = QRectF(r.right() - 34, r.top(), 34, 24)
@@ -500,8 +541,9 @@ def color_panel(s, w):
         p.setBrush(QColor(MARK))
         p.drawRoundedRect(sw, 7 if s.key != "B" else 20, 7 if s.key != "B" else 20)
         text(p, r.left() + 52, r.top() + 15, MARK.upper(), mono(13, QFont.Weight.Medium), P.ink)
-        text(p, r.left() + 52, r.top() + 33, "AMBER 400" if s.key != "A" else "Amber 400", s.caps_font()
-             if s.key != "A" else sans(11), P.ink_muted)
+        plain = s.key in ("A", "D")
+        text(p, r.left() + 52, r.top() + 33, "Amber 400" if plain else "AMBER 400",
+             sans(11) if plain else s.caps_font(), P.ink_muted)
     pn.add(40, head, gap=8)
 
     def sv(p, r):
@@ -548,9 +590,9 @@ def color_panel(s, w):
 def margin_panel(s, w):
     P = s.pal
     pn = Panel(s, w, "Margin", "002.1", "margin")
-    if s.key == "C":
+    if s.key in ("C", "D"):
         def diagram(p, r):
-            img = QRectF(r.center().x() - 46, r.top() + 26, 92, 56)
+            img = QRectF(r.center().x() - 46, r.top() + (26 if s.key == "C" else 20), 92, 56)
             outer = img.adjusted(-24, -18, 24, 18)
             p.setPen(QPen(QColor(P.ink), 1))
             p.setBrush(QColor(palettes.get("paper", 50)))
@@ -568,8 +610,9 @@ def margin_panel(s, w):
                 text(p, x, y, lab, mono(8), P.ink)
             mg.leader(p, QPointF(outer.right() - 4, outer.bottom() - 4), QPointF(outer.right() + 8, r.bottom() - 6),
                       QPointF(outer.right() + 14, r.bottom() - 6), "UNLINKED", P)
-        pn.add(116, diagram)
-        pn.caption("Drag an edge to size it")
+        pn.add(116 if s.key == "C" else 104, diagram)
+        if s.key == "C":
+            pn.caption("Drag an edge to size it")
         pn.seg(("Off", "S", "M", "L", "Custom"), "Custom")
     else:
         pn.seg(("Off", "S", "M", "L", "Custom") if s.key == "B" else ("Off", "60", "120", "200", "Custom"),
@@ -614,7 +657,7 @@ def guides_panel(s, w):
             p.setBrush(QColor(P.surface_alt))
             p.drawRect(b)
             path = guides_mod.guide_path(kind, b.adjusted(3, 3, -3, -3), settings)
-            if s.key == "B":
+            if s.key in ("B", "D"):
                 for sub in path.toSubpathPolygons():
                     sp = QPainterPath()
                     sp.addPolygon(sub)
@@ -623,9 +666,10 @@ def guides_panel(s, w):
                 p.setPen(QPen(QColor(P.ink), 1))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(path)
+            plain = s.key in ("A", "D")
             lab = guides_mod.LABELS[kind] if s.key == "A" else SHORT_GUIDES[kind]
-            f = s.caps_font() if s.key != "A" else sans(9)
-            text(p, b.left(), b.bottom() + 11, lab.upper() if s.key != "A" else lab, f,
+            f = sans(9) if plain else s.caps_font()
+            text(p, b.left(), b.bottom() + 11, lab if plain else lab.upper(), f,
                  P.ink if on else P.ink_subtle)
     pn.add(104, thumbs)
     pn.rule()
@@ -660,8 +704,9 @@ def view_panel(s, w):
             p.setPen(QPen(QColor(P.active if on else P.border_strong), 2 if on else 1))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(b)
-            f = s.caps_font() if s.key != "A" else sans(9)
-            text(p, b.left(), r.bottom(), label.upper() if s.key != "A" else label, f, P.ink if on else P.ink_subtle)
+            plain = s.key in ("A", "D")
+            f = sans(9) if plain else s.caps_font()
+            text(p, b.left(), r.bottom(), label if plain else label.upper(), f, P.ink if on else P.ink_subtle)
     pn.add(64, modes)
     if s.key == "C":
         def legend(p, r):
@@ -686,7 +731,7 @@ def callout_panel(s, w, mag=2.0):
 
     def illustration(p, r):
         sr = 10
-        br = sr * mag * (1.9 if s.key == "C" else 1.4)
+        br = sr * mag * {"C": 1.9, "D": 1.5}.get(s.key, 1.4)
         sx, sy = r.left() + 30, r.bottom() - 16
         bx, by = r.right() - br - 52, r.top() + br + 4
         p.setPen(QPen(QColor(P.ink_subtle), 1, Qt.PenStyle.DashLine))
@@ -707,11 +752,11 @@ def callout_panel(s, w, mag=2.0):
         p.setClipPath(clip)
         mg.halftone(p, QRectF(bx - br, by - br, br * 2, br * 2), 16, P.ink)
         p.restore()
-        if s.key != "A":
+        if s.key in ("B", "C", "D"):
             mg.leader(p, QPointF(bx + br * 0.7, by - br * 0.7), QPointF(bx + br + 6, by - br - 2),
                       QPointF(bx + br + 12, by - br - 2), f"x{mag:.1f}", P)
-    if s.key in ("A", "C"):
-        pn.add(58 if s.key == "A" else 92, illustration)
+    if s.key in ("A", "C", "D"):
+        pn.add({"A": 58, "C": 92, "D": 70}[s.key], illustration)
     pn.seg(("Ellipse", "Rect"), "Ellipse")
     pn.slider("Zoom", (mag - 1) / 3, f"{mag:.1f}x")
     pn.toggle("Connector lines", True)
@@ -747,13 +792,13 @@ def spotlight_panel(s, w, dim=0.6):
         p.setPen(QPen(QColor(MARK), 1.6))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(ring)
-        if s.key == "C":
+        if s.key in ("C", "D"):
             edge = QPointF(c.x() + r.height() * 0.23, c.y() - r.height() * 0.23)
             p.fillRect(QRectF(r.right() - 66, r.top(), 66, 16), QColor(P.surface))
             mg.leader(p, edge, QPointF(r.right() - 64, r.top() + 8), QPointF(r.right() - 58, r.top() + 8),
                       f"DIM {round(dim * 100)}%", P)
-    if s.key in ("A", "C"):
-        pn.add(56 if s.key == "A" else 84, illustration)
+    if s.key in ("A", "C", "D"):
+        pn.add({"A": 56, "C": 84, "D": 66}[s.key], illustration)
     pn.seg(("Ellipse", "Rect"), "Ellipse")
     pn.slider("Dim", dim, f"{round(dim * 100)}%")
     pn.toggle("Soft edge", True)
@@ -805,11 +850,12 @@ def capture_panel(s, w):
     def table(p, r):
         for i, (k, v) in enumerate(rows):
             y = r.top() + 11 + i * 17
-            kf = sans(11) if s.key == "A" else mono(10)
-            text(p, r.left(), y, k if s.key == "A" else k.upper(), kf, P.ink_subtle)
-            text(p, r.left() + 70, y, v.upper() if s.key != "A" else v, mono(10), P.ink)
+            plain = s.key in ("A", "D")
+            kf = sans(11) if plain else mono(10)
+            text(p, r.left(), y, k if plain else k.upper(), kf, P.ink_subtle)
+            text(p, r.left() + 70, y, v if plain else v.upper(), mono(10), P.ink)
     pn.add(len(rows) * 17 + 2, table)
-    if s.key != "A":
+    if s.key in ("B", "C", "D"):
         pn.rule()
         pn.add(14, lambda p, r: mg.capsules(p, QRectF(r.left(), r.top(), r.width() - 70, r.height()), 7, P.ink))
         pn.add(10, lambda p, r: (text(p, r.left(), r.bottom(), "FINGERPRINT", mono(8), P.ink_subtle),
@@ -843,13 +889,18 @@ def toolbar(s, p, x, y, w=860):
         text(p, cx + 92, top.top() + 30, "BRUSH  ·  SYS / 001", mono(9), P.ink_subtle)
         cx += 210
     else:
-        lw, lh = theme.logo_size(30 if s.key == "A" else 26)
-        logo = theme.logo_pixmap(30 if s.key == "A" else 26, 3.0, color=P.ink)
+        plain = s.key in ("A", "D")
+        lw, lh = theme.logo_size(30 if plain else 26)
+        logo = theme.logo_pixmap(30 if plain else 26, 3.0, color=P.ink)
         p.drawPixmap(QRectF(cx, top.top() + 5, lw, lh), logo, QRectF(logo.rect()))
-        nf = sans(13, QFont.Weight.DemiBold) if s.key == "A" else mono(12, QFont.Weight.DemiBold, 1.0)
-        text(p, cx + lw + 8, top.top() + 17, "CritOverlay" if s.key == "A" else "CRITOVERLAY", nf, P.ink)
-        text(p, cx + lw + 8, top.top() + 32, "Visual Critique Toolkit" if s.key == "A" else "SYS / 001  V2.0.0",
-             sans(10) if s.key == "A" else mono(9), P.ink_muted)
+        nf = sans(13, QFont.Weight.DemiBold) if plain else mono(12, QFont.Weight.DemiBold, 1.0)
+        text(p, cx + lw + 8, top.top() + 17, "CritOverlay" if plain else "CRITOVERLAY", nf, P.ink)
+        text(p, cx + lw + 8, top.top() + 32, "Visual Critique Toolkit" if plain else "SYS / 001  V2.0.0",
+             sans(10) if plain else mono(9), P.ink_muted)
+        if s.key == "D":
+            text(p, cx + lw + 136, top.top() + 17, "v2.0.0", mono(9), P.ink_subtle)
+            text(p, cx + lw + 136, top.top() + 32, "SYS/001", mono(9), P.ink_subtle)
+            cx += 40
         cx += lw + 150
     s.vsep(p, cx, top.top() + 6, top.bottom() - 4)
     cx += 8
@@ -865,7 +916,7 @@ def toolbar(s, p, x, y, w=860):
 
     group(TOOLS, "brush")
     group(HISTORY)
-    if s.key == "B":       # the undo history strip, right after undo/redo
+    if s.key in ("B", "D"):       # the undo history strip, right after undo/redo
         steps, at = 10, 7
         for i in range(steps):
             c = QPointF(cx + i * 7, top.center().y())
@@ -879,7 +930,7 @@ def toolbar(s, p, x, y, w=860):
                 p.setPen(QPen(QColor(P.ink_subtle), 0.9))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(c, 1.7, 1.7)
-        text(p, cx, top.center().y() + 15, "07/10", mono(8), P.ink_subtle)
+        text(p, cx, top.center().y() + 15, "07/10" if s.key == "B" else "7 / 10", mono(8), P.ink_subtle)
         cx += steps * 7 + 6
         s.vsep(p, cx, top.top() + 6, top.bottom() - 4)
         cx += 8
@@ -914,7 +965,7 @@ def toolbar(s, p, x, y, w=860):
         s.slider(p, QRectF(sx + 100, row.top(), 200, 26), "Size", 0.42, "")
         s.slider(p, QRectF(sx + 330, row.top(), 230, 26), "Opacity", 0.8, "080%")
     else:
-        s.slider(p, QRectF(sx, row.top(), 230, 26), "Size", 0.42, "12px" if s.key == "A" else "012.0")
+        s.slider(p, QRectF(sx, row.top(), 230, 26), "Size", 0.42, {"A": "12px", "D": "12.0 px"}.get(s.key, "012.0"))
         s.slider(p, QRectF(sx + 250, row.top(), 240, 26), "Opacity", 1.0, "100%")
     sw = QRectF(row.right() - 54, row.top(), 54, 26)
     p.setPen(QPen(QColor(P.border), 1))
@@ -937,7 +988,7 @@ def hud(s, p, x, y, w=860):
     mark = theme.logo_pixmap(13, 3.0, mark=True, color=P.ink)
     mw, mh = theme.logo_size(13, mark=True)
     p.drawPixmap(QRectF(head.left(), head.top() + 1, mw, mh), mark, QRectF(mark.rect()))
-    title = "Canvas /  Controls" if s.key != "B" else "CANVAS / CONTROLS"
+    title = "Canvas /  Controls" if s.key != "B" else "CANVAS / CONTROLS"   # D keeps A's title
     f = sans(12, QFont.Weight.DemiBold) if s.key != "B" else mono(10, QFont.Weight.DemiBold, 1.0)
     text(p, head.left() + mw + 8, head.top() + 12, title, f, P.ink)
     tw = advance(title, f)
@@ -948,7 +999,7 @@ def hud(s, p, x, y, w=860):
 
     def chip(label, icon, on, style="inset", w_=None):
         nonlocal cx
-        f2 = sans(10, QFont.Weight.Medium, 0.4) if s.key == "A" else s.caps_font()
+        f2 = sans(10, QFont.Weight.Medium, 0.4) if s.key in ("A", "D") else s.caps_font()
         w_ = w_ or advance(label, f2) + 54
         b = QRectF(cx, row.top(), w_, row.height())
         tile_on = on and style == "tile"
@@ -1318,6 +1369,121 @@ class SpatialMargin(QWidget):
         p.end()
 
 
+def paint_toolbar_only(key):
+    def paint(p, r, pal):
+        s = STYLES[key](pal)
+        toolbar(s, p, r.left() + 14, r.top() + 18, r.width() - 28)
+        hud(s, p, r.left() + 14, r.top() + 128, r.width() - 28)
+    paint.__qualname__ = f"applied_bars_{key}"
+    return paint
+
+
+def converged(page):
+    """D / Technical Instrument: sheet, in context, icons at real size, the
+    production interface beside it, and its controls working."""
+    o = page.o
+    frame, v = card(page, "D  Technical Instrument  (converged)")
+    lab = QLabel(
+        "A's structure, B's language, C's diagrams. The compact toolbar and HUD keep their footprint and grouping. "
+        "Instruments (the tools and canvas settings) are a refined 11 x 11 dot-matrix family; universal commands "
+        "keep Phosphor. Inter for the interface, IBM Plex Mono for every number, identifier and spec. Sliders become "
+        "dot tracks that still scrub and take typed values. Pressure is chosen by its curve, undo history is a "
+        "strip, and the margin, callout, spotlight and marker panels are led by compact diagrams drawn from their "
+        "settings.", frame)
+    lab.setObjectName("LabBlurb")
+    lab.setWordWrap(True)
+    lab.setMaximumWidth(1060)
+    v.addWidget(lab)
+    w, h = sheet_size("D")
+    v.addWidget(Plate(frame, paint_sheet("D"), None, w, h))
+    cap = QLabel("IN CONTEXT  ·  DETAIL CALLOUT, THEN MARGIN", frame)
+    cap.setObjectName("MenuHeading")
+    v.addWidget(cap)
+    v.addWidget(Plate(frame, paint_context("D", callout_panel), None, 1140, 720))
+    v.addWidget(Plate(frame, paint_context("D", margin_panel), None, 1140, 720))
+    page.body.addWidget(frame)
+
+    frame, v = card(page, "D  against production")
+    lab = QLabel("The production toolbar and Canvas HUD (live, the real widgets) above D's: same footprint and "
+                 "grouping, a new voice.", frame)
+    lab.setObjectName("LabBlurb")
+    v.addWidget(lab)
+    slot = QWidget(frame)
+    QVBoxLayout(slot).setContentsMargins(0, 0, 0, 0)
+    page.applied_slots.append(slot)
+    v.addWidget(slot)
+    v.addWidget(Plate(frame, paint_toolbar_only("D"), None, 900, 214))
+    page.body.addWidget(frame)
+
+    frame, v = card(page, "D  icons at actual size")
+    lab = QLabel("Every instrument glyph at 22 px, rendered at 1x and 2x and magnified without smoothing, beside "
+                 "B's 9 x 9 and Phosphor. The 11 x 11 grid gives a 2 px cell, the weight of Phosphor regular; "
+                 "brush, text, callout, spotlight, guides, margin and capture hold their silhouettes at 1x.", frame)
+    lab.setObjectName("LabBlurb")
+    lab.setWordWrap(True)
+    lab.setMaximumWidth(1060)
+    v.addWidget(lab)
+    v.addWidget(Plate(frame, ins.study_icons, None, 900, 52 + len(ins.GLYPHS11) * 74 + 24))
+    row = QWidget(frame)
+    hl = QHBoxLayout(row)
+    hl.setContentsMargins(0, 0, 0, 0)
+    hl.setSpacing(2)
+    cap = QLabel("REAL TOOL BUTTONS", row)
+    cap.setObjectName("MenuHeading")
+    cap.setFixedWidth(150)
+    hl.addWidget(cap)
+    for name in ("select", "brush", "eraser", "shapes", "text", "callout", "spotlight", "marker", "undo", "redo",
+                 "trash", "capture", "monitor", "save"):
+        b = QToolButton(row)
+        b.setIcon(ins.matrix_icon(name))
+        b.setIconSize(QSize(22, 22))
+        b.setFixedSize(theme.M.tool_button, theme.M.tool_button)
+        b.setCheckable(True)
+        b.setChecked(name == "brush")
+        b.setAutoRaise(True)
+        hl.addWidget(b)
+    hl.addStretch(1)
+    v.addWidget(row)
+    page.body.addWidget(frame)
+
+    frame, v = card(page, "D  live controls (on the sandbox)")
+    host = QWidget(frame)
+    flow = FlowLayout(host, 22)
+
+    def add(caption_, wdg):
+        box = QWidget(host)
+        bv = QVBoxLayout(box)
+        bv.setContentsMargins(0, 0, 0, 0)
+        bv.setSpacing(4)
+        c = QLabel(caption_, box)
+        c.setObjectName("MenuHeading")
+        bv.addWidget(c)
+        wdg.setParent(box)
+        bv.addWidget(wdg)
+        flow.addWidget(box)
+        page.live_widgets.append(wdg)
+
+    def num(text_, lo, hi):
+        try:
+            return float(text_.lower().replace("px", "").replace("%", "").replace("x", "").strip())
+        except ValueError:
+            return None
+    add("SIZE: DRAG, SHIFT FOR FINE, SCROLL, DOUBLE-CLICK THE VALUE TO TYPE",
+        ins.DotTrack(None, "Size", lambda: o.brush_size, o._set_size, 0.5, 60, lambda val: f"{val:.1f} px",
+                     lambda t: num(t, 0.5, 60), 0.5))
+    add("OPACITY", ins.DotTrack(None, "Opacity", lambda: o.opacity * 100, o._set_opacity, 5, 100,
+                                lambda val: f"{val:.0f}%", lambda t: num(t, 5, 100), 5))
+    add("PRESSURE RESPONSE: CLICK A CURVE", ins.CurvePicker(None, o))
+    add("HISTORY: CLICK A STEP", HistoryStrip(None, o))
+    add("MARGIN: DRAG AN EDGE, CLICK THE IMAGE TO LINK", SpatialMargin(None, o))
+    add("GUIDES", GuidePicker(None, o))
+    add("CALLOUT ZOOM (STEPPED)", DotMeter(None, "Zoom", lambda: o.callout_mag,
+                                          lambda val: setattr(o, "callout_mag", round(val * 2) / 2), 1.0, 4.0, n=7,
+                                          fmt="{:.1f}x"))
+    v.addWidget(host)
+    page.body.addWidget(frame)
+
+
 def live_controls(page, key):
     """The interactive controls a direction is evaluated on."""
     o = page.o
@@ -1341,14 +1507,9 @@ def live_controls(page, key):
 
     if key == "A":
         add("GUIDES: CLICK A THUMBNAIL", GuidePicker(None, o))
-        slot = QWidget(host)
-        page.applied_slots.append(slot)
-        sv = QVBoxLayout(slot)
-        sv.setContentsMargins(0, 0, 0, 0)
-        cap = QLabel("THE PRODUCTION TOOLBAR, LIVE (DIRECTION A KEEPS IT)", slot)
-        cap.setObjectName("MenuHeading")
-        sv.addWidget(cap)
-        flow.addWidget(slot)
+        note = QLabel("A keeps the production toolbar and HUD: see D against production, above.", host)
+        note.setObjectName("LabBlurb")
+        flow.addWidget(note)
     elif key == "B":
         add("OPACITY: DRAG, CLICK OR SCROLL", DotMeter(None, "Opacity", lambda: o.opacity * 100,
                                                          lambda val: o._set_opacity(val), 5, 100))
@@ -1412,6 +1573,7 @@ def build(page):
     note.setWordWrap(True)
     v.addWidget(note)
     page.body.addWidget(intro)
+    converged(page)
     for key, title, blurb, ctx_panel in DIRECTIONS:
         frame, v = card(page, title)
         lab = QLabel(blurb, frame)
