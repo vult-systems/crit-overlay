@@ -51,6 +51,20 @@ class PreviewTests(unittest.TestCase):
                 inked = sum(1 for x in range(0, 84, 2) for y in range(0, 28, 2) if img.pixelColor(x, y).alpha() > 10)
                 self.assertGreater(inked, 8)
 
+    def test_brush_specimens_are_distinct_and_share_a_frame(self):
+        imgs = {k: brush_preview.specimen(k, "#000000", 104, 40, 1.0).toImage() for k in brushes.PRESETS}
+        boxes = {}
+        for key, img in imgs.items():
+            xs = [x for x in range(104) for y in range(0, 40, 2) if img.pixelColor(x, y).alpha() > 20]
+            with self.subTest(key=key):
+                self.assertTrue(xs, "painted by the engine")
+                boxes[key] = (min(xs), max(xs))
+                self.assertLess(min(xs), 30, "starts on the left of the shared frame")
+                self.assertGreater(max(xs), 74, "runs across the frame")
+        self.assertEqual(len({img.bits().tobytes() for img in imgs.values()}), len(imgs), "one gesture per brush")
+        self.assertIs(brush_preview.preview("ink", "#000000", 104, 40, 1.0),
+                      brush_preview.specimen("ink", "#000000", 104, 40, 1.0), "tiles and chip share the cache")
+
     def test_previews_are_cached(self):
         a = brush_preview.preview("studio_pen", "#ffffff", 60, 20, 1.0)
         self.assertIs(brush_preview.preview("studio_pen", "#ffffff", 60, 20, 1.0), a)
