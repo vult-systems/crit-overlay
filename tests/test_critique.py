@@ -374,6 +374,34 @@ class CalloutSizingTests(CritiqueCase):
         o.callout_size_field.setValue(210)
         self.assertEqual(len(o.history.undo_stack), steps, "scrubbing is one undo step")
 
+    def test_outline_width_is_its_own_setting(self):
+        o = self.o
+        co = self.make((100, 150), (140, 190))
+        self.assertAlmostEqual(co.size * o._view_scale(), o.CRITIQUE_OUTLINE, places=6)
+        dest = QRectF(co.extra["dest"])
+        o._on_critique_button()   # the tool again: the critique panel
+        pop = o._critique_popup
+        self.addCleanup(pop.close)
+        steps = len(o.history.undo_stack)
+        pop.callout_outline.setValue(6.0)
+        pop.callout_outline.setValue(6.5)
+        co = o.history.strokes[-1]
+        self.assertAlmostEqual(co.size * o._view_scale(), 6.5, places=6, msg="the callout just made")
+        self.assertEqual(co.extra["dest"], dest, "the outline is not the view's size")
+        self.assertEqual(len(o.history.undo_stack), steps + 1, "a scrub is one undo step")
+        self.assertAlmostEqual(o.critique_outline, 6.5)
+        o.undo()
+        self.assertAlmostEqual(o.history.strokes[-1].size * o._view_scale(), o.CRITIQUE_OUTLINE, places=6)
+        # The next spotlight takes the width too, and its panel edits it.
+        o._set_mode("spotlight")
+        self.drag_doc((300, 100), (380, 160))
+        sp = o.history.strokes[-1]
+        self.assertEqual(sp.shape, "spotlight")
+        self.assertAlmostEqual(sp.size * o._view_scale(), 6.5, places=6)
+        pop.sync()
+        pop.spot_outline.setValue(3.0)
+        self.assertAlmostEqual(o.history.strokes[-1].size * o._view_scale(), 3.0, places=6)
+
     def test_placed_in_an_asymmetric_margin(self):
         o = self.o
         o.set_margin_linked(False)

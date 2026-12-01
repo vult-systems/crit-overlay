@@ -934,6 +934,10 @@ class Overlay(QWidget):
         self.callout_mag = 2.0
         self.callout_lines = True
         self.line_style = "solid"        # new rectangles, ellipses, lines, arrows, callouts (strokes.STYLES)
+        # Outline width of new callouts and spotlight edges (on-screen px,
+        # the Size field's units): the frame's stroke, apart from the
+        # annotation's size (a callout's view, a spotlight's region).
+        self.critique_outline = self.CRITIQUE_OUTLINE
 
     def _apply_preferences(self, saved):
         """Set every saved preference from AppConfig.load(): at startup
@@ -2868,6 +2872,32 @@ class Overlay(QWidget):
             self._modify_critique(target, apply, merge)
         self._sync_critique_widgets()
 
+    CRITIQUE_OUTLINE_RANGE = (1, 24)
+
+    def critique_outline_for(self, shape):
+        """The outline width the critique panel shows for `shape` (callout
+        or spotlight): the one it edits, or the next one's."""
+        t = self._critique_target(shape)
+        if t is not None:
+            return t.size * self._view_scale()
+        return self.critique_outline
+
+    def _set_critique_outline(self, px, shape):
+        """Outline width (on-screen px) of the selected callout or spotlight
+        (or the one just made with the tool), as one undo step while
+        scrubbed, and of the next ones drawn. The callout's connector lines
+        follow it (thinner), as on the canvas."""
+        lo, hi = self.CRITIQUE_OUTLINE_RANGE
+        px = max(lo, min(hi, float(px)))
+        self.critique_outline = px
+        target = self._critique_target(shape)
+        if target is not None:
+            size = px / self._view_scale()
+            self._modify_critique(target, lambda st: setattr(st, "size", size), "critique_outline")
+        self._sync_size_slider()
+        self._sync_critique_widgets()
+        self.update()
+
     def _critique_target(self, shape):
         """What critique settings edit: the selected annotation of that
         kind, or with the tool active, the one it just made."""
@@ -4322,9 +4352,10 @@ class Overlay(QWidget):
         if self.capture is None:
             self._toast("Spotlights and callouts work on a capture (R or Shift+R)")
             return
-        # A thin outline to start with (the Size field adjusts a selected one),
-        # not the brush size: a spotlight edge or callout ring is a frame.
-        st = Stroke(self.color, self.CRITIQUE_OUTLINE / self._view_scale(), 1.0, shape=self.mode)
+        # A thin outline (the critique panel's Outline, or the Size field
+        # for a selected one), not the brush size: a spotlight edge or
+        # callout ring is a frame.
+        st = Stroke(self.color, self.critique_outline / self._view_scale(), 1.0, shape=self.mode)
         if self.mode == "spotlight":
             st.variant = self.spot_shape
             st.extra = {"edge": self.spot_edge}
