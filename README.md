@@ -26,6 +26,8 @@ Download the latest zip from [Releases](https://github.com/vult-systems/crit-ove
 
 ## Keyboard shortcuts
 
+New here? Start with the [keys worth learning first](docs/USAGE.md#keys-worth-learning-first) and the labelled guide to [reading the toolbar](docs/USAGE.md#reading-the-toolbar).
+
 | Key | Action |
 |---|---|
 | V / B / E / T | Select, brush, eraser, text |
@@ -45,7 +47,7 @@ Every shortcut, the toolbar and Canvas HUD, monitors, capture and margin details
 
 ## Documentation
 
-- [Usage](docs/USAGE.md): tools, critique, capture and margin, tray and hotkey, monitors, options, file locations
+- [Usage](docs/USAGE.md): [reading the toolbar](docs/USAGE.md#reading-the-toolbar), [keys worth learning first](docs/USAGE.md#keys-worth-learning-first), tools, critique, capture and margin, tray and hotkey, monitors, options, file locations
 - [Compatibility](docs/COMPATIBILITY.md): tested hardware and known limitations
 - [Deployment](docs/DEPLOYMENT.md): school and work machines
 - [Troubleshooting](docs/TROUBLESHOOTING.md): problems and fixes

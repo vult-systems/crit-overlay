@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- The usage guide opens with a labelled diagram of the toolbar and a
+  one-page map of the keys worth learning first, each in light and dark,
+  linked from the README.
+
 ## v2.1.0 (pre-release)
 
 The Technical Instrument interface, for public testing. A redesigned
