@@ -139,6 +139,9 @@ class ScrubField(QWidget):
         # too), for whole-number values that need precision; None scrubs
         # the range over PX_PER_RANGE and follows the knob on the rail.
         self.step_px = step_px
+        # mixed: the selection holds different values; the readout says so
+        # until one is set.
+        self.mixed = False
         # An icon in place of the caption (compact style), for a quantity
         # with no short word: Rotation.
         self._caption_icon = icons.build_icon(icon, "ink_muted", size=14, weight="bold") if icon else None
@@ -207,10 +210,12 @@ class ScrubField(QWidget):
         return self._value
 
     def text(self):
-        return self._fmt(self._value)
+        return "MIXED" if self.mixed else self._fmt(self._value)
 
     def setValue(self, value, emit=True):
         value = max(self.lo, min(self.limit, value))
+        if emit:
+            self.mixed = False   # set by hand: one value now
         changed = value != self._value
         self._value = value
         self.slider.blockSignals(True)

@@ -42,6 +42,34 @@ def _swatch(color, size, ring):
     return QIcon(pm)
 
 
+def mixed_swatch_icon(a, b, size=SWATCH):
+    """A swatch split on its diagonal: a selection with different colors."""
+    def draw():
+        pm = QPixmap(size * 2, size * 2)
+        pm.setDevicePixelRatio(2)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(1, 1, size - 2, size - 2)
+        clip = QPainterPath()
+        clip.addRoundedRect(r, 4, 4)
+        p.setClipPath(clip)
+        p.fillRect(r, QColor(a))
+        half = QPainterPath()
+        half.moveTo(r.topRight())
+        half.lineTo(r.bottomRight())
+        half.lineTo(r.bottomLeft())
+        half.closeSubpath()
+        p.fillPath(half, QColor(b))
+        p.setClipping(False)
+        p.setPen(QColor(theme.P.border_strong))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(r, 4, 4)
+        p.end()
+        return QIcon(pm)
+    return icons.themed(draw)
+
+
 def add_swatch_icon(size=SWATCH):
     """An empty swatch slot with a plus: pin the current color."""
     return icons.themed(lambda: _add_swatch(size))

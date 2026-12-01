@@ -68,7 +68,7 @@ from .text_edit import TextEditor
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
                          DotSlider, FontCombo, MenuRow, PanelFrame, PanelHeader, angle_field, ToolbarGrip, close_panels,
                          percent_field, place_popup, px_field, size_field)
-from .color_popup import swatch_icon
+from .color_popup import mixed_swatch_icon, swatch_icon
 from . import brush_preview
 
 logger = logging.getLogger(f"{C.ORG_NAME}.overlay")
@@ -171,7 +171,13 @@ class Overlay(QWidget):
         # While it is dragged, _floating is its moved/resized preview and
         # the canvas is rebuilt without _hidden_stroke (the original).
         self.selection = None
+        # Two or more selected (Shift+click, marquee): the group, in history
+        # order. self.selection is None meanwhile; one selected is
+        # self.selection alone.
+        self.group = []
         self._floating = None
+        self._floating_group = []   # the group (or a drawing) where a move drags it
+        self._marquee = None        # (start, end, additive, base) in stroke coordinates
         self._hidden_stroke = None
         # ids of strokes left out of the canvas for now: annotations an
         # eraser gesture has touched (removed when it ends).
@@ -1303,8 +1309,12 @@ class Overlay(QWidget):
         "select_marker": ("critique", "marker_size", "marker_next", "opacity", "color"),
         "select_spotlight": ("critique", "spot_dim", "outline", "rotation", "color"),
         "select_callout": ("critique", "callout_zoom", "outline", "color"),
+        "select_freehand": ("opacity", "color"),
         "select_none": ("hint",),
     }
+    # What a multi-selection can edit at once: the properties every selected
+    # kind shares, among these.
+    _GROUP_PROPS = ("line_style", "outline", "opacity", "color", "fill")
     _HINTS = {
         "select_none": "Click an annotation to select it",
     }
@@ -1560,7 +1570,13 @@ class Overlay(QWidget):
 
     def _props_for(self, ctx):
         """The sections a context shows: the fill only for rectangles and
-        ellipses."""
+        ellipses; for a multi-selection, what all of it shares."""
+        if ctx == "select_group":
+            shared = None
+            for m in self.group:
+                names = set(self._PROPS.get(self._stroke_context(m), ()))
+                shared = names if shared is None else shared & names
+            return tuple(n for n in self._GROUP_PROPS if n in (shared or ()))
         names = self._PROPS.get(ctx, ())
         if ctx == "shape" and self.mode not in brush.FILLABLE:
             names = tuple(n for n in names if n != "fill")
@@ -1587,17 +1603,45 @@ class Overlay(QWidget):
         if self._text_edit is not None or self.mode == "text":
             return "text"
         if self.mode == "select":
-            s = self.selection
-            if s is None:
-                return "select_none"
-            if s.shape == "text":
-                return "select_text"
-            if s.shape in CRITIQUE:
-                return "select_" + s.shape
-            return "select_shape" if sel_mod.rotatable(s) else "select_line"
+            if self.group:
+                return "select_group"
+            return "select_none" if self.selection is None else self._stroke_context(self.selection)
         if self.mode in SHAPES:
             return "shape"
         return self.mode
+
+    @staticmethod
+    def _stroke_context(s):
+        """The properties context of one selected stroke."""
+        if s.shape is None:
+            return "select_freehand"
+        if s.shape == "text":
+            return "select_text"
+        if s.shape in CRITIQUE:
+            return "select_" + s.shape
+        return "select_shape" if sel_mod.rotatable(s) else "select_line"
+
+    def selected(self):
+        """Everything selected: the group, the one selection, or nothing."""
+        return list(self.group) if self.group else [self.selection] if self.selection is not None else []
+
+    def _set_selected(self, items):
+        """Select `items` (any number), in history order."""
+        order = {id(st): i for i, st in enumerate(self.history)}
+        items = sorted({id(st): st for st in items if id(st) in order}.values(), key=lambda st: order[id(st)])
+        if len(items) <= 1:
+            self.group = []
+            self.selection = None
+            if items:
+                self._set_selection(items[0])
+            else:
+                self._sync_text_bar()
+                self.update()
+            return
+        self.group = items
+        self.selection = None
+        self._sync_text_bar()
+        self.update()
 
     def _update_preset_chip(self):
         key = self.brush_preset
@@ -2060,7 +2104,7 @@ class Overlay(QWidget):
             if self.mode != "select":
                 return True  # a click outside only commits
         if self.mode == "select":
-            self._select_press(pos)
+            self._select_press(pos, bool(modifiers & Qt.KeyboardModifier.ShiftModifier))
             return True
         if self.mode != "text":
             return False
@@ -2173,6 +2217,26 @@ class Overlay(QWidget):
         painter.drawLine(*self._editor.caret_line())
         painter.restore()
 
+    def _paint_floating_group(self, painter):
+        """A dragged multi-selection or drawing. Drawings show the layer
+        rendered at the press, moved; the brush engine repaints them once,
+        where they land."""
+        drag = self._drag or {}
+        dx, dy = drag.get("delta", (0.0, 0.0))
+        layers = drag.get("layers", {})
+        for src, item in zip(drag.get("srcs", ()), self._floating_group):
+            found = layers.get(id(src))
+            if item.shape is not None:
+                self._paint_floating(painter, item)
+            elif found is not None:
+                pixmap, origin = found
+                painter.save()
+                painter.setOpacity(max(0.01, min(1.0, item.opacity)))
+                painter.drawPixmap(QPointF(origin) + QPointF(dx, dy), pixmap)
+                painter.restore()
+            else:
+                self._draw_stroke(painter, item)
+
     def _paint_floating(self, painter, stroke):
         layer = brush.render_shape_layer(stroke, self._canvas_dpr())
         if layer is None:
@@ -2238,6 +2302,56 @@ class Overlay(QWidget):
             self._paint_angle_readout(painter, self._to_view(drag["pos"]), stroke.rotation)
         painter.restore()
 
+    def _paint_group(self, painter):
+        """A multi-selection: each member's outline as a single selection
+        draws it, without handles, inside one box with corner ticks and a
+        count. Window coordinates, never in a screenshot."""
+        members = self._floating_group or self.group
+        if not members:
+            return
+        pal = theme.P
+        pad = 3 / self._view_scale()
+        box = QRectF()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for m in members:
+            for r in sel_mod.outline_rects(m):
+                poly = QPolygonF([self._to_view(q) for q in
+                                  brush.local_transform(m).map(QPolygonF(r.adjusted(-pad, -pad, pad, pad)))])
+                box = box.united(poly.boundingRect())
+                painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.surface, 190)), 3))
+                painter.drawPolygon(poly)
+                painter.setPen(QPen(QColor(pal.ink), 1, Qt.PenStyle.DotLine))
+                painter.drawPolygon(poly)
+        if len(members) > 1:
+            box = box.adjusted(-4, -4, 4, 4)
+            tick = 8
+            for corner, (sx, sy) in ((box.topLeft(), (1, 1)), (box.topRight(), (-1, 1)),
+                                     (box.bottomLeft(), (1, -1)), (box.bottomRight(), (-1, -1))):
+                for width, color in ((3, QColor(*theme.rgba_tuple(pal.surface, 190))), (1.4, QColor(pal.ink))):
+                    painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap))
+                    painter.drawLine(corner, corner + QPointF(tick * sx, 0))
+                    painter.drawLine(corner, corner + QPointF(0, tick * sy))
+            if not self._floating_group:
+                self._paint_pill(painter, QPointF(box.left(), box.top() - 26), f"{len(members):02d} SELECTED")
+        painter.restore()
+
+    def _paint_marquee(self, painter):
+        """The marquee: a dotted ink frame on a halo over a faint tint."""
+        start, end, _additive, _base = self._marquee
+        r = QRectF(self._to_view(start), self._to_view(end)).normalized()
+        pal = theme.P
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.fillRect(r, QColor(*theme.rgba_tuple(pal.active, 36)))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.surface, 190)), 3))
+        painter.drawRect(r)
+        painter.setPen(QPen(QColor(pal.ink), 1, Qt.PenStyle.DotLine))
+        painter.drawRect(r)
+        painter.restore()
+
     def _paint_angle_readout(self, painter, at, angle):
         """A small pill beside the pointer showing the angle while rotating."""
         self._paint_readout(painter, at, f"{angle:.0f}\u00b0")
@@ -2285,8 +2399,9 @@ class Overlay(QWidget):
         return 6 / self._view_scale()
 
     def _set_selection(self, stroke):
-        if stroke is self.selection:
+        if stroke is self.selection and not self.group:
             return
+        self.group = []
         self.selection = stroke
         if stroke is not None and stroke.shape == "text":
             self._show_text_style(stroke)
@@ -2343,11 +2458,26 @@ class Overlay(QWidget):
         self._refresh_history_buttons()
         self.update()
 
-    def _select_press(self, pos):
+    def _select_press(self, pos, shift=False):
+        """Select tool press. Shift+click adds or removes one; a press on
+        empty canvas starts a marquee (Shift+marquee adds to the selection)
+        and otherwise clears it; a press on something selected moves all of
+        it; a drawing moves (no handles)."""
         now = time.monotonic()
         last_time, last_hit = self._last_select_press
         tol = self._select_tolerance()
-        if self.selection is not None:
+        current = self.selected()
+        if shift:
+            hit = sel_mod.topmost_hit(self.history, pos, tol)
+            if hit is None:
+                self._marquee = (QPointF(pos), QPointF(pos), True, current)
+                return
+            members = [m for m in current if m is not hit] if any(m is hit for m in current) else current + [hit]
+            self._set_selected(members)
+            if any(m is hit for m in self.selected()):
+                self._start_group_move(pos)
+            return
+        if self.selection is not None and self.selection.shape is not None:
             handle = sel_mod.handle_at(self.selection, pos, tol, self._rotate_distance())
             if handle == "rotate":
                 c = sel_mod.center(self.selection)
@@ -2365,8 +2495,15 @@ class Overlay(QWidget):
                 return
         hit = sel_mod.topmost_hit(self.history, pos, tol)
         self._last_select_press = (now, hit)
+        if hit is not None and self.group and any(m is hit for m in self.group):
+            self._start_group_move(pos)   # all of the selection moves together
+            return
         self._set_selection(hit)
         if hit is None:
+            self._marquee = (QPointF(pos), QPointF(pos), False, [])
+            return
+        if hit.shape is None:
+            self._start_group_move(pos)   # a drawing moves as its own layer
             return
         double = hit is last_hit and now - last_time < QApplication.doubleClickInterval() / 1000.0
         if double and hit.shape == "text":
@@ -2378,12 +2515,48 @@ class Overlay(QWidget):
         self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": hit, "moved": False,
                       "part": part}
 
+    def _start_group_move(self, pos):
+        self._drag = {"kind": "group", "start": QPointF(pos), "moved": False, "orig": self.selected()}
+
+    def _snap_delta(self, dx, dy, members):
+        """A move that takes a drawing goes in whole canvas pixels, so the
+        brush engine repaints it pixel for pixel (its replay is
+        deterministic) on screen and in the export alike."""
+        if not any(m.shape is None for m in members):
+            return dx, dy
+        dpr = self._canvas_dpr()
+        return round(dx * dpr) / dpr, round(dy * dpr) / dpr
+
     def _annotation_move(self, pos):
         if self._text_dragging and self._editor is not None:
             self._editor.place(sel_mod.to_local(self._text_edit, pos), extend=True)
             self.update()
             return
+        if self._marquee is not None:
+            start, _end, additive, base = self._marquee
+            self._marquee = (start, QPointF(pos), additive, base)
+            self.update()
+            return
         drag = self._drag
+        if drag is not None and drag["kind"] == "group":
+            dx, dy = pos.x() - drag["start"].x(), pos.y() - drag["start"].y()
+            if not drag["moved"]:
+                if max(abs(dx), abs(dy)) * self._view_scale() < 3:
+                    return
+                drag["moved"] = True
+                drag["srcs"] = [sel_mod.absorb(self.history, m) for m in drag["orig"]]
+                # Drawings drag as their rendered layer (the brush engine
+                # repaints them once, where they land).
+                dpr = self._canvas_dpr()
+                drag["layers"] = {id(src): brushes.freehand_layer(src, dpr, cache=False)
+                                  for src in drag["srcs"] if src.shape is None}
+                self._hidden_ids = {id(m) for m in drag["orig"]}
+                self._rebuild_canvas()
+            dx, dy = self._snap_delta(dx, dy, drag["orig"])
+            drag["delta"] = (dx, dy)
+            self._floating_group = [sel_mod.translated(src, dx, dy) for src in drag["srcs"]]
+            self.update()
+            return
         if drag is None:
             return
         drag["pos"] = QPointF(pos)
@@ -2415,7 +2588,20 @@ class Overlay(QWidget):
 
     def _annotation_release(self):
         self._text_dragging = False
+        if self._marquee is not None:
+            self._finish_marquee()
+            return
         drag, self._drag = self._drag, None
+        if drag is not None and drag["kind"] == "group":
+            if drag["moved"]:
+                moved, self._floating_group = self._floating_group, []
+                self._hidden_ids = set()
+                self.history.replace_many(drag["orig"], moved)
+                self._set_selected(moved)
+                self._rebuild_canvas()
+                self._refresh_history_buttons()
+                self.update()
+            return
         if drag is None or not drag["moved"]:
             return
         floating, self._floating = self._floating, None
@@ -2426,6 +2612,32 @@ class Overlay(QWidget):
         else:
             self._rebuild_canvas()
             self.update()
+
+    def _finish_marquee(self):
+        """Select what the marquee touches (added to the selection with
+        Shift). A click without a drag only clears it."""
+        start, end, additive, base = self._marquee
+        self._marquee = None
+        rect = QRectF(start, end).normalized()
+        if rect.width() * self._view_scale() < 3 and rect.height() * self._view_scale() < 3:
+            self.update()
+            return
+        caught = [st for st in self.history if sel_mod.selectable(st) and self._touches(st, rect)]
+        self._set_selected((base + caught) if additive else caught)
+
+    @staticmethod
+    def _touches(stroke, rect):
+        """Whether a marquee touches what is drawn: a drawing's path, an
+        annotation's outline box."""
+        if stroke.shape is None:
+            if not sel_mod.freehand_rect(stroke).intersects(rect):
+                return False
+            r = sel_mod.freehand_radius(stroke)
+            grown = rect.adjusted(-r, -r, r, r)
+            return any(grown.contains(p) for p, _ in stroke.points)
+        # Out by the line's reach: a level line's box has no height.
+        w = brush.line_width(stroke) / 2 + 0.5 if stroke.shape != "text" else 0.5
+        return sel_mod.outline(stroke).boundingRect().adjusted(-w, -w, w, w).intersects(rect)
 
     def _offset_copy(self, stroke):
         self._paste_count += 1
@@ -2444,18 +2656,38 @@ class Overlay(QWidget):
     _MIME = "application/x-crit-overlay-annotation"
 
     def copy_selection(self):
-        if self.selection is None:
+        members = self.selected()
+        if not members:
             return
-        self._annotation_clipboard = sel_mod.absorb(self.history, self.selection)
+        self._annotation_clipboard = [sel_mod.absorb(self.history, m) for m in members]
         self._paste_count = 0
         mime = QMimeData()
         mime.setData(self._MIME, b"1")
-        if self.selection.shape == "text":
-            mime.setText(self.selection.text)
+        texts = [m.text for m in members if m.shape == "text"]
+        if texts:
+            mime.setText("\n".join(texts))
         QApplication.clipboard().setMimeData(mime)
 
+    def _add_copies(self, copies):
+        """Paste or duplicate: the copies go on top as one undo step and
+        become the selection."""
+        step_count = self._paste_count = self._paste_count + 1
+        step = 16 * step_count / self._view_scale()
+        dx, dy = self._snap_delta(step, step, copies)
+        placed = [sel_mod.translated(c, dx, dy) for c in copies]
+        if len(placed) == 1:
+            self._add_annotation(placed[0])
+            return
+        self.history.change([], placed)
+        if self.mode != "select":
+            self._set_mode("select")
+        self._set_selected(placed)
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
+
     def cut_selection(self):
-        if self.selection is not None:
+        if self.selected():
             self.copy_selection()
             self.delete_selection()
 
@@ -2465,8 +2697,8 @@ class Overlay(QWidget):
         if self._text_edit is not None:
             return
         mime = QApplication.clipboard().mimeData()
-        if mime is not None and mime.hasFormat(self._MIME) and self._annotation_clipboard is not None:
-            self._add_annotation(self._offset_copy(self._annotation_clipboard))
+        if mime is not None and mime.hasFormat(self._MIME) and self._annotation_clipboard:
+            self._add_copies(list(self._annotation_clipboard))
             return
         text = QApplication.clipboard().text().replace("\r\n", "\n").replace("\r", "\n")
         text = "".join(ch for ch in text if ch == "\n" or ch.isprintable()).strip("\n")
@@ -2480,15 +2712,18 @@ class Overlay(QWidget):
         self._add_annotation(stroke)
 
     def duplicate_selection(self):
-        if self.selection is not None:
+        members = self.selected()
+        if members:
             self._paste_count = 0
-            self._add_annotation(self._offset_copy(sel_mod.absorb(self.history, self.selection)))
+            self._add_copies([sel_mod.absorb(self.history, m) for m in members])
 
     def delete_selection(self):
-        if self.selection is None or self._drag is not None:
+        members = self.selected()
+        if not members or self._drag is not None:
             return
-        self.history.change([self.selection], [])
+        self.history.change(members, [])
         self.selection = None
+        self.group = []
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self._sync_text_bar()
@@ -2498,8 +2733,17 @@ class Overlay(QWidget):
         step = (10 if big else 1) / self._view_scale()
         dx, dy = {Qt.Key.Key_Left: (-step, 0), Qt.Key.Key_Right: (step, 0),
                   Qt.Key.Key_Up: (0, -step), Qt.Key.Key_Down: (0, step)}[key]
-        moved = sel_mod.translated(sel_mod.absorb(self.history, self.selection), dx, dy)
-        self._replace_selection(moved, merge_key="nudge")
+        members = self.selected()
+        dx, dy = self._snap_delta(dx, dy, members)
+        moved = [sel_mod.translated(sel_mod.absorb(self.history, m), dx, dy) for m in members]
+        if len(members) == 1:
+            self._replace_selection(moved[0], merge_key="nudge")
+            return
+        self.history.replace_many(members, moved, merge_key="nudge")
+        self.group = moved
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
 
     def _install_shortcuts(self):
         def add(seq, fn):
@@ -2820,9 +3064,18 @@ class Overlay(QWidget):
     def _is_selected(self, st):
         return st is not None and self.mode == "select" and st is self.selection
 
-    def _edit(self, family, set_default, apply=None, merge_key=None):
+    def _edit(self, family, set_default, apply=None, merge_key=None, group_filter=None):
         """A setting by the rule above: set_default() for the next
-        annotation unless a selection is edited, apply(copy) on the target."""
+        annotation unless a selection is edited, apply(copy) on the target.
+        A multi-selection takes it on every member it fits (group_filter,
+        or the same family), as one undo step."""
+        if self.group:
+            if apply is not None:
+                fits = group_filter or (lambda m: self._family(m.shape) == family)
+                self._modify_group(apply, fits, merge_key)
+            self._sync_critique_widgets()
+            self.update()
+            return
         target = self._edit_target(family)
         if not self._is_selected(target):
             set_default()
@@ -2830,6 +3083,24 @@ class Overlay(QWidget):
         if target is not None and apply is not None:
             self._modify_target(target, apply, merge_key)
         self._sync_critique_widgets()
+        self.update()
+
+    def _modify_group(self, fn, fits=None, merge_key=None):
+        """Apply fn to copies of the selected members that fit, as one undo
+        step (merged while a field is scrubbed)."""
+        olds = [m for m in self.group if fits is None or fits(m)]
+        if not olds:
+            return
+        news = []
+        for m in olds:
+            new = m.copy()
+            fn(new)
+            news.append(new)
+        self.history.replace_many(olds, news, merge_key)
+        swap = {id(o): n for o, n in zip(olds, news)}
+        self.group = [swap.get(id(m), m) for m in self.group]
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
         self.update()
 
     def _modify_target(self, st, fn, merge_key=None):
@@ -3018,7 +3289,7 @@ class Overlay(QWidget):
         a dotted outline's dots are this wide. A callout's connectors follow
         it. An annotation made before outlines takes this convention when
         its width is set."""
-        if family not in self.outlines:
+        if family not in self.outlines and not self.group:
             return
         lo, hi = self.OUTLINE_RANGE
         px = round(max(lo, min(hi, float(px))), 2)
@@ -3027,12 +3298,15 @@ class Overlay(QWidget):
         def apply(st):
             st.size = size
             st.extra["outline"] = True
-        self._edit(family, lambda: self.outlines.__setitem__(family, px), apply, "outline")
+        self._edit(family, lambda: self.outlines.__setitem__(family, px), apply, "outline",
+                   group_filter=lambda m: m.shape in SHAPES or m.shape in CRITIQUE)
 
     def fill_state(self):
         """The fill the Fill panel and chip show: the rectangle or ellipse
         it edits (selected, or just made), otherwise the next one's."""
         t = self._edit_target("shape")
+        if self.group:
+            t = next((m for m in self.group if m.shape in brush.FILLABLE), None)
         if t is not None and t.shape in brush.FILLABLE:
             fill = t.extra.get("fill")
             return {"on": bool(fill), "color": fill or self.shape_fill["color"],
@@ -3056,12 +3330,20 @@ class Overlay(QWidget):
         def apply(s):
             if s.shape not in brush.FILLABLE:
                 return
+            # Each shape keeps what wasn't changed (a multi-selection's
+            # members their own colors when only the opacity moves).
+            own = {"on": bool(s.extra.get("fill")), "color": s.extra.get("fill") or new["color"],
+                   "opacity": float(s.extra.get("fill_opacity", new["opacity"])), "outline": brush.has_outline(s)}
+            own.update(values)
+            if not own["on"]:
+                own["outline"] = True
             for key in ("fill", "fill_opacity", "outline_on"):
                 s.extra.pop(key, None)
-            if new["on"]:
-                s.extra.update(fill=QColor(new["color"]).name(), fill_opacity=float(new["opacity"]),
-                               outline_on=bool(new["outline"]))
-        self._edit("shape", defaults, apply, "fill_opacity" if set(values) == {"opacity"} else None)
+            if own["on"]:
+                s.extra.update(fill=QColor(own["color"]).name(), fill_opacity=float(own["opacity"]),
+                               outline_on=bool(own["outline"]))
+        self._edit("shape", defaults, apply, "fill_opacity" if set(values) == {"opacity"} else None,
+                   group_filter=lambda m: m.shape in brush.FILLABLE)
         self._sync_fill()
 
     def _sync_fill(self):
@@ -3088,14 +3370,21 @@ class Overlay(QWidget):
         """Solid, dotted or dashed, for a family (the properties row's: the
         selection's or the active tool's), by the rule above."""
         family = family or self._context_family()
-        if style not in strokes.STYLES or family not in self.line_styles:
+        if style not in strokes.STYLES or (family not in self.line_styles and not self.group):
             return
         self._edit(family, lambda: self.line_styles.__setitem__(family, style),
-                   lambda s: s.extra.__setitem__("line", style))
+                   lambda s: s.extra.__setitem__("line", style),
+                   group_filter=lambda m: self._family(m.shape) in self.line_styles)
         self._sync_line_style()
 
     def _sync_line_style(self):
         if not hasattr(self, "line_style_btns"):
+            return
+        if self.group:
+            # Every member's style, or none checked when they differ.
+            styles = {brush.line_style(m) for m in self.group if self._family(m.shape) in self.line_styles}
+            for style, b in self.line_style_btns.items():
+                b.setChecked(styles == {style})
             return
         family = self._context_family()
         family = family if family in self.line_styles else "shape"
@@ -3106,6 +3395,18 @@ class Overlay(QWidget):
 
     def _sync_outline_field(self):
         field = getattr(self, "outline_field", None)
+        if field is not None and self.group:
+            widths = [round(brush.line_width(m) * self._view_scale(), 2) for m in self.group
+                      if m.shape in SHAPES or m.shape in CRITIQUE]
+            if widths:
+                field.caption = "Width" if all(m.shape in SHAPES for m in self.group) else "Outline"
+                field.mixed = len(set(widths)) > 1
+                field.setValue(widths[0], emit=False)
+                field.setEnabled(True)
+                field.update()
+            return
+        if field is not None:
+            field.mixed = False
         family = self._context_family()
         if field is None or family not in self.outlines:
             return
@@ -3198,7 +3499,7 @@ class Overlay(QWidget):
         hidden = self._hidden_stroke
         out = [st for st in self.history if st.shape == "spotlight" and st is not hidden
                and id(st) not in self._hidden_ids]
-        for extra in (self._floating, self.current):
+        for extra in (self._floating, self.current, *self._floating_group):
             if extra is not None and extra.shape == "spotlight" and len(extra.points) >= 2:
                 out.append(extra)
         return out
@@ -3224,6 +3525,9 @@ class Overlay(QWidget):
     def _active_size(self):
         if self.mode == "eraser":
             return self.eraser_size
+        if self.mode == "select" and self.group:
+            widths = [brush.line_width(m) for m in self.group if m.shape in SHAPES or m.shape in CRITIQUE]
+            return round(widths[0] * self._view_scale(), 2) if widths else self.brush_size
         if self._context_family() == "shape":
             return self.outline_for("shape")
         shape = self._selected_shape()
@@ -3241,6 +3545,8 @@ class Overlay(QWidget):
     def _active_opacity(self):
         if self.mode == "eraser":
             return self.eraser_opacity
+        if self.mode == "select" and self.group:
+            return self.group[0].opacity
         if self.mode == "select" and self.selection is not None:
             return self.selection.opacity
         return self.opacity
@@ -3251,13 +3557,25 @@ class Overlay(QWidget):
             widget.blockSignals(True)
             widget.setValue(percent)
             widget.blockSignals(False)
+        self.opacity_value_label.mixed = (self.mode == "select"
+                                          and len({round(m.opacity, 3) for m in self.group}) > 1)
+        self.opacity_value_label.update()
 
     def _sync_color_swatch(self):
+        if self.mode == "select" and self.group:
+            colors = list(dict.fromkeys(m.color.name() for m in self.group))
+            self.color_btn.setIcon(swatch_icon(colors[0], 16) if len(colors) == 1
+                                   else mixed_swatch_icon(colors[0], colors[1], 16))
+            return
         color = self.selection.color if (self.mode == "select" and self.selection is not None) else self.color
         self.color_btn.setIcon(swatch_icon(color, 16))
 
     def _set_size(self, value):
         value = round(max(C.MIN_SIZE, min(C.MAX_SIZE, float(value))), 2)
+        if self.mode == "select" and self.group:
+            if "outline" in self._props_for("select_group"):
+                self._set_outline(value, None)
+            return
         if self.mode != "eraser" and self._context_family() == "shape":
             # Shapes: their outline width, apart from the brush size.
             self._set_outline(value, "shape")
@@ -3293,6 +3611,10 @@ class Overlay(QWidget):
             self._text_edit.opacity = self.opacity
             self.setFocus()
             self.update()
+        elif self.group:
+            opacity = self.opacity
+            self._modify_group(lambda s: setattr(s, "opacity", opacity), merge_key="opacity")
+            self._sync_opacity_slider()
         elif self.selection is not None:
             opacity = self.opacity
             self._modify_selection(lambda s: setattr(s, "opacity", opacity), merge_key="opacity")
@@ -3324,6 +3646,9 @@ class Overlay(QWidget):
         if self._text_edit is not None:
             self._text_edit.color = QColor(self.color)
             self.setFocus()
+        elif self.group:
+            color = QColor(self.color)
+            self._modify_group(lambda s: setattr(s, "color", QColor(color)), merge_key="color")
         elif self.selection is not None:
             color = QColor(self.color)
             self._modify_selection(lambda s: setattr(s, "color", QColor(color)), merge_key="color")
@@ -3877,7 +4202,7 @@ class Overlay(QWidget):
         if self._text_edit is not None:
             self._text_key(event)
             return
-        if (self.selection is not None and self._drag is None and event.key() in
+        if (self.selected() and self._drag is None and event.key() in
                 (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down)):
             self._nudge(event.key(), bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             event.accept()
@@ -4079,7 +4404,7 @@ class Overlay(QWidget):
         if self._margin_drag is not None:
             self._margin_input("cancel", QPointF())
             return
-        if self._drag is not None:
+        if self._drag is not None or self._marquee is not None:
             self._cancel_manipulation()
             return
         if self.current is not None and self.current.shape is not None:
@@ -4088,7 +4413,7 @@ class Overlay(QWidget):
             self._shape_raw_end = None
             self.update()
             return
-        if self.selection is not None:
+        if self.selected():
             self._set_selection(None)
             return
         if self._selecting:
@@ -4101,6 +4426,11 @@ class Overlay(QWidget):
         self._drag = None
         self._sync_angle_field(self.selection)
         self._floating = None
+        self._floating_group = []
+        self._marquee = None
+        if self._hidden_ids:
+            self._hidden_ids = set()
+            self._rebuild_canvas()
         self._text_dragging = False
         if self._hidden_stroke is not None:
             self._hidden_stroke = None
@@ -4412,6 +4742,8 @@ class Overlay(QWidget):
         if self.selection is not None and not self.history.contains(self.selection):
             self.selection = None
             self._sync_text_bar()
+        if self.group and not all(self.history.contains(m) for m in self.group):
+            self._set_selected([m for m in self.group if self.history.contains(m)])
         self.undo_btn.setEnabled(len(self.history.undo_stack) > 0)
         self.redo_btn.setEnabled(len(self.history.redo_stack) > 0)
         strip = getattr(self, "history_strip", None)
@@ -4960,7 +5292,7 @@ class Overlay(QWidget):
         elif event_type == QEvent.Type.TabletMove:
             if self._tablet_contact and self.current is not None:
                 self._add_point(pos, pressure)
-            elif self._tablet_contact and (self._drag is not None or self._text_dragging):
+            elif self._tablet_contact and (self._drag is not None or self._text_dragging or self._marquee is not None):
                 self._annotation_move(pos)
             elif not self._tablet_contact and self.current is None:
                 self._move_cursor(pos)
@@ -5041,7 +5373,7 @@ class Overlay(QWidget):
                 self._pan_input("move", pos)
             elif self._margin_drag is not None:
                 self._margin_input("move", pos)
-            elif self._drag is not None or self._text_dragging:
+            elif self._drag is not None or self._text_dragging or self._marquee is not None:
                 self._annotation_move(self._to_doc(pos))
             elif event.buttons() & Qt.MouseButton.LeftButton and not self._point_over_ui(pos):
                 self._add_point(self._to_doc(pos), 0.65)
@@ -5416,6 +5748,8 @@ class Overlay(QWidget):
 
             if self._floating is not None and not self._peek:
                 self._paint_floating(painter, self._floating)
+            if self._floating_group:
+                self._paint_floating_group(painter)
             if self._text_edit is not None and not self._capturing and not self._peek:
                 self._paint_live_text(painter)
             if self.capture is not None and not self._capturing and not self.pass_through:
@@ -5425,8 +5759,13 @@ class Overlay(QWidget):
             if clipped:
                 painter.restore()
             if (self.selection is not None and self._text_edit is None and not self._capturing
-                    and not self.pass_through and not self._peek):
+                    and not self.pass_through and not self._peek and not self._floating_group):
                 self._paint_selection(painter)
+            if ((self.group or self._floating_group) and not self._capturing and not self.pass_through
+                    and not self._peek):
+                self._paint_group(painter)
+            if self._marquee is not None and not self._capturing:
+                self._paint_marquee(painter)
             if self._margin_handles_shown():
                 self._paint_margin_handles(painter)
             if self._adjust is not None and not self._capturing:

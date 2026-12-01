@@ -342,13 +342,18 @@ class SelectTests(SelectCase):
         self.click(x, r.center().y())
         self.assertEqual(ed.selected_text(), "alpha", "double-click selects a word")
 
-    def test_freehand_is_not_selectable(self):
+    def test_a_drawing_selects_and_moves_without_handles(self):
         o = self.o
         o._set_mode("brush")
         o._set_smoothing(0)
         self.draw_line((200, 700), (400, 700))
+        drawing = o.history.strokes[-1]
         o._set_mode("select")
         self.click(300, 700)
+        self.assertIs(o.selection, drawing)
+        self.assertEqual(sel_mod.handles(drawing), {}, "it moves; it doesn't resize or rotate")
+        self.assertEqual(o._props_context(), "select_freehand")
+        self.click(300, 760)                      # beside it: nothing
         self.assertIsNone(o.selection)
 
     def test_selection_never_in_export_or_screenshot(self):

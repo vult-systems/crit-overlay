@@ -1,8 +1,9 @@
 """Geometry for the Select tool: hit testing, handles, move, resize and
 rotate.
 
-Works on shape and text annotations (Strokes with .shape set). Freehand
-strokes aren't selectable. Everything is in stroke coordinates and returns
+Works on shape and text annotations (Strokes with .shape set) and on
+freehand drawings, which move but don't resize or rotate (no handles).
+Erasers aren't selectable. Everything is in stroke coordinates and returns
 new Strokes; committed strokes are never changed in place (see History).
 """
 
@@ -16,7 +17,19 @@ from . import brushes
 
 
 def selectable(stroke):
-    return stroke.shape is not None and not stroke.eraser
+    return not stroke.eraser and (stroke.shape is not None or bool(stroke.points))
+
+
+def freehand_rect(stroke):
+    """A drawing's box: its path, out by the brush's radius."""
+    xs = [p.x() for p, _ in stroke.points]
+    ys = [p.y() for p, _ in stroke.points]
+    r = freehand_radius(stroke)
+    return QRectF(min(xs) - r, min(ys) - r, max(xs) - min(xs) + 2 * r, max(ys) - min(ys) + 2 * r)
+
+
+def freehand_radius(stroke):
+    return max(0.5, stroke.size * getattr(stroke.brush, "scale", 1.0) / 2)
 
 
 def bounds(stroke):
@@ -25,6 +38,8 @@ def bounds(stroke):
 
 
 def local_bounds(stroke):
+    if stroke.shape is None:
+        return freehand_rect(stroke)
     if stroke.shape in ("line", "arrow", "rect", "ellipse"):
         return brush.shape_path(stroke).boundingRect()
     return brush.local_rect(stroke)
@@ -61,6 +76,16 @@ FILLED = ("marker", "spotlight", "callout")  # hit anywhere inside, not only on 
 
 
 def hit(stroke, pos, tolerance):
+    if stroke.shape is None:
+        # A drawing: near its path, within the brush's reach.
+        path = QPainterPath(stroke.points[0][0])
+        for p, _ in stroke.points[1:]:
+            path.lineTo(p)
+        if len(stroke.points) == 1:
+            path.lineTo(stroke.points[0][0] + QPointF(0.01, 0))
+        stroker = QPainterPathStroker()
+        stroker.setWidth(2 * (freehand_radius(stroke) + tolerance))
+        return stroker.createStroke(path).contains(QPointF(pos))
     pos = to_local(stroke, pos)
     if stroke.shape == "callout":
         return callout_part_at(stroke, pos, tolerance) is not None
@@ -142,6 +167,8 @@ def handles(stroke, rotate_distance=None):
     rotate_distance, rotatable annotations also get "rotate", that far
     above the middle of the top edge, in the annotation's own up
     direction."""
+    if stroke.shape is None:
+        return {}   # a drawing moves; it doesn't resize or rotate
     if stroke.shape in ("line", "arrow"):
         return {"p0": stroke.points[0][0], "p1": stroke.points[-1][0]}
     if stroke.shape == "callout":

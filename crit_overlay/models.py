@@ -165,6 +165,28 @@ class History:
             self.undo_stack.append(entry)
         self.redo_stack.clear()
 
+    def replace_many(self, olds, news, merge_key=None):
+        """Swap each committed stroke in `olds` for its counterpart in `news`,
+        every one in its own stacking position, as one undo step (merged
+        like change(): a multi-selection edit scrubbed, or moved)."""
+        if len(olds) == 1:
+            self.replace(olds[0], news[0], merge_key)
+            return
+        last = self.undo_stack[-1] if self.undo_stack else None
+        if (merge_key is not None and last is not None and last.merge_key == merge_key
+                and len(last.added) == len(olds) and all(a is o for a, o in zip(last.added, olds))):
+            for old, new in zip(olds, news):
+                self.strokes[self._index(old)] = new
+            last.added = list(news)
+            return
+        positions = [self._index(s) for s in olds]
+        order = sorted(range(len(olds)), key=lambda i: positions[i])
+        entry = _Change([(positions[i], olds[i]) for i in order], [news[i] for i in order], merge_key,
+                        positions=[positions[i] for i in order])
+        self._apply(entry)
+        self.undo_stack.append(entry)
+        self.redo_stack.clear()
+
     def undo(self):
         """Undo the last step; returns it (truthy), or None."""
         if not self.undo_stack:
