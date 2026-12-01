@@ -127,6 +127,47 @@ class InstrumentTests(CaptureCase):
         self.assertEqual(on_colors, {theme.P.active_ink.lower()})
         self.assertIsNotNone(glyphs.rows("clear"), "toolbar names map to the family")
 
+    def test_glyphs_are_dots_from_150_percent_at_every_icon_size(self):
+        # A 20 px picker icon at 1.5x is 30 device px (cells under 3 px): it
+        # must still be dotted like the 22 px toolbar icons, not solid.
+        def gaps(img):
+            # transparent pixels between two inked ones along the rect's top row
+            y = round(img.height() * 1.5 / 11)
+            alpha = [img.pixelColor(x, y).alpha() for x in range(img.width())]
+            inked = [i for i, a in enumerate(alpha) if a > 128]
+            # pixels thinned between dots (at 33 px a gap is under a pixel wide)
+            return sum(1 for i in range(inked[0], inked[-1]) if alpha[i] < 200) if inked else 0
+        for size in (16, 18, 20, 22):
+            solid = glyphs.render(glyphs.rows("rect"), size, size, "#000000", 1.0)
+            self.assertEqual(gaps(solid), 0, f"{size} px at 1x: whole cells")
+            dotted = glyphs.render(glyphs.rows("rect"), round(size * 1.5), round(size * 1.5), "#000000", 1.5)
+            self.assertGreaterEqual(gaps(dotted), 3, f"{size} px at 1.5x: dots")
+        for name in ("close_capture", "fit", "actual", "folder", "pass_through", "hide_ui", "settings", "exit",
+                     "hide", "compare", "mirror_h", "mirror_v", "rotate"):
+            rows = glyphs.rows(name)
+            self.assertTrue(rows and len(rows) == 11 and all(len(r) == 11 for r in rows), name)
+
+    def test_margin_chip_tile_sits_under_its_icon(self):
+        o = self.o
+        self.capture(QRect(300, 300, 600, 400))
+        chip = o.canvas_strip.toggle
+        chip.blockSignals(True)
+        chip.setChecked(False)   # the icon in ink (on, it takes the active ink)
+        chip.blockSignals(False)
+        for compact in (False, True):
+            chip.set_compact(compact)
+            chip.ensurePolished()
+            chip.resize(chip.sizeHint())
+            r = chip.icon_rect()
+            s = chip.iconSize()
+            img = chip.grab().toImage()
+            k = img.devicePixelRatio()   # the grab is in device px
+            ink = [x / k for x in range(round((r.right() + 2) * k)) for y in range(img.height())
+                   if img.pixelColor(x, y).name() == theme.P.ink.lower()]
+            self.assertTrue(ink)
+            self.assertLessEqual(abs(min(ink) - r.left()), 1.5, f"compact={compact}: icon where the tile goes")
+            self.assertLessEqual(max(ink) - r.left(), s.width())
+
     def test_margin_presets_and_diagram_drag(self):
         o = self.o
         self.capture(QRect(300, 300, 600, 400))

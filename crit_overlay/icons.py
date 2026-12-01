@@ -436,25 +436,26 @@ class _GlyphEngine(QIconEngine):
             return theme.color(self._active)
         return theme.color(self._color) or theme.P.ink
 
-    def _image(self, w, h, mode, state):
+    def _image(self, w, h, mode, state, dpr):
         color = self._color_for(mode, state)
-        key = (id(self._glyph), w, h, color)
+        dots = glyphs.dotted(dpr)
+        key = (id(self._glyph), w, h, color, dots)
         img = self._cache.get(key)
         if img is None:
             if len(self._cache) > 2000:
                 self._cache.clear()
-            img = self._cache[key] = glyphs.render(self._glyph, w, h, color)
+            img = self._cache[key] = glyphs.render(self._glyph, w, h, color, dpr)
         return img
 
     def paint(self, painter, rect, mode, state):
         dev = painter.device()
         dpr = dev.devicePixelRatioF() if dev is not None else 1.0
-        img = self._image(round(rect.width() * dpr), round(rect.height() * dpr), mode, state)
+        img = self._image(round(rect.width() * dpr), round(rect.height() * dpr), mode, state, dpr)
         painter.drawImage(QRectF(rect), img)
 
     def scaledPixmap(self, size, mode, state, scale):
         w, h = round(size.width() * scale), round(size.height() * scale)
-        pm = QPixmap.fromImage(self._image(w, h, mode, state))
+        pm = QPixmap.fromImage(self._image(w, h, mode, state, scale))
         pm.setDevicePixelRatio(scale)
         return pm
 

@@ -558,8 +558,9 @@ class MenuRow(QPushButton):
 
 
 class ToolbarGrip(QWidget):
-    """The toolbar's drag handle, a hatched tab centered on its top edge:
-    drag to move the toolbar, double-click to put it back."""
+    """The toolbar's drag handle: a standalone capsule with its own hairline,
+    straddling the toolbar's top edge (D's handle), a row of capsule marks
+    inside. Drag to move the toolbar, double-click to put it back."""
 
     def __init__(self, parent, on_move, on_release, on_reset):
         super().__init__(parent)
@@ -570,16 +571,27 @@ class ToolbarGrip(QWidget):
         self.setCursor(Qt.CursorShape.SizeAllCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 
+    # The capsule: 12 px tall, fully rounded, its top 9 px above the
+    # toolbar's edge (the widget's top is 11 px above it; see _place_grip).
+    CAPSULE_TOP, CAPSULE_H = 2.0, 12.0
+
+    def capsule_rect(self):
+        return QRectF(0.5, self.CAPSULE_TOP + 0.5, self.width() - 1, self.CAPSULE_H - 1)
+
     def paintEvent(self, e):
-        # A row of capsules, darker while hovered or dragged.
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = self.capsule_rect()
+        p.setPen(QPen(QColor(theme.P.border_strong if (self._hover or self._grab) else theme.P.border), 1))
+        p.setBrush(QColor(theme.P.surface))
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        # Seven capsule marks, darker while hovered or dragged.
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(theme.P.ink_muted if (self._hover or self._grab) else theme.P.ink_subtle))
         n, w, gap = 7, 3.0, 4.0
         x = (self.width() - (n * w + (n - 1) * gap)) / 2
         for i in range(n):
-            p.drawRoundedRect(QRectF(x + i * (w + gap), 3, w, 6.5), 1.5, 1.5)
+            p.drawRoundedRect(QRectF(x + i * (w + gap), self.CAPSULE_TOP + 3, w, 6), 1.5, 1.5)
         p.end()
 
     def enterEvent(self, e):
@@ -647,8 +659,10 @@ class ChromeFrame(QFrame):
         return QRectF(body.center().x() - w / 2, body.top() - h, w, h)
 
     def paintEvent(self, e):
+        # The body only: the drag handle is a standalone capsule
+        # (ToolbarGrip) over the top edge, not a tab merged into the outline.
         p = QPainter(self)
-        theme.paint_chrome(p, self.body_rect(), self.tab_rect())
+        theme.paint_chrome(p, self.body_rect())
         p.end()
 
     def _outside(self, pos):
@@ -864,12 +878,26 @@ class ChipButton(QToolButton):
         chips) rather than an amber chip."""
         return self.objectName() == "HudChip" and self.on_style == "tile"
 
+    # Where QToolButton puts the icon (the HUD chip's style sheet): border 1
+    # + padding 6 on the left, the caret's room on the right. Beside a
+    # caption the icon is centered in a box 4 px wider than itself; alone,
+    # it is centered in the label area.
+    _LEFT = 7
+
+    def icon_rect(self):
+        s = self.iconSize()
+        right = self.width() - 1 - (self.CARET + 4)
+        if self.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly:
+            x = self._LEFT + (right - self._LEFT - s.width()) // 2
+        else:
+            x = self._LEFT + 2
+        return QRectF(x, (self.height() - s.height()) // 2, s.width(), s.height())
+
     def paintEvent(self, e):
         if self.isChecked() and self._tile() and not self.icon().isNull():
             p = QPainter(self)
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            s = self.iconSize()
-            r = QRectF(7, (self.height() - s.height()) / 2, s.width(), s.height()).adjusted(-3, -3, 3, 3)
+            r = self.icon_rect().adjusted(-3, -3, 3, 3)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(theme.P.active))
             p.drawRoundedRect(r, 4, 4)
