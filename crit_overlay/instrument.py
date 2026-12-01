@@ -623,7 +623,7 @@ class GuidePreview(QWidget):
         p.fillRect(r, QColor(P.surface_alt))
         halftone(p, r, self._o, 3.4, P.ink_subtle)
         if g.kinds:
-            pen = g.pen(max(1.0, g.thickness), True)
+            pen = g.pen(max(0.5, g.thickness), True)
             if not g.visible:
                 pen.setStyle(Qt.PenStyle.DotLine)
             p.setPen(pen)
@@ -718,8 +718,8 @@ class ModeThumb(_Checkable):
 
 def outline_pen(color, outline_px, style):
     """A critique frame's stroke in an illustration: the outline width
-    (on-screen px) drawn to scale with the diagram (1.6 px at the default
-    2.5), in the chosen line style."""
+    (on-screen px) drawn to scale with the diagram (1.3 px at the default
+    1.5), in the chosen line style (dots as wide as the line)."""
     pen = QPen(QColor(color), max(0.8, min(3.4, 0.85 + 0.3 * outline_px)))
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     return strokes.apply(pen, style)
@@ -735,9 +735,11 @@ class CritiqueDiagram(QWidget):
     - Spotlight: a dot field whose dot size is the dim strength, the spot
       left clear in the chosen shape, its edge outline when on, a leader
       with the dim.
-    - Numbered marker: the numbers placed so far and the next one waiting
-      (dotted), in the chosen style and number color, from the live
-      numbering (undo, redo and a chosen start included), and NEXT."""
+    - Numbered marker: the numbers placed so far, in the chosen shape,
+      appearance (dotted or solid outline, filled), outline width and
+      number color, and the next one waiting (a faint ring of dots), from
+      the live numbering (undo, redo and a chosen start included), and
+      NEXT."""
 
     HEIGHTS = {"callout": 72, "spotlight": 66, "marker": 36}
 
@@ -788,7 +790,7 @@ class CritiqueDiagram(QWidget):
         src_r = big_r / (mag * 1.5)
         s = QPointF(r.left() + 18, r.bottom() - 16)
         b = QPointF(r.center().x() + 18, r.top() + big_r + 8)
-        outline = o.critique_outline_for("callout")
+        outline = o.outline_for("callout")
         if st["callout_lines"]:
             pen = QPen(QColor(P.ink_subtle), 1.0, Qt.PenStyle.DashLine)
             if style != "solid":
@@ -834,7 +836,7 @@ class CritiqueDiagram(QWidget):
             y += step
         p.restore()
         if st["spot_edge"]:
-            p.setPen(outline_pen(o.color, o.critique_outline_for("spotlight"), "solid"))
+            p.setPen(outline_pen(o.color, o.outline_for("spotlight"), st["spot_line"]))
         else:
             p.setPen(QPen(QColor(P.ink_subtle), 1.0, Qt.PenStyle.DotLine))
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -850,7 +852,10 @@ class CritiqueDiagram(QWidget):
         nxt = max(1, int(o.marker_next))
         shown = list(range(max(1, nxt - 3), nxt))
         fill = QColor(o.color)
-        ink = QColor("#1f1e1c" if fill.lightnessF() > 0.55 else "#ffffff")
+        look = st["marker_look"]
+        # Auto: contrasting on a filled marker, the marker's color on an
+        # outlined one (brush.marker_text_color).
+        ink = QColor("#1f1e1c" if fill.lightnessF() > 0.55 else "#ffffff") if look == "filled" else QColor(fill)
         if st["marker_text"] == "light":
             ink = QColor("#ffffff")
         elif st["marker_text"] == "dark":
@@ -861,7 +866,7 @@ class CritiqueDiagram(QWidget):
             box = self._ring(c, 12)
             waiting = n == nxt
             if waiting:
-                # D's waiting marker: a ring of dots.
+                # D's waiting marker: a faint ring of dots.
                 path = self._shape(box, kind)
                 length = path.length()
                 count = max(8, int(length / 4.5))
@@ -869,10 +874,16 @@ class CritiqueDiagram(QWidget):
                 p.setBrush(QColor(P.ink_subtle))
                 for k in range(count):
                     p.drawEllipse(path.pointAtPercent(k / count), 1.0, 1.0)
-            else:
+            elif look == "filled":
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(fill)
                 p.drawPath(self._shape(box, kind))
+            else:
+                pen = outline_pen(fill, st["marker_outline"], look)
+                inset = pen.widthF() / 2
+                p.setPen(pen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(self._shape(box.adjusted(inset, inset, -inset, -inset), kind))
             p.setFont(mono(11 if n < 100 else 9, QFont.Weight.Bold, 0))
             p.setPen(QColor(P.ink_subtle) if waiting else ink)
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, str(n))

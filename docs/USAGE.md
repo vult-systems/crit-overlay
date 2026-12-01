@@ -96,6 +96,16 @@ image analysis.
   angle) to rotate, and change its color, size or font from the properties
   row. Text side handles set a wrap width. Edits keep the stacking order and
   anything erased across them.
+- **Geometry is dotted by default:** rectangles, ellipses, lines, arrows,
+  callouts, spotlight edges, markers and composition guides start as 1.5 px
+  dots. Solid and Dashed are in the properties row (shapes) or the critique
+  panel. **Width** sets a shape's line width, apart from the brush size; a
+  dotted line's dots are exactly that wide, on screen and in the export.
+- **One editing rule** for shapes and critique tools: with nothing to edit,
+  a setting (line style, width, a tool's options) applies to the next
+  annotation. Right after you draw one, while its tool is still active, it
+  changes that annotation and the next ones. With an annotation selected,
+  it changes only that one. Every edit is one undo step.
 - **Fonts:** IBM Plex Sans (default), IBM Plex Mono, Barlow Condensed,
   Kalam, Architects Daughter and Permanent Marker, with their real weights.
 - Freehand strokes can't be selected; erase or undo them instead. One
@@ -103,24 +113,30 @@ image analysis.
 
 ## Critique tools
 
-Press **K** or use the critique button on the toolbar. Every critique
-setting is in the **critique panel**: click the critique button again, or
-the critique chip at the start of the properties row. It shows the three
-tools, a diagram of what the current one will do, and its settings. With a
-marker, spotlight or callout selected, the panel shows and edits that one.
-The properties row keeps only the chip, opacity (markers), rotation
-(a selected spotlight) and color.
+Press **K** (it cycles the three) or use the critique button on the
+toolbar. The properties row shows all three tools: Detail callout,
+Spotlight and Numbered marker. Picking one opens its **critique panel**,
+with a diagram of what it will do and every setting; click the active tool
+again to close or reopen the panel. Starting an annotation closes the panel
+and keeps the tool. With a marker, spotlight or callout selected, the panel
+shows and edits that one.
+
+The row also has quick controls for the current tool, sharing one state
+with the panel: Zoom, Outline and Color for callouts; Dim, Outline and Color
+for spotlights; Size, Next, Opacity and Color for markers.
 
 - **Numbered markers** count up as you place them. Shift+N restarts at 1.
-  Markers work anywhere.
+  Markers work anywhere. They come as a dotted outline (the default), a
+  solid outline or filled, in circles or squares. Auto numbers contrast
+  with a filled marker and take an outlined marker's color.
 - **Spotlights** dim everything outside the shapes you draw. *Single* keeps
   one spotlight; *Multiple* lets several share one dim. They can be moved,
   resized and rotated with Select.
 - **Detail callouts** magnify part of the image in a separate view, with
   independent Zoom and Size. Drag the source or the view to place them.
-- **Outline** sets the stroke width of callout rings and spotlight edges,
-  apart from their size. Like every panel setting, it changes the selected
-  or just-made one and the next ones.
+- **Outline** sets the line width of callout rings and connectors,
+  spotlight edges and outlined markers, apart from their size. Each tool
+  keeps its own, and its own line style.
 - All three export at full resolution. Spotlights and callouts need a
   capture.
 

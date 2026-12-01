@@ -431,6 +431,11 @@ def toolbar_style(p=None):
         background: {p.surface_inset}; color: {p.ink}; border: 1px solid {p.border_strong};
     }}
     QFrame#Toolbar QWidget#Props QToolButton:checked:hover {{ background: {p.surface_alt}; }}
+    /* The critique tools in the properties row are tools: active in Sage. */
+    QFrame#Toolbar QWidget#Props QToolButton#PropsTool:checked {{
+        background: {p.active}; color: {p.active_ink}; border: none;
+    }}
+    QFrame#Toolbar QWidget#Props QToolButton#PropsTool:checked:hover {{ background: {p.active_hover}; }}
     QToolButton#Swatch {{ padding: 3px; }}
     QToolButton#Tile {{ padding: 6px; border-radius: {M.radius_control + 2}px; }}
     QToolButton#Link {{ color: {p.ink_muted}; padding: 3px 6px; }}

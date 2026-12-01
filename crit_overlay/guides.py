@@ -34,7 +34,7 @@ class GuideSettings:
         self.visible = True         # G hides and shows them all
         self.color = DEFAULT_COLOR
         self.opacity = 0.8
-        self.thickness = 1.0        # screen px (image px in an export)
+        self.thickness = strokes.DEFAULT_WIDTH   # screen px (image px in an export); a dot's diameter
         self.divisions = 4          # grid cells per side
         self.spiral_turn = 0        # 0-3: which corner the spiral winds into
         self.include_in_export = True  # applies only while a guide is shown

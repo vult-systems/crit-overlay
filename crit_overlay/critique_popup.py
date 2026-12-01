@@ -1,35 +1,40 @@
-"""The critique panel, D's critique panels made one, and the critique
-tools' only settings surface: opened by clicking the critique tool again or
-the properties row's critique chip (as the brush tool and chip open Brush
-options). With a critique annotation selected it shows and edits that one.
+"""The critique panel, D's critique panels made one: every setting of the
+current critique tool. The properties row picks the tool (its three tool
+buttons: picking one opens this panel, the active one again opens or
+closes it) and carries quick controls for the most used settings; the
+toolbar's grouped critique tool opens it too. With a critique annotation
+selected it shows and edits that one.
 
     [icon] Detail callout ··························· 001.4
-    [ (o) ][ (+) ][ (1) ]                    the three critique tools
     (illustration of what the tool will do, from its settings)
     the tool's settings, in D's order and rhythm
 
 - Detail callout: Ellipse / Rect, Zoom, the view's Size (a callout that
   exists: selected or just made), Connector lines; the outline's line style
   and width.
-- Spotlight: Ellipse / Rect, Dim, the edge outline and its width, Single /
-  Multiple.
-- Numbered marker: Circle / Square, Size, number color, Next, Restart.
+- Spotlight: Ellipse / Rect, Dim, the edge outline, its line style and
+  width, Single / Multiple.
+- Numbered marker: Circle / Square, Dotted / Solid / Filled, Size, the
+  outline's width, number color, Next, Restart.
 
 The outline width is the frame's stroke only, apart from the annotation's
-size (a callout's view, a marker's size). Every control calls the overlay's
-own setters, the same ones as the toolbar's properties row, so both show
-one state and edits to a selected or just-made annotation stay single undo
-steps.
+size (a callout's view, a marker's size); it is what is drawn, so a
+dotted outline's dots are that wide. Every control calls the overlay's own
+setters, the same ones as the properties row's quick controls, so both
+show one state and edits to a selected or just-made annotation stay single
+undo steps.
 """
 
-from PySide6.QtCore import QSize, Qt
+import time
+
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget
 
+from . import brush
 from . import icons
 from . import strokes
 from . import theme
 from .instrument import CritiqueDiagram
-from .models import CRITIQUE
 from .ui_widgets import HatchRule, MenuRow, PanelFrame, PanelHeader, ScrubField, percent_field, place_popup, px_field
 
 CRITIQUE_NAMES = {"callout": "Detail callout", "spotlight": "Spotlight", "marker": "Numbered marker"}
@@ -39,9 +44,11 @@ CRITIQUE_LABELS = {
     "spotlight": "Spotlight: drag a region; the rest of the image dims",
     "marker": "Numbered marker: click to place the next number",
 }
+MARKER_LOOK_LABELS = {"dotted": "Dotted", "solid": "Solid", "filled": "Filled"}
 PANEL_WIDTH = 236           # the body inside D's 16 px edge
 CAPTION_WIDTH = 68          # every track's rail starts here
 VALUE_WIDTH = 44            # and its readout ends here
+OUTLINE_RANGE = (0.5, 48)   # outline widths, on-screen px
 
 
 def _style():
@@ -110,22 +117,60 @@ def _page(parent):
     return page, v
 
 
-def outline_field(parent, tip):
-    """The outline width (on-screen px, half-pixel steps)."""
-    def parse(text):
-        try:
-            return float(text.lower().replace("px", "").strip())
-        except ValueError:
-            return None
-    return _track(ScrubField("Outline", 1, 24, lambda v: int(round(v * 10)), lambda pos: pos / 10.0,
-                             lambda v: f"{v:g}px", parse, lambda v, st: round(v * 2 + st) / 2, tip, parent,
-                             positions=240, width=PANEL_WIDTH, track=True))
+def _parse_px(text):
+    try:
+        return float(text.lower().replace("px", "").strip())
+    except ValueError:
+        return None
+
+
+def _parse_zoom(text):
+    t = text.lower().replace("x", "").strip()
+    try:
+        return int(round(float(t) * 100))
+    except ValueError:
+        return None
+
+
+# The controls the panel and the properties row's quick controls share.
+
+def outline_field(parent, tip, caption="Outline", width=PANEL_WIDTH):
+    """An outline width (on-screen px, half-pixel steps)."""
+    lo, hi = OUTLINE_RANGE
+    return ScrubField(caption, lo, hi, lambda v: int(round(v * 10)), lambda pos: pos / 10.0,
+                      lambda v: f"{v:g}px", _parse_px, lambda v, st: max(lo, round(v * 2 + st) / 2), tip, parent,
+                      positions=int(hi * 10), width=width, track=True)
+
+
+def zoom_field(parent, width=PANEL_WIDTH):
+    """A callout's magnification, in hundredths."""
+    return ScrubField("Zoom", 100, 1200, lambda val: int(round(val)), lambda pos: int(pos),
+                      lambda val: f"{val / 100:.1f}x", _parse_zoom, lambda val, st: int(round(val)) + st * 25,
+                      "Magnification: drag, scroll or click to type. Keeps the view's size", parent, width=width,
+                      track=True)
+
+
+def next_field(parent, width=PANEL_WIDTH):
+    """The number the next marker gets (a selected marker's own number)."""
+    return ScrubField("Next", 1, 999, lambda val: int(round(val)), lambda pos: int(pos), lambda val: f"{int(val):02d}",
+                      lambda t: int(t) if t.strip().isdigit() else None, lambda val, st: int(round(val)) + st,
+                      "The number the next marker gets", parent, width=width, track=True)
+
+
+def dim_field(parent, width=PANEL_WIDTH):
+    return percent_field("Dim", 10, 95, "How much the rest of the image dims (all spotlights)", parent,
+                         width=width, track=True)
+
+
+def marker_size_field(parent, width=PANEL_WIDTH):
+    return px_field("Size", 12, 120, "Marker size on screen", parent, width=width, track=True)
 
 
 class CritiquePopup(PanelFrame):
     def __init__(self, overlay):
         super().__init__()
         o = self._overlay = overlay
+        self._hidden_at = 0.0
         theme.style(self, theme.toolbar_style, theme.field_style, theme.menu_style, _style)
         v = QVBoxLayout(self)
         v.setContentsMargins(16, 14, 16, 16)
@@ -135,26 +180,6 @@ class CritiquePopup(PanelFrame):
         self.name = self.header.title
         v.addWidget(self.header)
         v.addSpacing(4)
-
-        # The three tools as their glyphs (the header names the current
-        # one), as the brush panel leads with its brushes.
-        tools = QHBoxLayout()
-        tools.setSpacing(3)
-        self.buttons = {}
-        for tool in CRITIQUE:
-            b = QToolButton(self)
-            b.setObjectName("Seg")
-            b.setIcon(icons.build_icon(tool, active_color="active_ink"))
-            b.setIconSize(QSize(18, 18))
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            b.setToolTip(f"{CRITIQUE_LABELS[tool]} (K cycles)")
-            b.setAccessibleName(SHORT_NAMES[tool])
-            b.clicked.connect(lambda checked=False, t=tool: self._pick(t))
-            tools.addWidget(b)
-            self.buttons[tool] = b
-        v.addLayout(tools)
 
         self.diagram = CritiqueDiagram(self, overlay)
         v.addWidget(self.diagram)
@@ -167,11 +192,7 @@ class CritiquePopup(PanelFrame):
         row, self.callout_shape = _seg(page, (("ellipse", "Ellipse"), ("rect", "Rect")),
                                        lambda s: self._do(o._set_callout, shape=s))
         pv.addLayout(row)
-        self.callout_zoom = _track(ScrubField(
-            "Zoom", 100, 1200, lambda val: int(round(val)), lambda pos: int(pos), lambda val: f"{val / 100:.1f}x",
-            self._parse_zoom, lambda val, st: int(round(val)) + st * 25,
-            "Magnification: drag, scroll or click to type. Keeps the view's size", page, width=PANEL_WIDTH,
-            track=True))
+        self.callout_zoom = _track(zoom_field(page))
         self.callout_zoom.valueChanged.connect(lambda val: self._do(o._set_callout, mag=val / 100.0))
         pv.addWidget(self.callout_zoom)
         self.callout_size = _track(px_field("View", 24, 900, "The view's size (longer side). Keeps the zoom. For "
@@ -184,10 +205,12 @@ class CritiquePopup(PanelFrame):
         pv.addWidget(self.callout_lines)
         pv.addWidget(HatchRule(page))
         row, self.callout_style = _seg(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
-                                       lambda st: self._do(o._set_line_style, st), "Outline and connector lines")
+                                       lambda st: self._do(o._set_line_style, st, "callout"),
+                                       "Outline and connector lines")
         pv.addLayout(_labelled(page, "LINE", row))
-        self.callout_outline = outline_field(page, "Outline width of the region and its view (not the view's size)")
-        self.callout_outline.valueChanged.connect(lambda val: self._do(o._set_critique_outline, val, "callout"))
+        self.callout_outline = _track(outline_field(page, "Outline width of the region, its view and the "
+                                                    "connectors (not the view's size)"))
+        self.callout_outline.valueChanged.connect(lambda val: self._do(o._set_outline, val, "callout"))
         pv.addWidget(self.callout_outline)
         self._add("callout", page)
 
@@ -196,15 +219,17 @@ class CritiquePopup(PanelFrame):
         row, self.spot_shape = _seg(page, (("ellipse", "Ellipse"), ("rect", "Rect")),
                                     lambda s: self._do(o._set_spot, shape=s))
         pv.addLayout(row)
-        self.spot_dim = _track(percent_field("Dim", 10, 95, "How much the rest of the image dims (all spotlights)",
-                                             page, width=PANEL_WIDTH, track=True))
+        self.spot_dim = _track(dim_field(page))
         self.spot_dim.valueChanged.connect(lambda val: self._do(o._set_spot, dim=val / 100.0))
         pv.addWidget(self.spot_dim)
         self.spot_edge = _toggle(page, "Edge outline", "Outline the spotlight in the current color",
                                  lambda: self._do(o._set_spot, edge=not o.critique_state()["spot_edge"]))
         pv.addWidget(self.spot_edge)
-        self.spot_outline = outline_field(page, "Width of the spotlight's edge outline")
-        self.spot_outline.valueChanged.connect(lambda val: self._do(o._set_critique_outline, val, "spotlight"))
+        row, self.spot_style = _seg(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
+                                    lambda st: self._do(o._set_line_style, st, "spotlight"), "The edge outline's line")
+        pv.addLayout(_labelled(page, "LINE", row))
+        self.spot_outline = _track(outline_field(page, "Width of the spotlight's edge outline"))
+        self.spot_outline.valueChanged.connect(lambda val: self._do(o._set_outline, val, "spotlight"))
         pv.addWidget(self.spot_outline)
         row, self.spot_multi = _seg(page, ((False, "Single"), (True, "Multiple")),
                                     lambda m: self._do(o._set_spot, multi=m),
@@ -217,17 +242,22 @@ class CritiquePopup(PanelFrame):
         row, self.marker_style = _seg(page, (("circle", "Circle"), ("square", "Square")),
                                       lambda s: self._do(o._set_marker_style, s))
         pv.addLayout(row)
-        self.marker_size = _track(px_field("Size", 12, 120, "Marker size on screen", page, width=PANEL_WIDTH,
-                                           track=True))
+        row, self.marker_look = _seg(page, [(k, MARKER_LOOK_LABELS[k]) for k in brush.MARKER_LOOKS],
+                                     lambda k: self._do(o._set_marker_look, k),
+                                     "Dotted or solid outline, or filled")
+        pv.addLayout(row)
+        self.marker_size = _track(marker_size_field(page))
         self.marker_size.valueChanged.connect(lambda val: self._do(o._set_marker_size, val))
         pv.addWidget(self.marker_size)
+        self.marker_outline = _track(outline_field(page, "Width of an outlined marker's line (not its size)"))
+        self.marker_outline.valueChanged.connect(lambda val: self._do(o._set_outline, val, "marker"))
+        pv.addWidget(self.marker_outline)
         row, self.marker_text = _seg(page, (("auto", "Auto"), ("light", "Light"), ("dark", "Dark")),
-                                     self._set_marker_text, "Number color")
+                                     lambda m: self._do(o._set_marker_text, m),
+                                     "Number color. Auto: contrasting on a filled marker, the marker's color "
+                                     "on an outlined one")
         pv.addLayout(row)
-        self.marker_next = _track(ScrubField(
-            "Next", 1, 999, lambda val: int(round(val)), lambda pos: int(pos), lambda val: f"{int(val):02d}",
-            lambda t: int(t) if t.strip().isdigit() else None, lambda val, st: int(round(val)) + st,
-            "The number the next marker gets", page, width=PANEL_WIDTH, track=True))
+        self.marker_next = _track(next_field(page))
         self.marker_next.valueChanged.connect(lambda val: self._do(o._set_marker_next, val))
         pv.addWidget(self.marker_next)
         self.restart = MenuRow(page, None, "Restart at 1", "Shift+N")
@@ -241,38 +271,26 @@ class CritiquePopup(PanelFrame):
         self.pages[tool] = page
         self.stack.addWidget(page)
 
-    @staticmethod
-    def _parse_zoom(text):
-        t = text.lower().replace("x", "").strip()
-        try:
-            return int(round(float(t) * 100))
-        except ValueError:
-            return None
-
     def _do(self, fn, *args, **kw):
         fn(*args, **kw)
-        self.sync()
-
-    def _set_marker_text(self, target):
-        o = self._overlay
-        for _ in range(3):
-            if o.critique_state()["marker_text"] == target:
-                break
-            o._cycle_marker_text()
-        self.sync()
-
-    def _pick(self, tool):
-        self._overlay._set_mode(tool)
         self.sync()
 
     def tool(self):
         return self.diagram.tool()
 
+    def hideEvent(self, e):
+        self._hidden_at = time.monotonic()
+        super().hideEvent(e)
+
+    def just_closed(self, within=0.35):
+        """Closed a moment ago: a click on the toolbar outside the panel
+        closes it (it loses activation) just before the click lands, so a
+        toggle button reads this as open."""
+        return time.monotonic() - self._hidden_at < within
+
     def sync(self):
         o = self._overlay
         tool = self.tool()
-        for t, btn in self.buttons.items():
-            btn.setChecked(t == tool)
         self.name.setText(CRITIQUE_NAMES[tool])
         self.header.set_icon(icons.build_icon(tool, size=theme.M.icon_small))
         self.stack.setCurrentWidget(self.pages[tool])
@@ -290,14 +308,20 @@ class CritiquePopup(PanelFrame):
             self.callout_size.setValue(st["callout_view"], emit=False)
         self.callout_lines.set_indicator("check", bool(st["callout_lines"]))
         check(self.callout_style, st["line_style"])
-        self.callout_outline.setValue(o.critique_outline_for("callout"), emit=False)
+        self.callout_outline.setValue(o.outline_for("callout"), emit=False)
         check(self.spot_shape, st["spot_shape"])
         self.spot_dim.setValue(round(o.spot_dim * 100), emit=False)
         self.spot_edge.set_indicator("check", bool(st["spot_edge"]))
-        self.spot_outline.setValue(o.critique_outline_for("spotlight"), emit=False)
+        check(self.spot_style, st["spot_line"])
+        self.spot_outline.setValue(o.outline_for("spotlight"), emit=False)
+        for b in self.spot_style.values():
+            b.setEnabled(bool(st["spot_edge"]))
         self.spot_outline.setEnabled(bool(st["spot_edge"]))
         check(self.spot_multi, o.spot_multi)
+        check(self.marker_look, st["marker_look"])
         check(self.marker_style, st["marker_style"])
+        self.marker_outline.setValue(st["marker_outline"], emit=False)
+        self.marker_outline.setEnabled(st["marker_look"] != "filled")
         # A selected marker's own number; otherwise the next one's.
         self.marker_next.caption = "No." if st["marker_selected"] else "Next"
         self.marker_next.setValue(st["marker_number"], emit=False)

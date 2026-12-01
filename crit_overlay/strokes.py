@@ -12,6 +12,12 @@ line starts on a dot.
 - dotted: zero-length dashes with round caps, which Qt draws as round
   dots one pen width across, `spacing` widths apart (center to center).
 - dashed: flat-capped dashes three widths long, `spacing` widths of gap.
+
+One convention for everything drawn now: the width you set is what is
+drawn, so a dotted line's dots are exactly its width across (weight 1).
+Geometric annotations made before it kept their dots DOT_WEIGHT times the
+line width, and still draw that way (brush.dot_weight), so existing
+artwork never changes.
 """
 
 from PySide6.QtCore import Qt
@@ -20,14 +26,15 @@ STYLES = ("solid", "dotted", "dashed")
 LABELS = {"solid": "Solid", "dotted": "Dotted", "dashed": "Dashed"}
 DEFAULT_SPACING = 2.5          # dot spacing, in dot diameters
 SPACING_RANGE = (1.5, 6.0)
-DOT_WEIGHT = 1.5               # dots are 1.5 x the line width: a dotted line weighs about what a solid one does
+DEFAULT_WIDTH = 1.5            # on-screen px: the default outline, so dots 1.5 px across
+LEGACY_DOT_WEIGHT = 1.5        # annotations made before DEFAULT_WIDTH drew their dots this much wider
 
 
-def apply(pen, style, spacing=DEFAULT_SPACING):
-    """Give `pen` a line style (its width and color stay as set, except
-    that dotted lines draw their dots DOT_WEIGHT times wider)."""
+def apply(pen, style, spacing=DEFAULT_SPACING, weight=1.0):
+    """Give `pen` a line style. Its width and color stay as set; `weight`
+    widens dotted lines' dots (legacy annotations only)."""
     if style == "dotted":
-        pen.setWidthF(pen.widthF() * DOT_WEIGHT)
+        pen.setWidthF(pen.widthF() * weight)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setDashPattern([0.0001, max(1.0, float(spacing))])
     elif style == "dashed":

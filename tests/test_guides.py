@@ -88,7 +88,8 @@ class GuideOverlayTests(CaptureCase):
         from crit_overlay import guides as guides_mod
         self.assertEqual(guides_mod.GuideSettings().style, "dotted")
         o = self.o
-        o.set_guides(style="dotted", spacing=3.0, thickness=2.0)
+        self.assertEqual(guides_mod.GuideSettings().thickness, 1.5, "1.5 px dots by default")
+        o.set_guides(style="dotted", spacing=3.0, thickness=3.0)
         shot = o.capture_export().toImage()
         mid = shot.width() // 2
         column = [shot.pixelColor(mid, y) for y in range(10, shot.height() - 10)]

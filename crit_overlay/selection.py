@@ -69,7 +69,7 @@ def hit(stroke, pos, tolerance):
     if stroke.shape == "text":
         return brush.text_rect(stroke).adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos)
     stroker = QPainterPathStroker()
-    stroker.setWidth(brush.shape_width(stroke.size) + 2 * tolerance)
+    stroker.setWidth(brush.line_width(stroke) + 2 * tolerance)
     return stroker.createStroke(brush.shape_path(stroke)).contains(pos)
 
 
@@ -152,7 +152,7 @@ def absorb(strokes, stroke):
     if idx is None:
         return dup
     have = {id(e) for e, _t in dup.erasures}
-    pad = brush.shape_width(stroke.size) / 2 + 2
+    pad = brush.line_width(stroke) / 2 + 2
     area = bounds(stroke).adjusted(-pad, -pad, pad, pad)
     added = []
     for e in strokes[idx + 1:]:

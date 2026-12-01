@@ -56,7 +56,8 @@ from .brush_popup import BrushPopup
 from .color_popup import ColorPopup
 from .config import AppConfig
 from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
-from .critique_popup import CRITIQUE_NAMES, CritiquePopup
+from .critique_popup import (CRITIQUE_NAMES, OUTLINE_RANGE, CritiquePopup, dim_field, marker_size_field, next_field,
+                             outline_field, zoom_field)
 from .instrument import HistoryStrip
 from .native_windows import set_click_through
 from .pass_through_badge import PassThroughBadge
@@ -153,7 +154,7 @@ class Overlay(QWidget):
         self._last_critique = CRITIQUE[0]   # detail callout on a fresh start
         self._critique_popup = None
         self._reset_critique_settings()
-        self._last_critique_made = None  # the tool's settings edit it until another tool is picked
+        self._last_made = None  # the annotation just made: its tool's settings edit it until another tool is picked
         self._shape_popup = None
         # Unconstrained drag end of the shape being drawn, so pressing or
         # releasing Shift mid-drag can re-apply the constraint.
@@ -933,11 +934,20 @@ class Overlay(QWidget):
         self.callout_shape = "ellipse"   # or "rect"
         self.callout_mag = 2.0
         self.callout_lines = True
-        self.line_style = "solid"        # new rectangles, ellipses, lines, arrows, callouts (strokes.STYLES)
-        # Outline width of new callouts and spotlight edges (on-screen px,
-        # the Size field's units): the frame's stroke, apart from the
-        # annotation's size (a callout's view, a spotlight's region).
-        self.critique_outline = self.CRITIQUE_OUTLINE
+        self.marker_look = "dotted"      # brush.MARKER_LOOKS: dotted or solid outline, or filled
+        # Geometry is dotted by default: rectangles, ellipses, lines and
+        # arrows ("shape"), callout outlines and connectors, spotlight edges
+        # (strokes.STYLES); outlined markers by marker_look.
+        self.line_styles = {"shape": "dotted", "callout": "dotted", "spotlight": "dotted"}
+        # Outline widths (on-screen px) per family, as drawn: a dotted
+        # line's dots are this wide. Apart from an annotation's size (a
+        # callout's view, a marker's size).
+        self.outlines = dict.fromkeys(("shape", "callout", "spotlight", "marker"), strokes.DEFAULT_WIDTH)
+
+    @property
+    def line_style(self):
+        """The next shape's line style (rectangles, ellipses, lines, arrows)."""
+        return self.line_styles["shape"]
 
     def _apply_preferences(self, saved):
         """Set every saved preference from AppConfig.load(): at startup
@@ -1274,19 +1284,19 @@ class Overlay(QWidget):
     _PROPS = {
         "brush": ("preset", "size", "opacity", "color"),
         "eraser": ("eraser_style", "size", "opacity"),
-        "shape": ("shape_type", "line_style", "size", "opacity", "color"),
+        "shape": ("shape_type", "line_style", "outline", "opacity", "color"),
         "text": ("text", "text_size", "opacity", "color"),
         "select_text": ("text", "text_size", "rotation", "opacity", "color"),
-        "select_shape": ("line_style", "size", "rotation", "opacity", "color"),
-        "select_line": ("line_style", "size", "opacity", "color"),
-        # Critique tools: their settings live in the critique panel; the row
-        # keeps its entry (the chip) and what every tool shares.
-        "marker": ("critique", "opacity", "color"),
-        "spotlight": ("critique", "color"),
-        "callout": ("critique", "color"),
-        "select_marker": ("critique", "opacity", "color"),
-        "select_spotlight": ("critique", "rotation", "color"),
-        "select_callout": ("critique", "color"),
+        "select_shape": ("line_style", "outline", "rotation", "opacity", "color"),
+        "select_line": ("line_style", "outline", "opacity", "color"),
+        # Critique tools: the three tools (each opens its panel, where every
+        # setting is) and quick controls for the ones used most.
+        "marker": ("critique", "marker_size", "marker_next", "opacity", "color"),
+        "spotlight": ("critique", "spot_dim", "outline", "color"),
+        "callout": ("critique", "callout_zoom", "outline", "color"),
+        "select_marker": ("critique", "marker_size", "marker_next", "opacity", "color"),
+        "select_spotlight": ("critique", "spot_dim", "outline", "rotation", "color"),
+        "select_callout": ("critique", "callout_zoom", "outline", "color"),
         "select_none": ("hint",),
     }
     _HINTS = {
@@ -1353,14 +1363,37 @@ class Overlay(QWidget):
             self.shape_type_btns[shape] = b
 
         w, h = section("critique")
-        # The critique tool as its glyph and name with a caret: the way into
-        # the critique panel, where every critique setting lives (as the
-        # brush chip opens Brush options).
-        self.critique_chip = ChipButton(w, "", icons.build_icon("callout"), QSize(18, 18))
-        self.critique_chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.critique_chip.clicked.connect(lambda: self._show_critique_panel(self.critique_chip))
-        self._hoverable(self.critique_chip, "Critique settings")
-        h.addWidget(self.critique_chip)
+        # The three critique tools, each its own glyph (the toolbar keeps
+        # them grouped under one tool and K): picking one opens its panel,
+        # the active one again opens or closes it. Active in Sage, like the
+        # tools (theme: #PropsTool).
+        self.critique_tool_btns = {}
+        for tool in CRITIQUE:
+            b = self._tool_button(w, tool, f"{CRITIQUE_NAMES[tool]} (K cycles). Click again for its settings", True, h,
+                                  amber=True)
+            b.setObjectName("PropsTool")
+            b.setIconSize(QSize(18, 18))
+            b.setAccessibleName(CRITIQUE_NAMES[tool])
+            b.clicked.connect(lambda checked=False, t=tool: self._on_critique_tool(t))
+            self.critique_tool_btns[tool] = b
+
+        # Quick controls: the same setters as the critique panel's.
+        w, h = section("callout_zoom")
+        self.callout_zoom_field = zoom_field(w, 150)
+        self.callout_zoom_field.valueChanged.connect(lambda val: self._set_callout(mag=val / 100.0))
+        h.addWidget(self.callout_zoom_field)
+        w, h = section("spot_dim")
+        self.spot_dim_field = dim_field(w, 150)
+        self.spot_dim_field.valueChanged.connect(lambda val: self._set_spot(dim=val / 100.0))
+        h.addWidget(self.spot_dim_field)
+        w, h = section("marker_size")
+        self.marker_size_field = marker_size_field(w, 150)
+        self.marker_size_field.valueChanged.connect(self._set_marker_size)
+        h.addWidget(self.marker_size_field)
+        w, h = section("marker_next")
+        self.marker_next_field = next_field(w, 124)
+        self.marker_next_field.valueChanged.connect(self._set_marker_next)
+        h.addWidget(self.marker_next_field)
 
         w, h = section("line_style")
         self.line_style_btns = {}
@@ -1391,6 +1424,13 @@ class Overlay(QWidget):
             b.clicked.connect(lambda checked=False, a=align: self._set_text_align(a))
             self.align_btns[align] = b
         self.text_bar = w
+
+        w, h = section("outline")
+        # The outline width of shapes and critique frames (what is drawn: a
+        # dotted line's dots are this wide). Captioned Width for shapes.
+        self.outline_field = outline_field(w, "Outline width", width=164)
+        self.outline_field.valueChanged.connect(lambda val: self._set_outline(val, self._context_family()))
+        h.addWidget(self.outline_field)
 
         w, h = section("size")
         self.size_value_label = size_field("Size: drag, scroll or click. [ and ] step", w, track=True, width=176)
@@ -1476,7 +1516,8 @@ class Overlay(QWidget):
             panel.move(x, y)
 
     _TRACK_WIDTHS = {"size_value_label": (176, 88), "opacity_value_label": (196, 110),
-                     "text_size_label": (168, 88)}
+                     "text_size_label": (168, 88), "outline_field": (164, 88), "callout_zoom_field": (150, 84),
+                     "spot_dim_field": (150, 84), "marker_size_field": (150, 84), "marker_next_field": (124, 76)}
 
     def _set_density(self, density):
         """full: the reference layout; no_brand: without wordmark and
@@ -1564,9 +1605,7 @@ class Overlay(QWidget):
             for shape, b in self.shape_type_btns.items():
                 b.setChecked(shape == self.mode)
             self._sync_critique_widgets()
-            self.size_value_label.caption = "Width" if ctx in ("shape", "select_shape", "select_line", "spotlight",
-                                                               "callout", "select_spotlight",
-                                                               "select_callout") else "Size"
+            self._sync_outline_field()
             self._sync_angle_field(self.selection)
             self.props_hint.setText(self._HINTS.get(ctx, ""))
             self._sync_size_slider()
@@ -2531,7 +2570,7 @@ class Overlay(QWidget):
 
     def _set_mode(self, mode):
         if mode != getattr(self, "mode", None):
-            self._last_critique_made = None
+            self._last_made = None
         if mode != "text":
             self._commit_text()
         if mode != "select":
@@ -2663,15 +2702,44 @@ class Overlay(QWidget):
         self._set_mode(nxt)
         self.status_changed.emit(SHAPE_LABELS[nxt])
 
+    # -- critique tools and geometry settings --------------------------------------------
+    #
+    # One rule for every geometric and critique setting (line style, outline
+    # width, a tool's own options): with nothing to edit it sets the next
+    # annotation; an annotation just made with the tool, while the tool is
+    # still active, takes it and so does the next; a selected annotation
+    # takes it alone. Edits are single undo steps (merged while scrubbed).
+
+    CRITIQUE_CONTEXTS = ("callout", "spotlight", "marker", "select_callout", "select_spotlight", "select_marker")
+
     def _on_critique_button(self):
+        """The toolbar's grouped critique tool: the last one used; clicked
+        again, its panel."""
         was = self.mode in CRITIQUE
         self._set_mode(self._last_critique)
         if was:
-            self._show_critique_panel(self.critique_btn)
+            self._toggle_critique_panel(self.critique_btn)
+
+    def _on_critique_tool(self, tool):
+        """A critique tool in the properties row: picking it opens its
+        panel, the active one again opens or closes it."""
+        anchor = self.critique_tool_btns[tool]
+        if self._props_context() in self.CRITIQUE_CONTEXTS and self.critique_tool() == tool:
+            self._toggle_critique_panel(anchor)
+        else:
+            self._set_mode(tool)
+            self._show_critique_panel(anchor)
+        self._sync_critique_widgets()   # the button checked itself on click
+
+    def _toggle_critique_panel(self, anchor):
+        pop = self._critique_popup
+        if pop is not None and (pop.isVisible() or pop.just_closed()):
+            pop.close()
+        else:
+            self._show_critique_panel(anchor)
 
     def _show_critique_panel(self, anchor):
-        """The critique panel: the critique tools' one settings surface
-        (the critique button clicked again, or the properties row's chip)."""
+        """The critique panel: every setting of the current critique tool."""
         if self._critique_popup is None:
             self._critique_popup = CritiquePopup(self)
         self._critique_popup.show_below(anchor)
@@ -2684,29 +2752,88 @@ class Overlay(QWidget):
             return s.shape
         return self.mode if self.mode in CRITIQUE else self._last_critique
 
+    @staticmethod
+    def _family(shape):
+        """Settings families: the four shapes share one, each critique tool
+        has its own."""
+        return "shape" if shape in SHAPES else shape
+
+    def _context_family(self):
+        """The family the properties row edits: the selection's, or the
+        active tool's."""
+        if self.mode == "select":
+            s = self.selection
+            return self._family(s.shape) if s is not None and s.shape not in (None, "text") else None
+        if self.mode in SHAPES or self.mode in CRITIQUE:
+            return self._family(self.mode)
+        return None
+
+    def _edit_target(self, family):
+        """The annotation a family's settings edit: the selected one of that
+        family, or with its tool active, the one just made; else None."""
+        s = self.selection
+        if self.mode == "select":
+            return s if s is not None and self._family(s.shape) == family else None
+        t = self._last_made
+        if t is not None and t.shape == self.mode and self._family(t.shape) == family and self.history.contains(t):
+            return t
+        return None
+
+    def _is_selected(self, st):
+        return st is not None and self.mode == "select" and st is self.selection
+
+    def _edit(self, family, set_default, apply=None, merge_key=None):
+        """A setting by the rule above: set_default() for the next
+        annotation unless a selection is edited, apply(copy) on the target."""
+        target = self._edit_target(family)
+        if not self._is_selected(target):
+            set_default()
+        if target is not None and apply is not None:
+            self._modify_target(target, apply, merge_key)
+        self._sync_critique_widgets()
+        self.update()
+
+    def _modify_target(self, st, fn, merge_key=None):
+        """Apply fn to a copy of committed `st` as one undo step (merged
+        while a field is scrubbed) and show it at once."""
+        if st is self.selection:
+            self._modify_selection(fn, merge_key)
+            return
+        new = st.copy()
+        fn(new)
+        self.history.replace(st, new, merge_key)
+        self._last_made = new
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
+
     def critique_state(self):
-        """What the critique panel shows: the settings of the annotation it
-        edits (selected, or just made with the tool) where it has its own,
-        otherwise the next one's."""
-        m = self._selected_critique("marker")
-        sp = self._critique_target("spotlight")
-        co = self._critique_target("callout")
-        number = int(m.text) if m is not None and m.text.isdigit() else self.marker_next
+        """What the critique panel and the quick controls show: the
+        settings of the annotation they edit (selected, or just made with
+        the tool) where it has its own, otherwise the next one's."""
+        m = self._edit_target("marker")
+        sel_m = m if self._is_selected(m) else None
+        sp = self._edit_target("spotlight")
+        co = self._edit_target("callout")
+        number = int(sel_m.text) if sel_m is not None and sel_m.text.isdigit() else self.marker_next
         return {
             "marker_style": m.variant if m is not None else self.marker_style,
+            "marker_look": brush.marker_look(m) if m is not None else self.marker_look,
             "marker_text": m.extra.get("text", "auto") if m is not None else self.marker_text,
             "marker_number": number,
-            "marker_selected": m is not None,
+            "marker_selected": sel_m is not None,
             "marker_size": round(brush.local_rect(m).height() * self._view_scale()) if m is not None
             else self.marker_size,
+            "marker_outline": self.outline_for("marker"),
             "spot_shape": sp.variant if sp is not None else self.spot_shape,
             "spot_edge": sp.extra.get("edge", True) if sp is not None else self.spot_edge,
+            "spot_line": brush.line_style(sp) if sp is not None else self.line_styles["spotlight"],
             "callout_shape": co.variant if co is not None else self.callout_shape,
             "callout_mag": brush.callout_zoom(co) if co is not None else self.callout_mag,
             "callout_lines": co.extra.get("lines", True) if co is not None else self.callout_lines,
             "callout_view": round(max(co.extra["dest"].width(), co.extra["dest"].height()) * self._view_scale())
             if co is not None else None,
-            "line_style": brush.line_style(co) if co is not None else self.line_style,
+            "line_style": brush.line_style(co) if co is not None else self.line_styles["callout"],
         }
 
     def _cycle_critique(self):
@@ -2721,20 +2848,19 @@ class Overlay(QWidget):
     @staticmethod
     def _critique_tip(tool):
         names = ", ".join(CRITIQUE_NAMES[t].lower() for t in CRITIQUE)
-        return f"{CRITIQUE_NAMES[tool]} (K). K cycles {names}; click again to choose"
+        return f"{CRITIQUE_NAMES[tool]} (K). K cycles {names}; click again for its settings"
 
     def restart_numbering(self):
         """Shift+N: the next marker is 1 again."""
         self._set_marker_next(1)
         self._toast("Markers restart at 1", 900)
 
-    # Critique settings: the tool's next annotation, or the selected one.
-
     def _selected_critique(self, shape):
         s = self.selection
         return s if self.mode == "select" and s is not None and s.shape == shape else None
 
     def _set_marker_next(self, value):
+        """The next marker's number, or a selected marker's own."""
         value = max(1, int(round(value)))
         sel = self._selected_critique("marker")
         if sel is not None:
@@ -2744,171 +2870,179 @@ class Overlay(QWidget):
         self._sync_critique_widgets()
 
     def _set_marker_style(self, style):
-        self.marker_style = style
-        if self._selected_critique("marker") is not None:
-            self._modify_selection(lambda s: setattr(s, "variant", style))
-        self._sync_critique_widgets()
+        if style in ("circle", "square"):
+            self._edit("marker", lambda: setattr(self, "marker_style", style), lambda s: setattr(s, "variant", style))
+
+    def _set_marker_look(self, look):
+        """Dotted or solid outline, or filled. A marker made before outlines
+        takes the outline width when it gets one."""
+        if look not in brush.MARKER_LOOKS:
+            return
+        width = self.outlines["marker"] / self._view_scale()
+
+        def apply(s):
+            s.extra["look"] = look
+            if look != "filled" and not brush.is_outlined(s):
+                s.extra["outline"] = True
+                s.size = width
+        self._edit("marker", lambda: setattr(self, "marker_look", look), apply)
+
+    def _set_marker_text(self, mode):
+        if mode in ("auto", "light", "dark"):
+            self._edit("marker", lambda: setattr(self, "marker_text", mode),
+                       lambda s: s.extra.__setitem__("text", mode))
 
     def _cycle_marker_text(self):
         order = ("auto", "light", "dark")
-        sel = self._selected_critique("marker")
-        current = sel.extra.get("text", "auto") if sel is not None else self.marker_text
-        nxt = order[(order.index(current) + 1) % 3]
-        self.marker_text = nxt
-        if sel is not None:
-            self._modify_selection(lambda s: s.extra.__setitem__("text", nxt))
-        self._sync_critique_widgets()
+        current = self.critique_state()["marker_text"]
+        self._set_marker_text(order[(order.index(current) + 1) % 3])
 
     def _set_marker_size(self, value):
-        self.marker_size = int(value)
-        sel = self._selected_critique("marker")
-        if sel is not None:
-            side = value / self._view_scale()
+        value = int(round(value))
+        side = value / self._view_scale()
 
-            def resize(s):
-                c = brush.local_rect(s).center()
-                s.points = [(QPointF(c.x() - side / 2, c.y() - side / 2), brush.SHAPE_PRESSURE),
-                            (QPointF(c.x() + side / 2, c.y() + side / 2), brush.SHAPE_PRESSURE)]
-            self._modify_selection(resize, merge_key="marker_size")
+        def resize(s):
+            c = brush.local_rect(s).center()
+            s.points = [(QPointF(c.x() - side / 2, c.y() - side / 2), brush.SHAPE_PRESSURE),
+                        (QPointF(c.x() + side / 2, c.y() + side / 2), brush.SHAPE_PRESSURE)]
+        self._edit("marker", lambda: setattr(self, "marker_size", value), resize, "marker_size")
 
     def _set_spot(self, **values):
         """Spotlight settings. Dim is one strength for the whole
-        composition and repaints at once; shape and edge belong to each
-        region: the selected one (or the one just made with the tool) and
-        the next. Multiple decides whether a new region joins the others or
-        replaces them."""
-        names = {"shape": "spot_shape", "dim": "spot_dim", "edge": "spot_edge", "multi": "spot_multi"}
-        for name, value in values.items():
-            setattr(self, names[name], value)
-        target = self._critique_target("spotlight")
-        if target is not None and ("shape" in values or "edge" in values):
-            def apply(st):
-                if "shape" in values:
-                    st.variant = values["shape"]
-                if "edge" in values:
-                    st.extra["edge"] = values["edge"]
-            self._modify_critique(target, apply)
-        self._sync_critique_widgets()
-        self.update()
+        composition and repaints at once; Multiple decides whether a new
+        region joins the others or replaces them. Shape, edge and its line
+        belong to each region (the rule above)."""
+        if "dim" in values:
+            self.spot_dim = values["dim"]
+        if "multi" in values:
+            self.spot_multi = values["multi"]
+        own = {k: values[k] for k in ("shape", "edge") if k in values}
+        if not own:
+            self._sync_critique_widgets()
+            self.update()
+            return
+
+        def defaults():
+            for k, v in own.items():
+                setattr(self, {"shape": "spot_shape", "edge": "spot_edge"}[k], v)
+
+        def apply(st):
+            if "shape" in own:
+                st.variant = own["shape"]
+            if "edge" in own:
+                st.extra["edge"] = own["edge"]
+        self._edit("spotlight", defaults, apply)
 
     def _set_callout(self, **values):
-        """Shape, zoom, view size (longer side, on-screen px) or lines, for
-        the selected callout (or the one just made with the tool) and the
-        next one. Zoom keeps the view's size and changes the region; Size
-        keeps the zoom and changes both about their centers."""
-        target = self._critique_target("callout")
-        for name in ("shape", "mag", "lines"):
-            if name in values:
-                setattr(self, {"shape": "callout_shape", "mag": "callout_mag", "lines": "callout_lines"}[name],
-                        values[name])
-        if target is not None:
-            def apply(st):
-                if "shape" in values:
-                    st.variant = values["shape"]
-                if "lines" in values:
-                    st.extra["lines"] = values["lines"]
-                dest = QRectF(st.extra["dest"])
-                if "mag" in values:
-                    zoom = max(sel_mod.MIN_ZOOM, min(sel_mod.MAX_ZOOM, values["mag"]))
-                    st.extra["src_size"] = (dest.width() / zoom, dest.height() / zoom)
-                if "size" in values:
-                    zoom = brush.callout_zoom(st)
-                    k = (values["size"] / self._view_scale()) / max(dest.width(), dest.height())
-                    c = dest.center()
-                    w, h = dest.width() * k, dest.height() * k
-                    st.extra["dest"] = QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
-                    st.extra["src_size"] = (w / zoom, h / zoom)
-            merge = "callout_mag" if "mag" in values else "callout_size" if "size" in values else None
-            self._modify_critique(target, apply, merge)
-        self._sync_critique_widgets()
+        """Shape, zoom, view size (longer side, on-screen px) or lines (the
+        rule above; Size only for a callout that exists). Zoom keeps the
+        view's size and changes the region; Size keeps the zoom and changes
+        both about their centers."""
+        names = {"shape": "callout_shape", "mag": "callout_mag", "lines": "callout_lines"}
 
-    CRITIQUE_OUTLINE_RANGE = (1, 24)
+        def defaults():
+            for name, attr in names.items():
+                if name in values:
+                    setattr(self, attr, values[name])
 
-    def critique_outline_for(self, shape):
-        """The outline width the critique panel shows for `shape` (callout
-        or spotlight): the one it edits, or the next one's."""
-        t = self._critique_target(shape)
+        def apply(st):
+            if "shape" in values:
+                st.variant = values["shape"]
+            if "lines" in values:
+                st.extra["lines"] = values["lines"]
+            dest = QRectF(st.extra["dest"])
+            if "mag" in values:
+                zoom = max(sel_mod.MIN_ZOOM, min(sel_mod.MAX_ZOOM, values["mag"]))
+                st.extra["src_size"] = (dest.width() / zoom, dest.height() / zoom)
+            if "size" in values:
+                zoom = brush.callout_zoom(st)
+                k = (values["size"] / self._view_scale()) / max(dest.width(), dest.height())
+                c = dest.center()
+                w, h = dest.width() * k, dest.height() * k
+                st.extra["dest"] = QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
+                st.extra["src_size"] = (w / zoom, h / zoom)
+        merge = "callout_mag" if "mag" in values else "callout_size" if "size" in values else None
+        self._edit("callout", defaults, apply, merge)
+
+    OUTLINE_RANGE = OUTLINE_RANGE
+
+    def outline_for(self, family):
+        """The outline width (on-screen px, as drawn) a family's controls
+        show: the annotation they edit, or the next one's."""
+        t = self._edit_target(family)
         if t is not None:
-            return t.size * self._view_scale()
-        return self.critique_outline
+            return round(brush.line_width(t) * self._view_scale(), 2)
+        return self.outlines[family]
 
-    def _set_critique_outline(self, px, shape):
-        """Outline width (on-screen px) of the selected callout or spotlight
-        (or the one just made with the tool), as one undo step while
-        scrubbed, and of the next ones drawn. The callout's connector lines
-        follow it (thinner), as on the canvas."""
-        lo, hi = self.CRITIQUE_OUTLINE_RANGE
-        px = max(lo, min(hi, float(px)))
-        self.critique_outline = px
-        target = self._critique_target(shape)
-        if target is not None:
-            size = px / self._view_scale()
-            self._modify_critique(target, lambda st: setattr(st, "size", size), "critique_outline")
-        self._sync_size_slider()
-        self._sync_critique_widgets()
-        self.update()
-
-    def _critique_target(self, shape):
-        """What critique settings edit: the selected annotation of that
-        kind, or with the tool active, the one it just made."""
-        sel = self._selected_critique(shape)
-        if sel is not None:
-            return sel
-        t = self._last_critique_made
-        if self.mode == shape and t is not None and t.shape == shape and self.history.contains(t):
-            return t
-        return None
-
-    def _modify_critique(self, st, fn, merge_key=None):
-        """Apply fn to a copy of committed `st` as one undo step (merged
-        while a field is scrubbed) and show it at once."""
-        if st is self.selection:
-            self._modify_selection(fn, merge_key)
+    def _set_outline(self, px, family):
+        """Outline width (on-screen px) by the rule above: what is drawn, so
+        a dotted outline's dots are this wide. A callout's connectors follow
+        it. An annotation made before outlines takes this convention when
+        its width is set."""
+        if family not in self.outlines:
             return
-        new = st.copy()
-        fn(new)
-        self.history.replace(st, new, merge_key)
-        self._last_critique_made = new
-        self._rebuild_canvas()
-        self._refresh_history_buttons()
-        self.update()
+        lo, hi = self.OUTLINE_RANGE
+        px = round(max(lo, min(hi, float(px))), 2)
+        size = px / self._view_scale()
 
-    def _styled_selection(self):
-        s = self.selection
-        if self.mode == "select" and s is not None and (s.shape in SHAPES or s.shape == "callout"):
-            return s
-        return None
+        def apply(st):
+            st.size = size
+            st.extra["outline"] = True
+        self._edit(family, lambda: self.outlines.__setitem__(family, px), apply, "outline")
 
-    def _set_line_style(self, style):
-        """The line style of the selected shape or callout (one undo step),
-        or of the next ones drawn."""
-        if style not in strokes.STYLES:
+    def _set_line_style(self, style, family=None):
+        """Solid, dotted or dashed, for a family (the properties row's: the
+        selection's or the active tool's), by the rule above."""
+        family = family or self._context_family()
+        if style not in strokes.STYLES or family not in self.line_styles:
             return
-        if self._styled_selection() is not None:
-            self._modify_selection(lambda s: s.extra.__setitem__("line", style))
-        else:
-            self.line_style = style
+        self._edit(family, lambda: self.line_styles.__setitem__(family, style),
+                   lambda s: s.extra.__setitem__("line", style))
         self._sync_line_style()
 
     def _sync_line_style(self):
         if not hasattr(self, "line_style_btns"):
             return
-        sel = self._styled_selection()
-        current = brush.line_style(sel) if sel is not None else self.line_style
+        family = self._context_family()
+        family = family if family in self.line_styles else "shape"
+        t = self._edit_target(family)
+        current = brush.line_style(t) if t is not None else self.line_styles[family]
         for style, b in self.line_style_btns.items():
             b.setChecked(style == current)
 
+    def _sync_outline_field(self):
+        field = getattr(self, "outline_field", None)
+        family = self._context_family()
+        if field is None or family not in self.outlines:
+            return
+        field.caption = "Width" if family == "shape" else "Outline"
+        field.setToolTip("Line width: drag, scroll or click. A dotted line's dots are this wide" if family == "shape"
+                         else f"{CRITIQUE_NAMES[family]} outline width: drag, scroll or click")
+        field.setValue(self.outline_for(family), emit=False)
+        st = self.critique_state()
+        field.setEnabled(not (family == "spotlight" and not st["spot_edge"])
+                         and not (family == "marker" and st["marker_look"] == "filled"))
+        field.update()
+
     def _sync_critique_widgets(self):
-        if not hasattr(self, "critique_chip"):
+        """The critique tool buttons, the quick controls and the panel (while
+        open) show one state."""
+        if not hasattr(self, "critique_tool_btns"):
             return
         popup = getattr(self, "_critique_popup", None)
         if popup is not None and popup.isVisible():
-            popup.sync()   # the critique panel shows the same settings
+            popup.sync()
         tool = self.critique_tool()
-        self.critique_chip.setIcon(icons.build_icon(tool))
-        self.critique_chip.setText(ChipButton._display(CRITIQUE_NAMES[tool]))
-        self.critique_chip._label = CRITIQUE_NAMES[tool]
-        self.critique_chip.setToolTip(f"{CRITIQUE_NAMES[tool]} settings (or click the critique tool again)")
+        on = self._props_context() in self.CRITIQUE_CONTEXTS
+        for t, b in self.critique_tool_btns.items():
+            b.setChecked(on and t == tool)
+        st = self.critique_state()
+        self.callout_zoom_field.setValue(round(st["callout_mag"] * 100), emit=False)
+        self.spot_dim_field.setValue(round(self.spot_dim * 100), emit=False)
+        self.marker_size_field.setValue(st["marker_size"], emit=False)
+        self.marker_next_field.caption = "No." if st["marker_selected"] else "Next"
+        self.marker_next_field.setValue(st["marker_number"], emit=False)
+        self._sync_outline_field()
 
     def _callout_image(self):
         """What callouts magnify: the image as shown (the analysis view
@@ -2995,6 +3129,8 @@ class Overlay(QWidget):
     def _active_size(self):
         if self.mode == "eraser":
             return self.eraser_size
+        if self._context_family() == "shape":
+            return self.outline_for("shape")
         shape = self._selected_shape()
         if shape is not None:
             return round(max(C.MIN_SIZE, min(C.MAX_SIZE, shape.size * self._view_scale())), 2)
@@ -3027,6 +3163,10 @@ class Overlay(QWidget):
 
     def _set_size(self, value):
         value = round(max(C.MIN_SIZE, min(C.MAX_SIZE, float(value))), 2)
+        if self.mode != "eraser" and self._context_family() == "shape":
+            # Shapes: their outline width, apart from the brush size.
+            self._set_outline(value, "shape")
+            return
         if self.mode == "eraser":
             self.eraser_size = value
         else:
@@ -4202,11 +4342,11 @@ class Overlay(QWidget):
         # Brush size is on-screen size; a fitted (shrunk) capture gets a
         # proportionally larger stroke in image pixels.
         shape = self.mode if self.mode in SHAPES and not use_eraser else None
-        base = self.eraser_size if use_eraser else self.brush_size
+        base = self.eraser_size if use_eraser else self.outlines["shape"] if shape is not None else self.brush_size
         strength = self.eraser_opacity if use_eraser else self.opacity
         self.current = Stroke(self.color, base / self._view_scale(), strength, use_eraser, shape)
         if shape is not None:
-            self.current.extra["line"] = self.line_style
+            self.current.extra = {"line": self.line_styles["shape"], "outline": True}
         self._live_layer = None
         self._live_layer_origin = None
         if shape is not None:
@@ -4238,17 +4378,15 @@ class Overlay(QWidget):
         self.history.redo_stack.clear()
         self._refresh_history_buttons()
 
-    CRITIQUE_OUTLINE = 2.5  # on-screen size of a new spotlight edge or callout ring
-
     def _begin_critique(self, pos):
         """A press with a critique tool. A marker goes down at once with the
         next number; a spotlight or callout is dragged like a shape."""
         if self.mode == "marker":
             side = self.marker_size / self._view_scale()
-            st = Stroke(self.color, self.brush_size / self._view_scale(), self.opacity, shape="marker")
+            st = Stroke(self.color, self.outlines["marker"] / self._view_scale(), self.opacity, shape="marker")
             st.variant = self.marker_style
             st.text = str(self.marker_next)
-            st.extra = {"text": self.marker_text}
+            st.extra = {"text": self.marker_text, "look": self.marker_look, "outline": True}
             st.points = [(QPointF(pos.x() - side / 2, pos.y() - side / 2), brush.SHAPE_PRESSURE),
                          (QPointF(pos.x() + side / 2, pos.y() + side / 2), brush.SHAPE_PRESSURE)]
             # The next number belongs to this undo step: undoing the marker
@@ -4259,23 +4397,22 @@ class Overlay(QWidget):
             self.history.commit(st, state={"marker_next": (before, self.marker_next)})
             self._commit_stroke_to_canvas(st)
             self._refresh_history_buttons()
-            self._last_critique_made = st
+            self._last_made = st
             self._sync_critique_widgets()
             self.update()
             return
         if self.capture is None:
             self._toast("Spotlights and callouts work on a capture (R or Shift+R)")
             return
-        # A thin outline (the critique panel's Outline, or the Size field
-        # for a selected one), not the brush size: a spotlight edge or
-        # callout ring is a frame.
-        st = Stroke(self.color, self.critique_outline / self._view_scale(), 1.0, shape=self.mode)
+        # A thin outline (the tool's Outline), not the brush size: a
+        # spotlight edge or callout ring is a frame.
+        st = Stroke(self.color, self.outlines[self.mode] / self._view_scale(), 1.0, shape=self.mode)
         if self.mode == "spotlight":
             st.variant = self.spot_shape
-            st.extra = {"edge": self.spot_edge}
+            st.extra = {"edge": self.spot_edge, "line": self.line_styles["spotlight"], "outline": True}
         else:
             st.variant = self.callout_shape
-            st.extra = {"lines": self.callout_lines, "line": self.line_style}
+            st.extra = {"lines": self.callout_lines, "line": self.line_styles["callout"], "outline": True}
         st.points = [(QPointF(pos), brush.SHAPE_PRESSURE), (QPointF(pos), brush.SHAPE_PRESSURE)]
         self.current = st
         self._live_layer = None
@@ -4455,16 +4592,18 @@ class Overlay(QWidget):
                 self.history.change(replaced, [finished])
                 self._rebuild_canvas()
                 self._refresh_history_buttons()
-                self._last_critique_made = finished
+                self._last_made = finished
                 self._sync_critique_widgets()
                 self.update()
             elif finished.points:
                 self.history.commit(finished)
                 self._commit_stroke_to_canvas(finished)
                 self._refresh_history_buttons()
-                if finished.shape in CRITIQUE:
-                    self._last_critique_made = finished
+                if finished.shape in CRITIQUE or finished.shape in SHAPES:
+                    self._last_made = finished
                     self._sync_critique_widgets()
+                    self._sync_line_style()
+                    self._sync_size_slider()
                 self._mark_dirty(*(p for p, _ in finished.points))
                 if finished.shape is not None:
                     # The finished shape's own bounds, not just the live

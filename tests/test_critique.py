@@ -44,9 +44,9 @@ class CritiqueCase(CaptureCase):
         self.mouse("release", vb.x(), vb.y())
 
     def panel(self):
-        """The critique panel, opened from the properties row's chip."""
+        """The critique panel, opened from the properties row's tool."""
         o = self.o
-        o._show_critique_panel(o.critique_chip)
+        o._show_critique_panel(o.critique_tool_btns[o.critique_tool()])
         self.addCleanup(o._critique_popup.close)
         return o._critique_popup
 
@@ -60,6 +60,7 @@ class MarkerTests(CritiqueCase):
     def test_markers_number_themselves_and_restart(self):
         o = self.o
         o._set_mode("marker")
+        o._set_marker_look("filled")
         for x in (100, 200, 300):
             self.click_doc(x, 100)
         self.assertEqual([s.text for s in o.history], ["1", "2", "3"])
@@ -397,7 +398,8 @@ class CalloutSizingTests(CritiqueCase):
     def test_outline_width_is_its_own_setting(self):
         o = self.o
         co = self.make((100, 150), (140, 190))
-        self.assertAlmostEqual(co.size * o._view_scale(), o.CRITIQUE_OUTLINE, places=6)
+        self.assertAlmostEqual(co.size * o._view_scale(), 1.5, places=6)
+        self.assertEqual((co.extra["outline"], co.extra["line"]), (True, "dotted"), "dotted, 1.5 px dots")
         dest = QRectF(co.extra["dest"])
         o._on_critique_button()   # the tool again: the critique panel
         pop = o._critique_popup
@@ -409,15 +411,15 @@ class CalloutSizingTests(CritiqueCase):
         self.assertAlmostEqual(co.size * o._view_scale(), 6.5, places=6, msg="the callout just made")
         self.assertEqual(co.extra["dest"], dest, "the outline is not the view's size")
         self.assertEqual(len(o.history.undo_stack), steps + 1, "a scrub is one undo step")
-        self.assertAlmostEqual(o.critique_outline, 6.5)
+        self.assertAlmostEqual(o.outlines["callout"], 6.5, msg="and the next callout's")
         o.undo()
-        self.assertAlmostEqual(o.history.strokes[-1].size * o._view_scale(), o.CRITIQUE_OUTLINE, places=6)
-        # The next spotlight takes the width too, and its panel edits it.
+        self.assertAlmostEqual(o.history.strokes[-1].size * o._view_scale(), 1.5, places=6)
+        # Each tool keeps its own width: the next spotlight's is its own.
         o._set_mode("spotlight")
         self.drag_doc((300, 100), (380, 160))
         sp = o.history.strokes[-1]
         self.assertEqual(sp.shape, "spotlight")
-        self.assertAlmostEqual(sp.size * o._view_scale(), 6.5, places=6)
+        self.assertAlmostEqual(sp.size * o._view_scale(), 1.5, places=6)
         pop.sync()
         pop.spot_outline.setValue(3.0)
         self.assertAlmostEqual(o.history.strokes[-1].size * o._view_scale(), 3.0, places=6)
@@ -446,16 +448,10 @@ class ToolTests(CritiqueCase):
         self.assertEqual(o.mode, "marker")
         self.assertIn("Numbered marker (K)", o.critique_btn.toolTip())
         self.assertTrue(o.critique_btn.isChecked())
-        o.critique_btn.click()  # again: the picker
+        o.critique_btn.click()  # again: the panel
         self.addCleanup(lambda: o._critique_popup and o._critique_popup.close())
         self.assertTrue(o._critique_popup.isVisible())
-        self.assertEqual(list(o._critique_popup.buttons), ["callout", "spotlight", "marker"])
-        # One critique surface: the row keeps only the panel's chip.
-        self.assertFalse(hasattr(o, "critique_type_btns") or hasattr(o, "callout_mag_field"))
-        self.assertEqual(o._PROPS["marker"], ("critique", "opacity", "color"))
-        self.assertIn("Numbered marker", o.critique_chip.text())
-        o._critique_popup.buttons["marker"].click()
-        self.assertEqual(o.mode, "marker")
+        self.assertFalse(hasattr(o._critique_popup, "buttons"), "the panel has no tool row of its own")
         self.assertEqual(o.cursor().shape(), Qt.CursorShape.CrossCursor)
 
     def test_one_tooltip_per_control(self):

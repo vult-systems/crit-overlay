@@ -53,8 +53,10 @@ class ShapeOverlayTests(CaptureCase):
         o = self.o
         o._set_color(QColor(255, 0, 0))
         o._set_opacity(100)
+        o._set_outline(6, "shape")
         o._set_mode("line")
-        self.assertTrue(o.line_style_btns["solid"].isChecked(), "solid by default")
+        self.assertTrue(o.line_style_btns["dotted"].isChecked(), "dotted by default")
+        o._set_line_style("solid")
         o._set_line_style("dotted")
         self.drag((200, 300), (700, 300))
         line = o.history.strokes[-1]
@@ -151,6 +153,8 @@ class ShapeOverlayTests(CaptureCase):
         self.capture(QRect(0, 0, 1920, 1200))  # fitted, scale < 1
         self.assertLess(o.capture.scale, 1.0)
         o._set_mode("line")
+        o._set_line_style("solid")
+        o._set_outline(12, "shape")
         c = o.capture.to_view(QPointF(960, 600))
         self.drag((c.x() - 80, c.y()), (c.x() + 80, c.y()))
         stroke = o.history.strokes[-1]

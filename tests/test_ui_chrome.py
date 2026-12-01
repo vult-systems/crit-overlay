@@ -43,7 +43,7 @@ class ChromeTests(CaptureCase):
         cases = {
             "brush": {"preset", "size", "opacity", "color"},
             "eraser": {"eraser_style", "size", "opacity"},
-            "rect": {"shape_type", "line_style", "size", "opacity", "color"},
+            "rect": {"shape_type", "line_style", "outline", "opacity", "color"},
             "text": {"text", "text_size", "opacity", "color"},
             "select": {"hint"},
         }
@@ -52,7 +52,8 @@ class ChromeTests(CaptureCase):
             with self.subTest(mode=mode):
                 self.assertEqual(self.shown_sections(), sections)
         o._set_mode("rect")
-        self.assertEqual(o.size_value_label.caption, "Width")
+        self.assertEqual(o.outline_field.caption, "Width")
+        self.assertEqual(o.outline_field.value(), 1.5, "1.5 px by default, apart from the brush size")
         self.assertTrue(o.shape_type_btns["rect"].isChecked())
 
     def test_selection_shows_its_own_properties(self):
@@ -68,10 +69,10 @@ class ChromeTests(CaptureCase):
         self.mouse("press", 300, 200)
         self.mouse("release", 300, 200)
         self.assertIsNotNone(o.selection)
-        self.assertEqual(self.shown_sections(), {"line_style", "size", "rotation", "opacity", "color"})
-        self.assertEqual(o.size_value_label.value(), 10, "the shape's width, not the brush size")
+        self.assertEqual(self.shown_sections(), {"line_style", "outline", "rotation", "opacity", "color"})
+        self.assertEqual(o.outline_field.value(), 10, "the shape's width, not the brush size")
         self.assertEqual(o.opacity_value_label.value(), 60)
-        o.size_value_label.setValue(16)
+        o.outline_field.setValue(16)
         self.assertAlmostEqual(o.selection.size, 16, places=2)
 
     def drag(self, a, b, steps=4):

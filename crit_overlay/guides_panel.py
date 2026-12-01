@@ -117,7 +117,10 @@ class GuidesPanel:
         self.color_row = MenuRow(pop, None, "Color")
         self.color_row.clicked.connect(lambda: o._show_guides_color_popup(self.color_row))
         v.addWidget(self.color_row)
-        self.width = _int_field("Width", 1, 6, lambda val: f"{int(val)}px", 1, "Line width on screen", pop)
+        self.width = ScrubField("Width", 0.5, 6, lambda val: round(val * 2), lambda pos: pos / 2, lambda val: f"{val:g}px",
+                                _float_parse, lambda val, st: round(val * 2 + st) / 2,
+                                "Line width on screen (a dotted line's dot size)", pop, positions=12,
+                                width=TRACK_WIDTH, track=True)
         self.width.valueChanged.connect(lambda val: o.set_guides(thickness=float(val)))
         self.opacity = percent_field("Opacity", 10, 100, "Guide opacity", pop, width=TRACK_WIDTH, track=True)
         self.opacity.valueChanged.connect(lambda val: o.set_guides(opacity=val / 100.0))
@@ -146,7 +149,7 @@ class GuidesPanel:
         self.grid_sub.setVisible("grid" in g.kinds)
         self.spiral_sub.setVisible("spiral" in g.kinds)
         self.divisions.setValue(g.divisions, emit=False)
-        self.width.setValue(round(g.thickness), emit=False)
+        self.width.setValue(g.thickness, emit=False)
         for style, b in self.style_btns.items():
             b.setChecked(style == g.style)
         self.spacing.setValue(g.spacing, emit=False)

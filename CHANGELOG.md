@@ -18,6 +18,21 @@
   bands.
 - Brush tiles and the brush chip show a designed specimen per brush,
   still painted by the brush engine.
+- Geometry is dotted by default: rectangles, ellipses, lines, arrows,
+  callout outlines and connectors, spotlight edges, numbered markers and
+  composition guides start as 1.5 px dots. A line's width is now what is
+  drawn, so dotted lines have exactly that dot size, on screen and in the
+  export. Annotations already on the canvas keep their look.
+- Shapes have their own line width (1.5 px to start), apart from the brush
+  size.
+- The properties row shows the three critique tools in place of the
+  critique chip. Picking one opens its panel, the active one again closes
+  or reopens it, and starting an annotation closes it. The panel no longer
+  repeats the three tools.
+- One editing rule for shapes and critique tools: a setting changes the
+  next annotation, the one just made with the still-active tool and the
+  next, or only the selected one.
+- Each critique tool keeps its own outline width and line style.
 - Brush options shows the stabilizer and the brush cursor directly.
   Preferences keeps only app-wide settings (appearance, input diagnostic,
   startup, reset); the pressure response, stabilizer and brush cursor are
@@ -27,10 +42,19 @@
 
 - An Outline width for detail callouts and spotlight edges, separate from
   their size.
+- Quick controls in the properties row: Zoom, Outline and Color for
+  callouts; Dim, Outline and Color for spotlights; Size, Next, Opacity and
+  Color for markers.
+- Numbered markers come as a dotted outline (the default), a solid outline
+  or filled, for circles and squares, with an outline width.
+- Spotlight edges have a line style (Solid, Dotted, Dashed).
+- The composition guides' width takes half-pixel steps.
 
 **Fixed**
 
 - The Margin chip's on tile sits under its icon.
+- Changing the line style right after drawing a callout changed only the
+  next callout; it now changes that one too.
 
 ## v2.0.0
 

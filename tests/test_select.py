@@ -62,6 +62,10 @@ class SelectCase(CaptureCase):
         o._set_color(QColor(255, 0, 0))
         o._set_opacity(100)
         o._set_size(6)
+        # Solid shapes as wide as the first engine drew a size 6, so the
+        # pixel checks land on the outline.
+        o._set_line_style("solid", "shape")
+        o._set_outline(7.2, "shape")
 
     def drag(self, a, b, steps=4):
         self.mouse("press", *a)
