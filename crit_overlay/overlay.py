@@ -2695,6 +2695,9 @@ class Overlay(QWidget):
             self.critique_btn.setIcon(icons.build_icon(mode, active_color="active_ink"))
             self.critique_btn.setToolTip(self._critique_tip(mode))
         self.critique_btn.setChecked(mode in CRITIQUE)
+        popup = getattr(self, "_critique_popup", None)
+        if popup is not None and popup.isVisible() and mode in CRITIQUE:
+            popup.sync()
         if mode in CRITIQUE:
             self.setCursor(Qt.CursorShape.CrossCursor)
         if getattr(self, "size_slider", None) is not None:
@@ -2973,6 +2976,9 @@ class Overlay(QWidget):
     def _sync_critique_widgets(self):
         if not hasattr(self, "marker_style_btns"):
             return
+        popup = getattr(self, "_critique_popup", None)
+        if popup is not None and popup.isVisible():
+            popup.sync()   # the critique panel shows the same settings
         m = self._selected_critique("marker")
         sp = self._selected_critique("spotlight")
         co = self._selected_critique("callout")

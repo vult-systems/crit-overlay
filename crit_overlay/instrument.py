@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from . import analysis
 from . import constants as C
 from . import guides as guides_mod
+from . import strokes
 from . import theme
 
 
@@ -277,6 +278,87 @@ def _placeholder(p, r):
     p.fillRect(r, g)
 
 
+_tones = {}
+
+
+def _sample_image(overlay, w, h):
+    img = capture_thumb(overlay, w, h)
+    if img is not None:
+        return img
+    key = ("placeholder", w, h)
+    img = _thumbs.get(key)
+    if img is None:
+        img = QImage(max(1, w), max(1, h), QImage.Format.Format_RGB32)
+        q = QPainter(img)
+        g = QLinearGradient(0, 0, 0, h)
+        g.setColorAt(0, QColor("#3c4a5a"))
+        g.setColorAt(0.55, QColor("#c7a27a"))
+        g.setColorAt(1, QColor("#2b2622"))
+        q.fillRect(0, 0, w, h, g)
+        q.end()
+        _thumbs[key] = img
+    return img
+
+
+def halftone(p, rect, overlay, pitch, ink, region=None):
+    """The capture (or, without one, a placeholder scene) as a halftone in
+    `rect`: tone as dot size, `pitch` px between dots, dots in `ink`.
+    `region` is the part of the image to show, normalized 0-1 (the whole
+    image by default; a smaller region magnifies it). Sampling is cached
+    per capture, grid and region, so repaints only draw dots."""
+    cols = max(2, int(rect.width() / pitch))
+    rows = max(2, int(rect.height() / pitch))
+    region = region or QRectF(0, 0, 1, 1)
+    light_ink = QColor(ink).lightnessF() > 0.5
+    src_w = min(2400, max(2, round(cols / max(0.02, region.width()))))
+    src_h = min(2400, max(2, round(rows / max(0.02, region.height()))))
+    cap = getattr(overlay, "capture", None)
+    key = (id(cap.image) if cap is not None else None, cols, rows, round(region.x(), 4), round(region.y(), 4),
+           round(region.width(), 4), round(region.height(), 4), light_ink)
+    dots = _tones.get(key)
+    if dots is None:
+        if len(_tones) > 48:
+            _tones.clear()
+        img = _sample_image(overlay, src_w, src_h)
+        ox = (img.width() - src_w) / 2 + region.x() * src_w
+        oy = (img.height() - src_h) / 2 + region.y() * src_h
+        sx, sy = region.width() * src_w / cols, region.height() * src_h / rows
+        dots = []
+        for r_ in range(rows):
+            for c in range(cols):
+                x = min(img.width() - 1, max(0, int(ox + (c + 0.5) * sx)))
+                y = min(img.height() - 1, max(0, int(oy + (r_ + 0.5) * sy)))
+                light = QColor(img.pixel(x, y)).lightnessF()
+                amount = light if light_ink else 1.0 - light
+                if amount > 0.06:
+                    dots.append((c, r_, amount))
+        _tones[key] = dots
+    cw, ch = rect.width() / cols, rect.height() / rows
+    p.save()
+    p.setClipRect(rect, Qt.ClipOperation.IntersectClip)   # within any shape clip already set
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(ink))
+    for c, r_, amount in dots:
+        rad = min(cw, ch) * 0.56 * amount
+        p.drawEllipse(QPointF(rect.left() + (c + 0.5) * cw, rect.top() + (r_ + 0.5) * ch), rad, rad)
+    p.restore()
+
+
+def leader(p, anchor, elbow, end, label, color, right=True):
+    """A technical leader: a dot on the subject, an elbow, a mono label."""
+    p.setPen(QPen(QColor(color), 1.0))
+    p.drawLine(anchor, elbow)
+    p.drawLine(elbow, end)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color))
+    p.drawEllipse(anchor, 2.2, 2.2)
+    f = mono(9, QFont.Weight.DemiBold, 0.4)
+    p.setFont(f)
+    p.setPen(QColor(color))
+    w = p.fontMetrics().horizontalAdvance(label)
+    p.drawText(QPointF(end.x() + 4 if right else end.x() - 4 - w, end.y() + 3.5), label)
+
+
 def _draw_image(p, r, overlay):
     dev = p.device()
     dpr = dev.devicePixelRatioF() if dev is not None else 1.0
@@ -413,7 +495,8 @@ class MarginDiagram(QWidget):
         p.setPen(QPen(QColor(P.ink if on else P.ink_subtle), 1, Qt.PenStyle.SolidLine if on else Qt.PenStyle.DashLine))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(outer)
-        _draw_image(p, img, o)
+        p.fillRect(img, QColor(P.surface_alt))
+        halftone(p, img, o, 3.0, P.ink)
         p.setPen(QPen(QColor(P.border_strong), 1))
         p.drawRect(img)
         # widths inside their bands, in a color that reads on the margin color
@@ -504,7 +587,8 @@ class GuidePreview(QWidget):
             w = min(r.width(), r.height() * aspect)
             h = w / aspect
             r = QRectF(r.center().x() - w / 2, r.center().y() - h / 2, w, h)
-        _draw_image(p, r, self._o)
+        p.fillRect(r, QColor(P.surface_alt))
+        halftone(p, r, self._o, 3.4, P.ink_subtle)
         if g.kinds:
             pen = g.pen(max(1.0, g.thickness), True)
             if not g.visible:
@@ -627,81 +711,78 @@ class CritiqueDiagram(QWidget):
             path.addEllipse(rect)
         return path
 
-    def _readout(self, p, x, y, label, value):
-        P = theme.P
-        p.setFont(sans(9, QFont.Weight.DemiBold))
-        p.setPen(QColor(P.ink_subtle))
-        p.drawText(QPointF(x, y), label.upper())
-        p.setFont(mono(13, QFont.Weight.Medium))
-        p.setPen(QColor(P.ink))
-        p.drawText(QPointF(x, y + 17), value)
-
     def _callout(self, p, r):
         o = self._o
+        P = theme.P
         mark = QColor(o.color)
         mag = max(1.0, float(o.callout_mag))
         kind = o.callout_shape
-        art = QRectF(r.left(), r.top(), r.width() - 64, r.height())
-        _draw_image(p, art, o)
+        art = QRectF(r)
+        p.fillRect(art, QColor(P.surface_alt))
+        halftone(p, art, o, 3.6, P.ink_subtle)
         # The magnified frame keeps its size; the region it shows shrinks as
-        # the magnification grows (what magnification means).
-        big = QRectF(art.right() - 88, art.top() + 6, 82, 58)
+        # the magnification grows. Inside, the same dot pitch over a smaller
+        # region: features grow by the magnification.
+        big = QRectF(art.right() - 108, art.top() + 8, 92, 64)
         src = QRectF(0, 0, big.width() / mag, big.height() / mag)
-        src.moveCenter(QPointF(art.left() + art.width() * 0.26, art.top() + art.height() * 0.66))
+        src.moveCenter(QPointF(art.left() + art.width() * 0.24, art.top() + art.height() * 0.66))
         if o.callout_lines:
-            p.setPen(QPen(mark, 1.0))
-            p.drawLine(src.topRight(), big.topLeft() if kind == "rect" else QPointF(big.left() + 8, big.top() + 12))
+            pen = QPen(mark, 1.0)
+            strokes.apply(pen, o.line_style)
+            p.setPen(pen)
+            p.drawLine(src.topRight(), big.topLeft() if kind == "rect" else QPointF(big.left() + 10, big.top() + 12))
             p.drawLine(src.bottomRight(), big.bottomLeft() if kind == "rect" else QPointF(big.center().x(),
                                                                                            big.bottom()))
-        # The magnified copy, from a thumbnail rendered at the magnified
-        # resolution, clipped to the callout's shape.
-        dev = p.device()
-        dpr = dev.devicePixelRatioF() if dev is not None else 1.0
-        k = min(mag * dpr, 2400 / max(1.0, art.width()))
-        img = capture_thumb(o, max(1, round(art.width() * k)), max(1, round(art.height() * k)))
+        region = QRectF((src.left() - art.left()) / art.width(), (src.top() - art.top()) / art.height(),
+                        src.width() / art.width(), src.height() / art.height())
         p.save()
         p.setClipPath(self._shape(big, kind))
-        if img is not None:
-            ox = (img.width() - art.width() * k) / 2
-            oy = (img.height() - art.height() * k) / 2
-            p.drawImage(big, img, QRectF(ox + (src.left() - art.left()) * k, oy + (src.top() - art.top()) * k,
-                                         src.width() * k, src.height() * k))
-        else:
-            _placeholder(p, big)
+        p.fillRect(big, QColor(P.surface))
+        dark = QColor(P.surface).lightnessF() < 0.5
+        halftone(p, big, o, 3.6, P.ink if dark else P.ink_muted, region)
         p.restore()
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(mark, 1.4))
-        p.drawPath(self._shape(src, kind))
-        p.setPen(QPen(mark, 1.8))
-        p.drawPath(self._shape(big, kind))
-        self._readout(p, r.right() - 56, r.top() + 22, "Zoom", f"x{mag:.1f}")
-        self._readout(p, r.right() - 56, r.top() + 64, "Shape", "Rect" if kind == "rect" else "Ellipse")
+        for shape, w in ((src, 1.4), (big, 1.8)):
+            pen = QPen(mark, w)
+            strokes.apply(pen, o.line_style)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(self._shape(shape, kind))
+        leader(p, QPointF(big.right() - 6, big.bottom() - 4), QPointF(big.right() + 2, r.bottom() - 10),
+               QPointF(big.right() - 2, r.bottom() - 10), f"x{mag:.1f}", P.ink, right=False)
 
     def _spotlight(self, p, r):
         o = self._o
-        art = QRectF(r.left(), r.top(), r.width() - 64, r.height())
-        _draw_image(p, art, o)
-        spot = QRectF(art.center().x() - 34, art.center().y() - 24, 68, 48)
+        P = theme.P
+        art = QRectF(r)
+        p.fillRect(art, QColor(P.surface_alt))
+        halftone(p, art, o, 3.6, P.ink_subtle)
+        spot = QRectF(art.center().x() - 40, art.center().y() - 28, 80, 56)
         hole = self._shape(spot, o.spot_shape)
         outside = QPainterPath()
         outside.addRect(art)
         p.save()
         p.setClipPath(outside.subtracted(hole))
-        p.fillRect(art, QColor(0, 0, 0, round(255 * max(0.0, min(1.0, o.spot_dim)))))
+        veil = QColor(P.surface_inset)
+        veil.setAlphaF(0.25 + 0.7 * max(0.0, min(1.0, o.spot_dim)))   # the dim strength
+        p.fillRect(art, veil)
         p.restore()
-        if o.spot_edge:   # soft edge: a short feather inside the boundary
+        if o.spot_edge:
             for i in range(1, 5):
-                p.setPen(QPen(QColor(0, 0, 0, round(40 * o.spot_dim * (5 - i) / 4)), 1.5))
+                c = QColor(P.surface_inset)
+                c.setAlphaF(0.18 * o.spot_dim * (5 - i) / 4)
+                p.setPen(QPen(c, 1.5))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(self._shape(spot.adjusted(i, i, -i, -i), o.spot_shape))
         p.setPen(QPen(QColor(o.color), 1.6))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(hole)
-        self._readout(p, r.right() - 56, r.top() + 22, "Dim", f"{round(o.spot_dim * 100)}%")
-        self._readout(p, r.right() - 56, r.top() + 64, "Mode", "Multiple" if o.spot_multi else "Single")
+        leader(p, QPointF(spot.right() - 4, spot.top() + 6), QPointF(spot.right() + 18, art.top() + 12),
+               QPointF(spot.right() + 24, art.top() + 12), f"DIM {round(o.spot_dim * 100)}%", P.ink)
 
     def _marker(self, p, r):
         P, o = theme.P, self._o
+        p.fillRect(r, QColor(P.surface_alt))
+        halftone(p, r, o, 4.0, P.border_strong)
         nxt = max(1, int(o.marker_next))
         shown = list(range(max(1, nxt - 3), nxt))
         fill = QColor(o.color)
@@ -727,7 +808,7 @@ class CritiqueDiagram(QWidget):
             p.setPen(QColor(P.ink_subtle) if waiting else ink)
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, str(n))
             x += size + 8
-        p.setFont(sans(9))
-        p.setPen(QColor(P.ink_subtle))
-        p.drawText(QPointF(r.left() + 6, r.bottom() - 8), "Shift+N restarts at 1")
-        self._readout(p, r.right() - 56, r.top() + 30, "Next", f"{nxt:02d}")
+        # the sequence: a dotted path through the numbers, in order
+        last = QPointF(r.left() + 6 + size / 2 + (len(shown)) * (size + 8), cy)
+        leader(p, QPointF(last.x() + size / 2 - 2, cy - size / 2 + 4), QPointF(last.x() + size / 2 + 10, r.top() + 12),
+               QPointF(last.x() + size / 2 + 16, r.top() + 12), f"NEXT {nxt:02d}", P.ink)

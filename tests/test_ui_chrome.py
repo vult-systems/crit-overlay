@@ -43,7 +43,7 @@ class ChromeTests(CaptureCase):
         cases = {
             "brush": {"preset", "size", "opacity", "color"},
             "eraser": {"eraser_style", "size", "opacity"},
-            "rect": {"shape_type", "size", "opacity", "color"},
+            "rect": {"shape_type", "line_style", "size", "opacity", "color"},
             "text": {"text", "text_size", "opacity", "color"},
             "select": {"hint"},
         }
@@ -68,7 +68,7 @@ class ChromeTests(CaptureCase):
         self.mouse("press", 300, 200)
         self.mouse("release", 300, 200)
         self.assertIsNotNone(o.selection)
-        self.assertEqual(self.shown_sections(), {"size", "rotation", "opacity", "color"})
+        self.assertEqual(self.shown_sections(), {"line_style", "size", "rotation", "opacity", "color"})
         self.assertEqual(o.size_value_label.value(), 10, "the shape's width, not the brush size")
         self.assertEqual(o.opacity_value_label.value(), 60)
         o.size_value_label.setValue(16)

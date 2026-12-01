@@ -216,6 +216,37 @@ class InstrumentTests(CaptureCase):
         self.assertTrue(o.pressure_buttons["soft"].isChecked() and o.cursor_buttons["crosshair"].isChecked())
         self.assertTrue(all(not b.icon().isNull() for b in pop.buttons.values()), "real stroke samples")
 
+    def test_critique_panel_controls_are_the_real_settings(self):
+        o = self.o
+        self.capture(QRect(300, 300, 600, 400))
+        o._set_mode("callout")
+        o._on_critique_button()          # again: the panel
+        pop = o._critique_popup
+        self.addCleanup(pop.close)
+        self.assertEqual(pop.name.text(), "Detail callout")
+        pop.callout_zoom.setValue(300)
+        self.assertAlmostEqual(o.callout_mag, 3.0)
+        pop.callout_shape["rect"].click()
+        self.assertEqual(o.callout_shape, "rect")
+        pop.callout_style["dotted"].click()
+        self.assertEqual(o.line_style, "dotted")
+        pop.buttons["spotlight"].click()
+        self.assertEqual((o.mode, pop.name.text()), ("spotlight", "Spotlight"))
+        self.assertTrue(pop.isVisible(), "picking a tool keeps the panel open on its settings")
+        pop.spot_dim.setValue(40)
+        self.assertAlmostEqual(o.spot_dim, 0.4)
+        pop.spot_multi[True].click()
+        self.assertTrue(o.spot_multi)
+        pop.buttons["marker"].click()
+        pop.marker_next.setValue(12)
+        self.assertEqual(o.marker_next, 12)
+        pop.marker_text["dark"].click()
+        self.assertEqual(o.marker_text, "dark")
+        o._set_marker_next(3)            # from the properties row
+        self.assertEqual(pop.marker_next.value(), 3, "the panel follows the properties row")
+        o._cycle_critique()              # K: on to the next tool
+        self.assertEqual(pop.name.text(), "Detail callout")
+
     def test_dot_slider_keeps_continuous_values(self):
         s = DotSlider()
         s.setRange(0, 1000)
