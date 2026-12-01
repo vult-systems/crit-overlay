@@ -24,7 +24,7 @@ from crit_overlay.ui_widgets import (ChipButton, Collapsible, FontCombo, HatchRu
                                      size_field)
 
 from .layout import FlowLayout, LabCombo, Plate, card, row, specimen
-from . import margin_studies, micrographics, studies
+from . import applied, margin_studies, micrographics, studies
 from .sandbox import MODES, embed, fresh, sample_image
 
 
@@ -866,5 +866,26 @@ class MicrographicsPage(Page):
         micrographics.build(self)
 
 
+class AppliedPage(Page):
+    title, group = "Applied design studies", "Studies"
+    blurb = ("Three complete design directions for CritOverlay (Refined Instrument, Micrographic System, Technical "
+             "Specimen), each as a whole interface, in context, and with the controls that matter working live. "
+             "Lab only.")
+
+    def build(self):
+        applied.build(self)
+
+    def shown(self):
+        # Direction A keeps the production toolbar: show the real one there.
+        if self.applied_slots:
+            self.sandbox.claim(self.o.panel, self.applied_slots[0].layout(), 0, Qt.AlignmentFlag.AlignLeft)
+
+    def refresh(self):
+        super().refresh()
+        for w in self.live_widgets:
+            w.update()
+
+
 PAGES = (TokensPage, PaletteStudiesPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage,
-         PanelsPage, LayoutPage, MarginStudiesPage, MicrographicsPage)
+         PanelsPage, LayoutPage, MarginStudiesPage, MicrographicsPage,
+         AppliedPage)

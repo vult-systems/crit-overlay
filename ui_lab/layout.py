@@ -189,12 +189,14 @@ class Plate(QWidget):
 
     def __init__(self, parent, paint, variant, w, h, key=None):
         super().__init__(parent)
-        self._paint, self._slot = paint, 0 if variant == "light" else 1
+        # variant: "light" or "dark" (that variant of the family in use), or
+        # None for the palette in use itself.
+        self._paint, self._slot = paint, {"light": 0, "dark": 1}.get(variant)
         self._key = key or getattr(paint, "__qualname__", repr(paint))
         self.setFixedSize(w, h)
 
     def palette_in_use(self):
-        return studies.variants()[self._slot]
+        return theme.P if self._slot is None else studies.variants()[self._slot]
 
     def paintEvent(self, e):
         pm = plate_pixmap(self._key, self._paint, self.palette_in_use(), self.width(), self.height(),
