@@ -1,0 +1,270 @@
+<title>CritOverlay Field Guide</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an onboarding guide shipped with a precise drawing tool
+   IDEA the app's own Technical Instrument chrome: a printed spec sheet / instrument manual, plate numbers like the panels' 001.1
+   PICTURE the real overlay, filmed from the app, with lettered reference pins; real loops per workflow step
+   COLOUR Stone ground, Graphite ink, Sage for active, Crimson only where critique marks live (the app's palettes)
+   TYPE Inter for text and titles, IBM Plex Mono for readouts, codes and key caps (as in the app)
+   LAYOUT title row with readouts, full-width hero plate; three-up workflow; feature plates in pairs; anatomy scale; key map grid */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbf6ed,#1f1e1c);--panel:light-dark(#efebe2,#262523);--inset:light-dark(#dad6cd,#171614);
+--ink:light-dark(#1f1e1c,#efebe2);--muted:light-dark(#535250,#a5a199);--subtle:light-dark(#878683,#89867e);
+--rule:light-dark(#c1bdb5,#3f3e3b);--sage:light-dark(#6e8a6a,#90aa8d);--sage-ink:#1f1e1c;--crimson:light-dark(#c23b3b,#f17771)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Segoe UI",system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.mono{font-family:"IBM Plex Mono",Consolas,monospace}
+.hatch{height:7px;background:repeating-linear-gradient(-55deg,var(--rule) 0 1px,transparent 1px 4px);margin:14px 0}
+.dots{flex:1;border-bottom:2px dotted var(--rule);transform:translateY(-5px)}
+.mast{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.mast img{width:44px;height:42px}
+.mast .name{font-weight:600;font-size:18px;line-height:1.2}
+.mast .sub{color:var(--muted);font-size:14px}
+.mast .code{margin-left:auto;color:var(--subtle);font-size:13px;display:flex;gap:18px;flex-wrap:wrap}
+h1{font-size:clamp(32px,4.6vw,52px);line-height:1.05;letter-spacing:-.02em;margin:28px 0 10px;font-weight:600;max-width:18ch}
+.lede{font-size:17px;color:var(--muted);max-width:62ch;margin:0}
+.head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end}
+.spec{display:grid;grid-template-columns:auto auto;gap:4px 18px;font-size:13px;color:var(--muted);white-space:nowrap}
+.spec b{color:var(--ink);font-weight:500}
+.plate{position:relative;margin-top:26px;border-radius:12px;overflow:hidden;background:#141413;box-shadow:0 1px 0 var(--rule)}
+.plate img,.plate video{display:block;width:100%;height:auto}
+.pin{position:absolute;transform:translate(-50%,-50%);width:26px;height:26px;border-radius:6px;background:var(--sage);color:var(--sage-ink);font:600 13px/26px "IBM Plex Mono",monospace;text-align:center;box-shadow:0 0 0 3px rgba(251,246,237,.85)}
+.legend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 28px;margin-top:16px;font-size:14px;color:var(--muted)}
+.legend b{display:inline-block;width:22px;height:22px;border-radius:5px;background:var(--sage);color:var(--sage-ink);font:600 12px/22px "IBM Plex Mono",monospace;text-align:center;margin-right:8px}
+.legend strong{color:var(--ink);font-weight:600}
+.sec{display:flex;align-items:baseline;gap:14px;margin:0 0 22px}
+.sec h2{font-size:26px;line-height:1.15;letter-spacing:-.01em;margin:0;font-weight:600}
+.sec .num{color:var(--subtle);font-size:13px}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.card .media{background:#141413;aspect-ratio:auto}
+.card .media video,.card .media img{display:block;width:100%;height:auto}
+.card .body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:8px;flex:1}
+.card h3{margin:0;font-size:18px;font-weight:600;display:flex;align-items:baseline;gap:10px}
+.card h3 .mono{font-size:12px;color:var(--subtle);font-weight:400}
+.card p{margin:0;color:var(--muted);font-size:15px}
+.keys{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:6px}
+kbd{font:500 12.5px/1 "IBM Plex Mono",monospace;background:var(--bg);border:1px solid var(--rule);border-bottom-width:2px;border-radius:5px;padding:5px 7px;white-space:nowrap;color:var(--ink)}
+kbd.on{background:var(--sage);border-color:var(--sage);color:var(--sage-ink)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.panelshot{display:flex;align-items:center;justify-content:center;padding:22px;background:var(--inset);min-height:100%}
+.panelshot img{display:block;max-width:100%;height:auto}
+.export{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px;align-items:center}
+.export figure{margin:0;background:var(--inset);border-radius:10px;padding:18px}
+.export img{display:block;width:100%;height:auto;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.readout{font-size:13px;color:var(--muted);display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:16px 0 0}
+.readout dt{color:var(--subtle)}.readout dd{margin:0;color:var(--ink)}
+.anat{background:var(--inset);border-radius:10px;padding:14px clamp(12px,3vw,32px) 12px}
+.anat img{display:block;width:100%;height:auto}
+.scale{position:relative}
+.scale.top{height:84px}
+.scale.bottom{height:50px}
+.tick{position:absolute;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;font-size:12px;color:var(--muted);white-space:nowrap;z-index:1;pointer-events:none}
+.tick::before,.tick::after{width:0;border-left:2px dotted var(--subtle)}
+.scale.top .tick{bottom:calc(-1*var(--into,0px))}
+.scale.top .tick::after{content:"";height:calc(var(--h,14px) + var(--into,0px));margin-top:4px}
+.scale.bottom .tick{top:calc(-1*var(--up,0px))}
+.scale.bottom .tick::before{content:"";height:calc(var(--h,14px) + var(--up,0px));margin-bottom:4px}
+.scale.bottom .note{position:absolute;right:0;top:16px;line-height:18px;font-size:12px;color:var(--subtle)}
+.anat-list{display:none}
+.map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px}
+.map section{border-top:1px solid var(--rule);padding-top:12px}
+.map h3{font-size:13px;color:var(--subtle);font-weight:500;margin:0 0 10px;font-family:"IBM Plex Mono",monospace}
+.map dl{margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:9px 14px;align-items:baseline;font-size:15px}
+.map dd{margin:0;color:var(--muted)}
+.map dt{display:flex;gap:4px;flex-wrap:wrap}
+.foot{color:var(--subtle);font-size:13px;display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
+.only-dark{display:none!important}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .only-dark{display:block!important}:root:not([data-theme=light]) .only-light{display:none!important}:root:not([data-theme=light]) .mast img{filter:invert(.92)}}
+:root[data-theme=dark] .only-dark{display:block!important}:root[data-theme=dark] .only-light{display:none!important}:root[data-theme=dark] .mast img{filter:invert(.92)}
+@media(max-width:900px){.steps{grid-template-columns:minmax(0,1fr)}.map{grid-template-columns:repeat(2,minmax(0,1fr))}.export{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.scale{display:none}.anat-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;font-size:14px;color:var(--muted);padding:12px 0 14px;margin:0;list-style:none}.anat-list b{color:var(--ink);font-weight:500}}
+@media(max-width:640px){.head{grid-template-columns:minmax(0,1fr)}.pair{grid-template-columns:minmax(0,1fr)}.legend{grid-template-columns:repeat(2,minmax(0,1fr))}.map{grid-template-columns:minmax(0,1fr)}.mast .code{margin-left:0}.pin{width:20px;height:20px;font-size:11px;line-height:20px}}
+</style>
+
+<div class="band" style="padding-bottom:0"><div class="wrap">
+  <div class="mast">
+    <img src="media/logo.svg" alt="">
+    <div><div class="name">CritOverlay</div><div class="sub">Visual Critique Toolkit</div></div>
+    <div class="code mono"><span>v2.1.0</span><span>Windows 10 / 11</span><span>FG / 001</span></div>
+  </div>
+  <div class="hatch"></div>
+  <div class="head">
+    <div>
+      <h1>Capture it, mark it up, hand it back.</h1>
+      <p class="lede">CritOverlay floats over any app. Grab a render, reference or screen, critique it with a pressure-sensitive pen, and save one clean image with your notes. Everything below was filmed from the app itself.</p>
+    </div>
+    <div class="spec mono">
+      <span>Show / hide</span><b>Ctrl+Alt+D</b>
+      <span>New capture</span><b>R</b>
+      <span>Save</span><b>F9</b>
+      <span>Hide, keep work</span><b>Esc</b>
+    </div>
+  </div>
+  <div class="plate">
+    <img class="only-light" src="media/hero-light.png" alt="CritOverlay over a capture of Carpeaux's Ugolino and His Sons: a red gesture line, a dotted compositional pyramid, a magnified detail of the hand at the mouth, numbered markers, and master-study notes in the margin">
+    <img class="only-dark" src="media/hero-dark.png" alt="The same session in the dark appearance">
+    <span class="pin" style="left:20%;top:3.2%">A</span>
+    <span class="pin" style="left:27%;top:22%">B</span>
+    <span class="pin" style="left:66%;top:72%">C</span>
+    <span class="pin" style="left:19%;top:92.6%">D</span>
+  </div>
+  <div class="legend">
+    <span><b>A</b><strong>Toolbar.</strong> Tools on top, the current tool's settings underneath.</span>
+    <span><b>B</b><strong>Capture.</strong> A still of what you selected, at full resolution.</span>
+    <span><b>C</b><strong>Margin.</strong> Room for written notes, saved with the image.</span>
+    <span><b>D</b><strong>Canvas HUD.</strong> Margin, backdrop, guides and view modes.</span>
+  </div>
+</div></div>
+
+<div class="band"><div class="wrap">
+  <div class="sec"><h2>The whole workflow, in three keys</h2><span class="dots"></span><span class="num mono">FG / 002</span></div>
+  <div class="steps">
+    <article class="card">
+      <div class="media"><video src="media/loop-capture.mp4" poster="media/loop-capture.png" autoplay muted loop playsinline></video></div>
+      <div class="body">
+        <h3>Capture <span class="mono">01</span></h3>
+        <p>Drag a rectangle around what you want to discuss. It becomes a still, centred on the monitor. A plain click draws on the live screen instead.</p>
+        <div class="keys"><kbd class="on">R</kbd><kbd>Shift+R</kbd> <kbd>Space+drag</kbd><kbd>Wheel</kbd></div>
+      </div>
+    </article>
+    <article class="card">
+      <div class="media"><video src="media/loop-markup.mp4" poster="media/loop-markup.png" autoplay muted loop playsinline></video></div>
+      <div class="body">
+        <h3>Mark up <span class="mono">02</span></h3>
+        <p>Pen pressure drives every brush. Shapes, numbered markers and text stay editable, and the margin holds the written notes.</p>
+        <div class="keys"><kbd class="on">B</kbd><kbd>U</kbd><kbd>K</kbd><kbd>T</kbd><kbd>V</kbd><kbd>M</kbd><kbd>Ctrl+Z</kbd></div>
+      </div>
+    </article>
+    <article class="card">
+      <div class="media"><img src="media/export.png" alt="The saved image: a cordless drill design review with axes, a red-line palm swell, numbered markers and notes in the margin, with no toolbar or desktop"></div>
+      <div class="body">
+        <h3>Save <span class="mono">03</span></h3>
+        <p>F9 saves the capture, margin and notes at the resolution you captured them. Nothing else goes in: no toolbar, cursor or desktop. The image then opens in your viewer.</p>
+        <div class="keys"><kbd class="on">F9</kbd><kbd>Ctrl+Alt+D</kbd><kbd>Esc</kbd></div>
+      </div>
+    </article>
+  </div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap">
+  <div class="sec"><h2>Critique tools made for crits</h2><span class="dots"></span><span class="num mono">FG / 003</span></div>
+  <div class="pair">
+    <article class="card">
+      <div class="media"><video src="media/loop-critique.mp4" poster="media/loop-critique.png" autoplay muted loop playsinline></video></div>
+      <div class="body">
+        <h3>Spotlight and detail callout</h3>
+        <p>Dim everything except the passage you're talking about, or magnify a detail in a separate view beside it. Numbered markers count up as you place them. All three export at full resolution.</p>
+        <div class="keys"><kbd class="on">K</kbd><span class="mono" style="font-size:13px;color:var(--subtle);align-self:center">cycles marker / spotlight / callout</span><kbd>Shift+N</kbd></div>
+      </div>
+    </article>
+    <article class="card">
+      <div class="media"><video src="media/loop-analysis.mp4" poster="media/loop-analysis.png" autoplay muted loop playsinline></video></div>
+      <div class="body">
+        <h3>Guides and value studies</h3>
+        <p>Rule of thirds, golden ratio and spiral, grid, centre lines and diagonals. Check the image in grayscale or value groups, then hold O for the original. None of it touches the capture.</p>
+        <div class="keys"><kbd class="on">G</kbd><kbd>Shift+G</kbd><kbd>Hold O</kbd><kbd>Hold H</kbd><kbd>Shift+H</kbd></div>
+      </div>
+    </article>
+  </div>
+  <div class="pair" style="margin-top:22px">
+    <article class="card">
+      <div class="media panelshot"><img src="media/panel-brush.png" alt="Brush options panel: Studio Pen, Pencil, Ink, Marker and Soft Brush specimens, size, opacity, pressure controls and the pressure response graph"></div>
+      <div class="body">
+        <h3>Brushes that feel like brushes <span class="mono">001.1</span></h3>
+        <p>Five brushes on the libmypaint engine, each painted live in its tile. Pick how pressure maps to ink: Soft, Normal or Firm. Click the Brush tool again to open this panel.</p>
+      </div>
+    </article>
+    <article class="card">
+      <div class="media panelshot"><img src="media/panel-type.png" alt="Typography panel with a live specimen, font families, styles, size, opacity and alignment" style="max-height:420px"></div>
+      <div class="body">
+        <h3>Type with a specimen <span class="mono">001.7</span></h3>
+        <p>IBM Plex in four cuts and Kalam for handwritten notes, with real weights, plus every font installed on the computer. Enter accepts, Shift+Enter breaks a line.</p>
+      </div>
+    </article>
+  </div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap">
+  <div class="sec"><h2>Reading the toolbar</h2><span class="dots"></span><span class="num mono">FG / 004</span></div>
+  <div class="anat" id="anat">
+    <div class="scale top" id="scale"></div>
+    <img class="only-light" src="media/toolbar-light.png" alt="The CritOverlay toolbar">
+    <img class="only-dark" src="media/toolbar-dark.png" alt="The CritOverlay toolbar in the dark appearance">
+    <div class="scale bottom" id="scale2"><span class="note mono">Follows the current tool</span></div>
+    <ul class="anat-list" id="alist"></ul>
+  </div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap">
+  <div class="sec"><h2>Keys worth learning first</h2><span class="dots"></span><span class="num mono">FG / 005</span></div>
+  <div class="map">
+    <section><h3>CAPTURE</h3><dl>
+      <dt><kbd>R</kbd></dt><dd>Capture an area</dd>
+      <dt><kbd>Shift+R</kbd></dt><dd>Whole monitor</dd>
+      <dt><kbd>F9</kbd></dt><dd>Save and open</dd>
+      <dt><kbd>Ctrl+Alt+D</kbd></dt><dd>Show or hide, from any app</dd>
+      <dt><kbd>F7</kbd></dt><dd>Next monitor</dd>
+    </dl></section>
+    <section><h3>DRAW</h3><dl>
+      <dt><kbd>V</kbd></dt><dd>Select and edit</dd>
+      <dt><kbd>B</kbd><kbd>E</kbd></dt><dd>Brush, eraser</dd>
+      <dt><kbd>U</kbd></dt><dd>Shapes (press again to cycle)</dd>
+      <dt><kbd>T</kbd><kbd>K</kbd></dt><dd>Text, critique tools</dd>
+      <dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Size down, up</dd>
+    </dl></section>
+    <section><h3>VIEW</h3><dl>
+      <dt><kbd>M</kbd></dt><dd>Margin</dd>
+      <dt><kbd>G</kbd></dt><dd>Composition guides</dd>
+      <dt><kbd>Shift+G</kbd></dt><dd>Grayscale</dd>
+      <dt><kbd>Space</kbd></dt><dd>Hold and drag to pan</dd>
+      <dt><kbd>Ctrl+0</kbd></dt><dd>Fit to screen</dd>
+    </dl></section>
+    <section><h3>RECOVER</h3><dl>
+      <dt><kbd>Ctrl+Z</kbd></dt><dd>Undo (Ctrl+Shift+Z redoes)</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Back out one step, then hide. Never discards</dd>
+      <dt><kbd>F8</kbd></dt><dd>Pass-through to the app below</dd>
+      <dt><kbd>Tab</kbd></dt><dd>Hide the toolbar</dd>
+      <dt><kbd>Shift+Delete</kbd></dt><dd>Clear all (undoable)</dd>
+    </dl></section>
+  </div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap">
+  <div class="hatch"></div>
+  <div class="foot mono"><span>Filmed from CritOverlay v2.1.0 offscreen with a synthetic pen. Full reference: docs/USAGE.md</span><span>Artwork, all CC0: Carpeaux, <i>Ugolino and His Sons</i>, and Cole, <i>The Oxbow</i>, The Met Open Access; drill and megaphone renders, Poly Haven.</span></div>
+</div></div>
+
+<script>
+{
+  // Centres measured from the real toolbar widget (showcase/measure.py), as % of the toolbar image.
+  const parts = [["Select",29.5,"V"],["Brush",33.81,"B"],["Eraser",38.13,"E"],["Shapes",42.45,"U"],["Text",46.76,"T"],["Critique",51.08,"K"],
+    ["Undo",56.94,"Ctrl+Z"],["Redo",61.25,""],["History",67.83,"drag"],["Clear all",75.85,"Shift+Delete"],["Area",81.71,"R"],["Monitor",86.02,"Shift+R"],["Save",90.34,"F9"],["More",96.2,""]];
+  const context = [["Brush",6.27,"click to choose"],["Size",22.4,"[ ]"],["Opacity",44.09,"Alt+right-drag"],["Color",59.61,""]];
+  const tick = ([n, x, k], h) =>
+    `<span class="tick" style="left:${x}%;--h:${h}px"><span>${n}</span>${k ? `<span class="mono" style="color:var(--subtle);font-size:11px">${k}</span>` : ""}</span>`;
+  document.getElementById("scale").innerHTML = parts.map((p, i) => tick(p, i % 2 ? 44 : 12)).join("");
+  document.getElementById("scale2").insertAdjacentHTML("afterbegin", context.map(p => tick(p, 12)).join(""));
+  document.getElementById("alist").innerHTML = parts.concat(context.map(([n, x, k]) => [n + " (properties)", x, k]))
+    .map(([n, , k]) => `<li><b>${n}</b>${k ? " · " + k : ""}</li>`).join("");
+  // Leaders run into the image: down to just above the primary row's buttons
+  // (top edge at 20.5% of the image), up to just below the properties row (86.1%).
+  const anat = document.getElementById("anat");
+  const fit = () => {
+    const h = Math.max(...[...anat.querySelectorAll("img")].map(i => i.clientHeight));
+    anat.style.setProperty("--into", Math.max(0, h * 0.205 - 3) + "px");
+    anat.style.setProperty("--up", Math.max(0, h * (1 - 0.861) - 3) + "px");
+  };
+  const anatObserver = new ResizeObserver(fit);
+  anat.querySelectorAll("img").forEach(i => { anatObserver.observe(i); i.addEventListener("load", fit); });
+  fit();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    document.querySelectorAll("video").forEach(v => { v.removeAttribute("autoplay"); v.pause(); v.controls = true; });
+  }
+}
+</script>
