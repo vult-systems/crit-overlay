@@ -5,7 +5,7 @@ and labelled specimens."""
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLayout, QSizePolicy, QVBoxLayout, QWidget
 
-from crit_overlay import constants as C
+from crit_overlay import theme
 from crit_overlay.ui_widgets import ChromeFrame
 
 
@@ -72,7 +72,7 @@ def card(parent, title=None, horizontal=False, spacing=10):
     """A themed body (the toolbar's painted chrome) holding specimens.
     Returns (card, layout)."""
     frame = ChromeFrame(parent)
-    frame.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+    theme.style(frame, theme.toolbar_style, theme.field_style, theme.menu_style)
     pad = ChromeFrame.pads()
     outer = QVBoxLayout(frame)
     outer.setContentsMargins(pad[0] + 14, pad[1] + 12, pad[2] + 14, pad[3] + 14)

@@ -8,9 +8,10 @@ never hard-code one. The light palette is the approved art direction
 what is active. A dark palette uses the same tokens, so it is a different
 Palette, not a second implementation; metrics and type are shared.
 
-Style sheets and painters read the current palette (`P`), chosen once at
-startup from the Appearance preference (use_appearance) before any widget
-is built. Changing it applies at the next start.
+Style sheets and painters read the current palette (`P`), chosen from the
+Appearance preference (use_appearance). Painters read it when they paint
+and theme icons when they draw; style sheets and cached pixmaps register
+with `bind`/`style`, so `refresh_widgets` switches the running interface.
 """
 
 from dataclasses import dataclass, replace
@@ -136,7 +137,8 @@ DARK = replace(
 )
 
 PALETTES = {"light": LIGHT, "dark": DARK}
-APPEARANCES = tuple(PALETTES)  # Preferences: Light, Dark
+# Preferences: System follows the Windows app mode (Qt's color scheme).
+APPEARANCES = ("system",) + tuple(PALETTES)
 
 P = LIGHT
 
@@ -211,18 +213,79 @@ def panel_id(key, prefix=True):
     return f"SYS / {n}" if prefix else n
 
 
+def color(value):
+    """A palette role ("ink", "active_ink") as the current palette's color;
+    anything else (a hex color) as given."""
+    if isinstance(value, str) and value in Palette.__dataclass_fields__:
+        return getattr(P, value)
+    return value
+
+
 def set_palette(palette):
-    """Switch the palette for widgets built from now on."""
+    """Switch the palette (see refresh_widgets for the live interface)."""
     global P
     P = palette
 
 
+def resolve(name):
+    """The palette name for an appearance: "system" asks Qt for the
+    Windows app mode (light when it's unknown, as offscreen)."""
+    if name == "system":
+        try:
+            from PySide6.QtCore import Qt
+            from PySide6.QtGui import QGuiApplication
+            dark = QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+        except Exception:
+            dark = False
+        return "dark" if dark else "light"
+    return name if name in PALETTES else "light"
+
+
 def use_appearance(name):
-    """Set the palette for an appearance name ("light", "dark"); unknown
-    names get light. Called once at startup, before the interface is built
-    (Overlay, from the saved setting)."""
-    set_palette(PALETTES.get(name, LIGHT))
+    """Set the palette for an appearance name ("system", "light", "dark";
+    unknown names get light) and return the palette's name. Widgets built
+    afterwards use it; refresh_widgets updates the ones already built."""
+    set_palette(PALETTES[resolve(name)])
     return P.name
+
+
+# -- live switching ---------------------------------------------------------------
+# A widget whose look is fixed when it's set (a style sheet, a pixmap) binds
+# the code that sets it; refresh_widgets runs every live widget's bindings
+# again and repaints. Painters and theme icons read P as they draw, so they
+# need nothing more than the repaint.
+
+def bind(widget, apply):
+    """Run apply(widget) now and again whenever the palette changes."""
+    hooks = getattr(widget, "_theme_hooks", None)
+    if hooks is None:
+        hooks = widget._theme_hooks = []
+    hooks.append(apply)
+    apply(widget)
+    return widget
+
+
+def style(widget, *builders):
+    """Give `widget` the style sheets the builders make (toolbar_style and
+    so on), rebuilt from the palette whenever it changes. Replaces an
+    earlier style() on the same widget."""
+    widget._theme_style = builders
+    if not getattr(widget, "_theme_styled", False):
+        widget._theme_styled = True
+        bind(widget, lambda w: w.setStyleSheet("".join(b() for b in w._theme_style)))
+    else:
+        widget.setStyleSheet("".join(b() for b in builders))
+    return widget
+
+
+def refresh_widgets():
+    """Bring every live widget to the current palette."""
+    from PySide6.QtWidgets import QApplication, QWidget
+    for w in QApplication.allWidgets():
+        for apply in getattr(w, "_theme_hooks", ()):
+            apply(w)
+    for w in QApplication.allWidgets():
+        QWidget.update(w)  # some views overload update(); repaint the widget itself
 
 
 # -- style sheets -----------------------------------------------------------------

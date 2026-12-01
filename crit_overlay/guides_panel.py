@@ -8,7 +8,7 @@ on; Clear guides turns them all off."""
 
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from . import constants as C
+from . import theme
 from . import guides
 from . import icons
 from .analysis_panel import CAPTION_WIDTH, PANEL_WIDTH, SUB_WIDTH, TRACK_WIDTH, VALUE_WIDTH, _int_field
@@ -40,7 +40,7 @@ class GuidesPanel:
     def __init__(self, overlay):
         o = self._overlay = overlay
         pop = self.popup = popup_frame()
-        pop.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+        theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
         v = QVBoxLayout(pop)
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(1)

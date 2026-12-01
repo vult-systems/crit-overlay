@@ -12,12 +12,13 @@ import re
 import weakref
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPen, QValidator
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QIcon, QPainter, QPen, QValidator
 from PySide6.QtWidgets import (QAbstractSpinBox, QComboBox, QFrame, QListView, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from . import constants as C
 from . import brushes
+from . import icons
 from . import theme
 
 
@@ -106,7 +107,7 @@ def place_popup(popup, anchor_widget, align="left", gap=6):
 
 def popup_frame():
     frame = PanelFrame()
-    frame.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
+    theme.style(frame, theme.toolbar_style, theme.field_style)
     return frame
 
 
@@ -127,9 +128,12 @@ class ScrubField(QWidget):
     resetRequested = Signal()
 
     def __init__(self, caption, lo, hi, to_pos, from_pos, fmt, parse, step, tooltip="", parent=None,
-                 positions=1000, width=88, title=None, reset_label=None, track=False):
+                 positions=1000, width=88, title=None, reset_label=None, track=False, icon=None):
         super().__init__(parent)
         self.caption = caption
+        # An icon in place of the caption (compact style), for a quantity
+        # with no short word: Rotation.
+        self._caption_icon = icons.build_icon(icon, "ink_muted", size=14, weight="bold") if icon else None
         # Track: caption, a minimal slider rail and a readout (the
         # reference's SIZE / OPACITY rows). Pressing the rail sets the value
         # there; anywhere else scrubs, and a click opens the entry.
@@ -359,10 +363,15 @@ class ScrubField(QWidget):
         # A hairline showing where the value sits in its range.
         p.setBrush(QColor(pal.ink if enabled else pal.ink_disabled))
         p.drawRoundedRect(QRectF(r.left() + 6, r.bottom() - 4, (r.width() - 12) * frac, 2), 1, 1)
-        p.setFont(cap_font)
-        p.setPen(val_color)
-        p.drawText(r.adjusted(8, 0, 0, -2), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                   self.caption)
+        if self._caption_icon is not None:
+            mode = QIcon.Mode.Normal if enabled else QIcon.Mode.Disabled
+            self._caption_icon.paint(p, QRect(round(r.left()) + 7, round(r.center().y()) - 8, 14, 14),
+                                     Qt.AlignmentFlag.AlignCenter, mode)
+        else:
+            p.setFont(cap_font)
+            p.setPen(val_color)
+            p.drawText(r.adjusted(8, 0, 0, -2), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       self.caption)
         p.setFont(val_font)
         p.setPen(cap_color)
         p.drawText(r.adjusted(0, 0, -8, -2), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
@@ -407,9 +416,9 @@ def angle_field(tooltip, parent=None):
             return int(round(float(text.replace("\u00b0", "").strip())))
         except ValueError:
             return None
-    return ScrubField("\u2220", -180, 180, lambda v: int(round(v)), lambda p: int(p),
+    return ScrubField("Rotation", -180, 180, lambda v: int(round(v)), lambda p: int(p),
                       lambda v: f"{int(round(v))}\u00b0", parse, lambda v, s: int(round(v)) + s * 15,
-                      tooltip, parent, width=64, title="Rotation", reset_label="Reset to 0\u00b0")
+                      tooltip, parent, width=72, title="Rotation", reset_label="Reset to 0\u00b0", icon="rotation")
 
 
 # -- collapsible section -------------------------------------------------------
@@ -440,8 +449,7 @@ class Collapsible(QWidget):
         self._apply(expanded)
 
     def _apply(self, expanded):
-        from . import icons
-        self.header.setIcon(icons.build_icon("chevron_down" if expanded else "chevron_right", theme.P.ink_muted))
+        self.header.setIcon(icons.build_icon("chevron_down" if expanded else "chevron_right", "ink_muted"))
         self.header.setText(self._title)
         self.content.setVisible(expanded)
 
@@ -507,7 +515,6 @@ class MenuRow(QPushButton):
     def set_indicator(self, kind, checked):
         """Show a check box ("check", for options that combine) or a radio
         dot ("radio", for one choice of several) as the row's icon."""
-        from . import icons
         if self.property("indicator") is not True:
             self.setProperty("indicator", True)
             self.style().unpolish(self)
@@ -754,7 +761,8 @@ class PanelHeader(QWidget):
                 self._icon_label = QLabel(self)
                 s = theme.M.icon_small
                 self._icon_label.setFixedSize(s, s)
-                self._icon_label.setPixmap(icon.pixmap(QSize(s, s), 3.0))
+                self._icon = icon
+                theme.bind(self._icon_label, lambda w: w.setPixmap(self._icon.pixmap(QSize(s, s), 3.0)))
                 h.addWidget(self._icon_label)
             h.addWidget(self.title)
             h.addWidget(HatchRule(self, theme.M.hatch_height + 1), 1, Qt.AlignmentFlag.AlignVCenter)
@@ -771,6 +779,7 @@ class PanelHeader(QWidget):
             self._tile.set_icon(icon)
         elif self._icon_label is not None:
             s = theme.M.icon_small
+            self._icon = icon
             self._icon_label.setPixmap(icon.pixmap(QSize(s, s), 3.0))
 
 

@@ -77,6 +77,9 @@ class ConfigTests(unittest.TestCase):
         AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0, backdrop=None,
                                   backdrop_opacity=0.5, appearance="dark")
         self.assertEqual(AppConfig(self.path).load()["appearance"], "dark")
+        AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0, backdrop=None,
+                                  backdrop_opacity=0.5, appearance="system")
+        self.assertEqual(AppConfig(self.path).load()["appearance"], "system")
         self.path.write_text("[ui]\nappearance=purple\n", encoding="utf-8")
         self.assertEqual(AppConfig(self.path).load()["appearance"], "light", "unknown value")
 

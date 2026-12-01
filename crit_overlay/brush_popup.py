@@ -14,7 +14,6 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout
 from . import theme
 from . import brush_preview
 from . import brushes
-from . import constants as C
 from . import icons
 from .ui_widgets import PanelFrame, PanelHeader, place_popup
 
@@ -38,7 +37,7 @@ class BrushPopup(PanelFrame):
     def __init__(self, overlay):
         super().__init__()
         self._overlay = overlay
-        self.setStyleSheet(C.TOOLBAR_STYLE)
+        theme.style(self, theme.toolbar_style)
         dpr = max(1.0, float(overlay.devicePixelRatioF()))
 
         outer = QVBoxLayout(self)
@@ -77,10 +76,12 @@ class BrushPopup(PanelFrame):
         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         # In the theme ink, so brushes compare on shape and texture; the
         # selected tile is amber, so its stroke takes the ink for amber.
-        icon = QIcon(brush_preview.preview(key, theme.P.ink, w, h, dpr))
-        icon.addPixmap(brush_preview.preview(key, theme.P.active_ink, w, h, dpr), QIcon.Mode.Normal,
-                       QIcon.State.On)
-        btn.setIcon(icon)
+        def icon(key=key):
+            i = QIcon(brush_preview.preview(key, theme.P.ink, w, h, dpr))
+            i.addPixmap(brush_preview.preview(key, theme.P.active_ink, w, h, dpr), QIcon.Mode.Normal,
+                        QIcon.State.On)
+            return i
+        btn.setIcon(icons.themed(icon))
         btn.setIconSize(QSize(w, h))
         btn.setText(label)
         btn.setToolTip(label)
@@ -118,7 +119,7 @@ class EraserPopup(PanelFrame):
     def __init__(self, overlay):
         super().__init__()
         self._overlay = overlay
-        self.setStyleSheet(C.TOOLBAR_STYLE)
+        theme.style(self, theme.toolbar_style)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(6, 6, 6, 6)
         outer.setSpacing(4)

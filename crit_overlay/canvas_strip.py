@@ -68,8 +68,8 @@ def _icon(name, muted_off=False):
     """A HUD chip icon. muted_off: dimmer while off, ink while on (the
     neutral on-state of canvas settings)."""
     if muted_off:
-        return icons.build_icon(name, theme.P.ink_subtle, size=ICON, weight="bold", active_color=theme.P.ink)
-    return icons.build_icon(name, size=ICON, weight="bold", active_color=theme.P.active_ink)
+        return icons.build_icon(name, "ink_subtle", size=ICON, weight="bold", active_color="ink")
+    return icons.build_icon(name, size=ICON, weight="bold", active_color="active_ink")
 
 
 class CanvasStrip(ChromeFrame):
@@ -81,7 +81,7 @@ class CanvasStrip(ChromeFrame):
         super().__init__(overlay)
         self._overlay = overlay
         self._compact = None
-        self.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
+        theme.style(self, theme.toolbar_style, theme.field_style)
         self.setFixedHeight(self.HEIGHT)
         v = QVBoxLayout(self)
         v.setContentsMargins(_PAD[0] + _INNER[0], _PAD[1] + _INNER[1], _PAD[2] + _INNER[2], _PAD[3] + _INNER[3])
@@ -93,7 +93,7 @@ class CanvasStrip(ChromeFrame):
         mark = QLabel(self)
         mw, mh = theme.logo_size(15, mark=True)
         mark.setFixedSize(mw, mh)
-        mark.setPixmap(theme.logo_pixmap(15, 3.0, mark=True))
+        theme.bind(mark, lambda w: w.setPixmap(theme.logo_pixmap(15, 3.0, mark=True)))
         head.addWidget(mark)
         title = QLabel("Canvas /  Controls", self)
         title.setObjectName("HudHeading")
@@ -206,7 +206,7 @@ class CanvasStrip(ChromeFrame):
     def _build_dims_panel(self):
         o = self._overlay
         pop = self.dims_popup = popup_frame()
-        pop.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+        theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
         v = QVBoxLayout(pop)
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(4)
@@ -276,7 +276,7 @@ class CanvasStrip(ChromeFrame):
     def _build_backdrop_menu(self):
         o = self._overlay
         pop = self.backdrop_menu = popup_frame()
-        pop.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+        theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
         v = QVBoxLayout(pop)
         v.setContentsMargins(6, 6, 6, 6)
         v.setSpacing(1)
@@ -327,7 +327,7 @@ class CanvasStrip(ChromeFrame):
         self.toggle.setChecked(o.margin_enabled)
         self.link_btn.setChecked(o.margin_linked)
         self.link_btn.setIcon(icons.build_icon("link" if o.margin_linked else "unlink", size=16, weight="bold",
-                                               active_color=theme.P.ink))  # a neutral chip when on
+                                               active_color="ink"))  # a neutral chip when on
         self.link_btn.setToolTip("Linked: every side the same width (click to size each side on its own)"
                                  if o.margin_linked else
                                  "Unlinked: each side on its own (click to link them)")

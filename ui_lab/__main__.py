@@ -11,7 +11,7 @@ def main(argv=None):
     parser.add_argument("--page", type=int, default=0, help="page to open (0 is the first)")
     parser.add_argument("--background", default="Mockup", help="Mockup, Surface, Dark or Artwork")
     parser.add_argument("--auto", action="store_true", help="reload when a source file is saved")
-    parser.add_argument("--appearance", default="light", help="light or dark")
+    parser.add_argument("--appearance", default="light", help="system, light or dark")
     parser.add_argument("--width", type=int, default=None,
                         help="lay out as on a monitor this many logical px wide (e.g. 1280)")
     parser.add_argument("--geometry", default="", help=argparse.SUPPRESS)

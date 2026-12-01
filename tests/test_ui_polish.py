@@ -61,19 +61,49 @@ class PolishTests(CaptureCase):
         super().setUp()
         self.o._set_opacity(100)
 
-    def test_appearance_preference_saves_for_the_next_start(self):
+    def test_appearance_switches_live_and_saves(self):
+        from crit_overlay import capture as capture_mod
         from crit_overlay import theme
         from crit_overlay.config import AppConfig
+        from crit_overlay.models import Stroke
+        from PySide6.QtGui import QPixmap
+        self.addCleanup(lambda: (theme.use_appearance("light"), theme.refresh_widgets()))
         o = self.o
+        pm = QPixmap(200, 150)
+        pm.fill(QColor("#808080"))
+        o._enter_capture(capture_mod.Capture(pm, QRect(0, 0, 200, 150)))
+        o.history.commit(Stroke("#ff0000", 4, 1.0))
+        o._set_mode("rect")
+        cap, strokes, undo = o.capture, list(o.history.strokes), len(o.history.undo_stack)
+
+        def ink(button):
+            img = button.icon().pixmap(QSize(22, 22)).toImage()
+            return {img.pixelColor(x, y).name() for x in range(22) for y in range(22)
+                    if img.pixelColor(x, y).alpha() > 250}
+
         o._sync_prefs()
         self.assertTrue(o.appearance_buttons["light"].isChecked())
-        self.assertTrue(o.appearance_note.isHidden())
+        light = ink(o.undo_btn)
+        self.assertIn(theme.LIGHT.ink, light)
         o.appearance_buttons["dark"].click()
         o._flush_settings()
-        self.assertEqual(o.appearance, "dark")
-        self.assertEqual(theme.P.name, "light", "the running interface keeps its palette")
-        self.assertFalse(o.appearance_note.isHidden(), "says it applies at the next start")
+        self.assertEqual((o.appearance, theme.P.name), ("dark", "dark"), "applies now, no restart")
+        self.assertEqual(ink(o.undo_btn), {theme.DARK.ink}, "icons redraw from the new palette")
+        self.assertIn(theme.DARK.surface, o.panel.styleSheet(), "style sheets are rebuilt")
+        self.assertIn(theme.DARK.tooltip_bg, o.hover_tip.styleSheet())
+        self.assertIs(o.capture, cap)
+        self.assertEqual((o.history.strokes, len(o.history.undo_stack), o.mode), (strokes, undo, "rect"))
         self.assertEqual(AppConfig(o._config.path).load()["appearance"], "dark")
+        # A popup built later is built in the current palette.
+        o._show_brush_popup(o.preset_btn)
+        self.assertIn(theme.DARK.surface, o._brush_popup.styleSheet())
+        o._brush_popup.close()
+        # System follows Windows; offscreen there's no scheme, so light.
+        o.appearance_buttons["system"].click()
+        self.assertEqual((o.appearance, theme.P.name), ("system", "light"))
+        self.assertEqual(ink(o.undo_btn), light)
+        o._flush_settings()
+        self.assertEqual(AppConfig(o._config.path).load()["appearance"], "system")
 
     def test_scrub_drag_wheel_and_entry(self):
         o = self.o

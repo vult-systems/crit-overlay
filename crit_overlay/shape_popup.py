@@ -4,7 +4,6 @@ shape button. Same pattern as ColorPopup."""
 from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QHBoxLayout, QToolButton, QVBoxLayout
 
-from . import constants as C
 from . import icons
 from . import theme
 from .ui_widgets import PanelFrame, PanelHeader, place_popup
@@ -30,7 +29,7 @@ def tool_row(popup, title, key, tools, tooltip):
     buttons = {}
     for tool, label in tools.items():
         btn = QToolButton(popup)
-        btn.setIcon(icons.build_icon(tool, active_color=theme.P.active_ink))
+        btn.setIcon(icons.build_icon(tool, active_color="active_ink"))
         btn.setIconSize(QSize(20, 20))
         btn.setAutoRaise(True)
         btn.setCheckable(True)
@@ -45,7 +44,7 @@ class ShapePopup(PanelFrame):
     def __init__(self, overlay):
         super().__init__()
         self._overlay = overlay
-        self.setStyleSheet(C.TOOLBAR_STYLE)
+        theme.style(self, theme.toolbar_style)
         self.buttons = tool_row(self, "Shapes", "shapes", SHAPE_LABELS, lambda label: f"{label} (Shift constrains)")
 
     def _pick(self, shape):

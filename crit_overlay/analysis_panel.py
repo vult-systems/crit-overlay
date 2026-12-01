@@ -11,7 +11,7 @@ everything. A frameless panel like the toolbar's menus
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import analysis
-from . import constants as C
+from . import theme
 from . import icons
 from .ui_widgets import MenuRow, PanelHeader, ScrubField, place_popup, popup_frame
 
@@ -59,7 +59,7 @@ class AnalysisPanel:
     def __init__(self, overlay):
         o = self._overlay = overlay
         pop = self.popup = popup_frame()
-        pop.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+        theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
         v = QVBoxLayout(pop)
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(1)

@@ -73,7 +73,7 @@ class Page(QWidget):
 
 def tool_button(icon_name, checked=False, enabled=True, checkable=True):
     b = QToolButton()
-    b.setIcon(icons.build_icon(icon_name, active_color=theme.P.active_ink))
+    b.setIcon(icons.build_icon(icon_name, active_color="active_ink"))
     b.setIconSize(QSize(C.ICON_SIZE, C.ICON_SIZE))
     b.setFixedSize(theme.M.tool_button, theme.M.tool_button)
     b.setCheckable(checkable)
@@ -147,7 +147,7 @@ class TokensPage(Page):
                 pm.fill(QColor(value))
                 chip = QLabel(frame)
                 chip.setPixmap(pm)
-                chip.setStyleSheet(f"border: 1px solid {theme.P.border}; border-radius: 4px;")
+                theme.bind(chip, lambda w: w.setStyleSheet(f"border: 1px solid {theme.P.border}; border-radius: 4px;"))
                 cell = specimen(frame, f"{f.name}\n{value.upper()}", chip)
                 grid.addWidget(cell, i // 6, i % 6)
                 i += 1
@@ -199,13 +199,13 @@ class IconsPage(Page):
     def build(self):
         frame, v = card(self, "Branding")
         logo = QLabel(frame)
-        logo.setPixmap(theme.logo_pixmap(36, 3.0))
+        theme.bind(logo, lambda w: w.setPixmap(theme.logo_pixmap(36, 3.0)))
         logo.setFixedSize(*theme.logo_size(36))
         mark = QLabel(frame)
-        mark.setPixmap(theme.logo_pixmap(15, 3.0, mark=True))
+        theme.bind(mark, lambda w: w.setPixmap(theme.logo_pixmap(15, 3.0, mark=True)))
         mark.setFixedSize(*theme.logo_size(15, mark=True))
         big = QLabel(frame)
-        big.setPixmap(theme.logo_pixmap(96, 3.0))
+        theme.bind(big, lambda w: w.setPixmap(theme.logo_pixmap(96, 3.0)))
         big.setFixedSize(*theme.logo_size(96))
         grip = ToolbarGrip(frame, lambda *a: None, lambda: None, lambda: None)
         hatch = HatchRule(frame)
@@ -223,7 +223,8 @@ class IconsPage(Page):
                 if icons._phosphor_file(name, weight) is None:
                     continue
                 lab = QLabel(host)
-                lab.setPixmap(icons.build_icon(name, size=22, weight=weight).pixmap(QSize(22, 22), 3.0))
+                icon = icons.build_icon(name, size=22, weight=weight)
+                theme.bind(lab, lambda w, i=icon: w.setPixmap(i.pixmap(QSize(22, 22), 3.0)))
                 lab.setFixedSize(22, 22)
                 f.addWidget(specimen(host, name, lab))
             v.addWidget(host)
@@ -285,8 +286,8 @@ class ControlsPage(Page):
 
         frame, v = card(self, "Chips (ChipButton)")
         bold = lambda n, muted=False: icons.build_icon(  # noqa: E731
-            n, theme.P.ink_subtle if muted else None, size=theme.M.icon_hud, weight="bold",
-            active_color=theme.P.ink if muted else theme.P.active_ink)
+            n, "ink_subtle" if muted else None, size=theme.M.icon_hud, weight="bold",
+            active_color="ink" if muted else "active_ink")
         chips = []
         for caption, kw, checked in (
                 ("HUD, off", dict(text="COMPOSITION GUIDES", icon=bold("guides")), False),

@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout, QWidget
 
 from . import constants as C
-from . import theme
+from . import icons, theme
 from .ui_widgets import HexValidator, PanelFrame, PanelHeader, place_popup
 
 # Header title and panel ID for each target.
@@ -24,6 +24,10 @@ SWATCH = 18
 
 
 def swatch_icon(color, size=SWATCH, ring=False):
+    return icons.themed(lambda: _swatch(color, size, ring))
+
+
+def _swatch(color, size, ring):
     pm = QPixmap(size * 2, size * 2)
     pm.setDevicePixelRatio(2)
     pm.fill(Qt.GlobalColor.transparent)
@@ -38,6 +42,10 @@ def swatch_icon(color, size=SWATCH, ring=False):
 
 def add_swatch_icon(size=SWATCH):
     """An empty swatch slot with a plus: pin the current color."""
+    return icons.themed(lambda: _add_swatch(size))
+
+
+def _add_swatch(size):
     pm = QPixmap(size * 2, size * 2)
     pm.setDevicePixelRatio(2)
     pm.fill(Qt.GlobalColor.transparent)
@@ -176,7 +184,7 @@ class ColorPopup(PanelFrame):
         super().__init__()
         self._overlay = overlay
         self._target = target
-        self.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
+        theme.style(self, theme.toolbar_style, theme.field_style)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(10, 8, 10, 10)
         outer.setSpacing(6)
@@ -298,7 +306,7 @@ class ColorPopup(PanelFrame):
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(QColor(255, 255, 255, 70))
+        p.setPen(QColor(theme.P.border_strong))
         p.setBrush(c)
         p.drawRoundedRect(1, 1, 42, 42, 8, 8)
         p.end()
@@ -349,7 +357,7 @@ class ColorPopup(PanelFrame):
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(QColor(255, 255, 255, 70))
+        p.setPen(QColor(theme.P.border_strong))
         p.setBrush(c)
         p.drawRoundedRect(1, 1, 42, 42, 8, 8)
         p.end()

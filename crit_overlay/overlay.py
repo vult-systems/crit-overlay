@@ -122,7 +122,10 @@ class Overlay(QWidget):
         self._config = AppConfig()
         saved = self._config.load()
         # Appearance first: every widget below is built from this palette.
-        self.appearance = theme.use_appearance(saved["appearance"])
+        self.appearance = saved["appearance"]
+        theme.use_appearance(self.appearance)
+        # System follows Windows' app mode while running.
+        QGuiApplication.styleHints().colorSchemeChanged.connect(self._apply_appearance)
 
         self.setWindowTitle(f"{C.APP_NAME} v{C.APP_VERSION}")
         self.setWindowFlags(
@@ -318,7 +321,7 @@ class Overlay(QWidget):
             self._watch_screen(screen)
 
         self.hover_tip = QLabel("", self)
-        self.hover_tip.setStyleSheet(C.TOAST_STYLE)
+        theme.style(self.hover_tip, theme.toast_style)
         self.hover_tip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.hover_tip.hide()
         self._hover_tip_timer = QTimer(self)
@@ -352,7 +355,7 @@ class Overlay(QWidget):
         self._refresh_history_buttons()
 
         self.toast_label = QLabel("", self)
-        self.toast_label.setStyleSheet(C.TOAST_STYLE)
+        theme.style(self.toast_label, theme.toast_style)
         self.toast_label.hide()
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
@@ -1076,7 +1079,7 @@ class Overlay(QWidget):
         """amber: a tool (amber when active). Otherwise an option in the
         properties row, which shows selected as a neutral inset."""
         btn = QToolButton(parent)
-        btn.setIcon(icons.build_icon(icon_name, active_color=theme.P.active_ink if amber else theme.P.ink))
+        btn.setIcon(icons.build_icon(icon_name, active_color="active_ink" if amber else "ink"))
         btn.setIconSize(QSize(C.ICON_SIZE, C.ICON_SIZE))
         if size:
             btn.setFixedSize(size, size)
@@ -1107,7 +1110,7 @@ class Overlay(QWidget):
         lw, lh = theme.logo_size(36)
         logo.setFixedSize(lw, lh)
         dpr = max(1.0, float(self.devicePixelRatioF()))
-        logo.setPixmap(theme.logo_pixmap(36, max(2.0, dpr)))
+        theme.bind(logo, lambda w, d=max(2.0, dpr): w.setPixmap(theme.logo_pixmap(36, d)))
         h.addWidget(logo)
         text = QWidget(brand)
         grid = QGridLayout(text)
@@ -1137,7 +1140,7 @@ class Overlay(QWidget):
 
     def _build_panel(self):
         panel = ChromeFrame(self, tab=True)
-        panel.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
+        theme.style(panel, theme.toolbar_style, theme.field_style)
         v = QVBoxLayout(panel)
         left, top_pad, right, bottom = ChromeFrame.pads(tab=True)
         v.setContentsMargins(left + 12, top_pad + 9, right + 12, bottom + 6)
@@ -1558,7 +1561,8 @@ class Overlay(QWidget):
         dpr = max(1.0, float(self.devicePixelRatioF()))
         # In ink, like the rest of the chrome: the stroke shows the brush,
         # the swatch beside it the color.
-        self.preset_btn.setIcon(QIcon(brush_preview.preview(key, theme.P.ink, 48, 22, dpr, size=3.0)))
+        self.preset_btn.setIcon(icons.themed(lambda: QIcon(brush_preview.preview(key, theme.P.ink, 48, 22, dpr,
+                                                                                 size=3.0))))
         self.preset_btn.setToolTip(f"Brush: {self._preset_label(key)} (click to choose, or click the Brush "
                                    "tool again)")
 
@@ -1605,7 +1609,7 @@ class Overlay(QWidget):
 
     def _menu_popup(self):
         menu = PanelFrame()
-        menu.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+        theme.style(menu, theme.toolbar_style, theme.field_style, theme.menu_style)
         v = QVBoxLayout(menu)
         v.setContentsMargins(6, 6, 6, 6)
         v.setSpacing(1)
@@ -1687,16 +1691,12 @@ class Overlay(QWidget):
             b.setText(name.capitalize())
             b.setCheckable(True)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(f"{name.capitalize()} interface. Applies the next time {C.APP_NAME} starts")
+            b.setToolTip("Follow the Windows app mode" if name == "system" else f"{name.capitalize()} interface")
             b.clicked.connect(lambda checked=False, n=name: self._set_appearance(n))
             r.addWidget(b)
             self.appearance_buttons[name] = b
         r.addStretch(1)
         v.addLayout(r)
-        self.appearance_note = QLabel(f"Applies when {C.APP_NAME} next starts", pop)
-        self.appearance_note.setObjectName("Hint")
-        self.appearance_note.hide()
-        v.addWidget(self.appearance_note)
         self._menu_heading(pop, v, "PRESSURE RESPONSE")
         r = QHBoxLayout()
         r.setSpacing(2)
@@ -1771,18 +1771,25 @@ class Overlay(QWidget):
             b.setChecked(name == self.pressure_curve)
         for name, b in self.appearance_buttons.items():
             b.setChecked(name == self.appearance)
-        # The interface keeps the palette it started with until a restart.
-        self.appearance_note.setVisible(self.appearance != theme.P.name)
 
     def _set_appearance(self, name):
-        """Save the appearance for the next start. The running interface
-        was built from one palette and keeps it (theme.use_appearance)."""
+        """Save the appearance and switch the running interface to it."""
         if name not in theme.APPEARANCES:
             return
         self.appearance = name
         self._save_settings()
         self._sync_prefs()
-        self.prefs_popup.adjustSize()
+        self._apply_appearance()
+
+    def _apply_appearance(self, *_scheme):
+        """Repaint the interface in the palette the appearance resolves to
+        (System changes with Windows). Widgets stay as they are, so the
+        capture, annotations, history, tools and panel positions do too."""
+        if theme.resolve(self.appearance) == theme.P.name:
+            return
+        theme.use_appearance(self.appearance)
+        theme.refresh_widgets()
+        self.update()
 
     def _show_prefs(self):
         self._sync_prefs()
@@ -2543,7 +2550,7 @@ class Overlay(QWidget):
         self.shape_btn.setChecked(mode in SHAPES)
         if mode in CRITIQUE and mode != self._last_critique:
             self._last_critique = mode
-            self.critique_btn.setIcon(icons.build_icon(mode, active_color=theme.P.active_ink))
+            self.critique_btn.setIcon(icons.build_icon(mode, active_color="active_ink"))
         self.critique_btn.setChecked(mode in CRITIQUE)
         if mode in CRITIQUE:
             self.setCursor(Qt.CursorShape.CrossCursor)
@@ -2804,7 +2811,12 @@ class Overlay(QWidget):
         self.marker_number.caption = "No." if m is not None else "Next"
         text = m.extra.get("text", "auto") if m is not None else self.marker_text
         self.marker_text_btn.setText({"auto": "Aa", "light": "A", "dark": "A"}[text])
-        self.marker_text_btn.setStyleSheet({"auto": "", "light": "color: #ffffff;", "dark": "color: #8b8b93;"}[text])
+        # Light and dark preview the number on the marker's own color (the
+        # canvas colors from brush.marker_text_color), readable in either theme.
+        fill = m.color if m is not None else self.color.name()
+        ink = {"light": "#ffffff", "dark": "#111113"}.get(text)
+        self.marker_text_btn.setStyleSheet(
+            f"background: {fill}; color: {ink}; border-radius: {theme.M.radius_chip}px;" if ink else "")
         self.marker_text_btn.setToolTip(f"Number color: {text} (click to change)")
         if m is not None:
             self.marker_size_field.setValue(round(brush.local_rect(m).height() * self._view_scale()), emit=False)
@@ -3046,7 +3058,7 @@ class Overlay(QWidget):
 
     def _backdrop_icon(self, value):
         if value is None:
-            return icons.build_icon("backdrop", theme.P.ink_subtle, weight="bold", size=18)
+            return icons.build_icon("backdrop", "ink_subtle", weight="bold", size=18)
         return swatch_icon("#ffffff" if value == "white" else "#000000", 16)
 
     def _set_backdrop(self, value):

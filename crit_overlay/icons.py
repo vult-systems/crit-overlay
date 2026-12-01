@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QIcon, QIconEngine, QPainter, QPainterPath, QPen, QPixmap
 
 from . import theme
 
@@ -343,7 +343,7 @@ PHOSPHOR = {
     "margin_band": "square-logo", "close_capture": "image-broken", "backdrop": "placeholder",
     "analysis": "image-square", "mirror_h": "arrows-left-right", "mirror_v": "arrows-down-up", "compare": "eye",
     "guides": "grid-nine", "marker": "number-circle-one", "spotlight": "flashlight", "callout": "magnifying-glass",
-    "rotate": "arrow-arc-right", "ruler": "ruler", "preset": "paint-brush",
+    "rotate": "arrow-arc-right", "rotation": "arrow-clockwise", "ruler": "ruler", "preset": "paint-brush",
 }
 WEIGHTS = ("regular", "bold")
 _svg_cache = {}
@@ -379,9 +379,52 @@ def _svg_pixmap(path, color, size, dpr):
     return pm
 
 
+class _ThemeEngine(QIconEngine):
+    """An icon that follows the palette: it draws from `factory()`, a plain
+    QIcon built for the current palette, rebuilt when the palette changes.
+    Buttons holding it update on a repaint, with no new setIcon."""
+
+    def __init__(self, factory):
+        super().__init__()
+        self._factory = factory
+        self._built = None
+        self._for = None
+
+    def _icon(self):
+        if self._for is not theme.P:
+            self._built, self._for = self._factory(), theme.P
+        return self._built
+
+    def paint(self, painter, rect, mode, state):
+        self._icon().paint(painter, rect, Qt.AlignmentFlag.AlignCenter, mode, state)
+
+    def pixmap(self, size, mode, state):
+        return self._icon().pixmap(size, mode, state)
+
+    def scaledPixmap(self, size, mode, state, scale):
+        return self._icon().pixmap(size, scale, mode, state)
+
+    def actualSize(self, size, mode, state):
+        return self._icon().actualSize(size, mode, state)
+
+    def clone(self):
+        return _ThemeEngine(self._factory)
+
+
+def themed(factory):
+    """A QIcon drawn by `factory()` for whichever palette is current."""
+    return QIcon(_ThemeEngine(factory))
+
+
 def build_icon(name, color=None, size=SIZE, weight="regular", active_color=None):
     """`name`'s icon in `color` (the theme's ink by default). With
-    `active_color`, the checked state (on amber) gets its own pixmaps."""
+    `active_color`, the checked state (on amber) gets its own pixmaps.
+    Colors may be palette roles ("ink_subtle", "active_ink"), which follow
+    the palette when it changes."""
+    return themed(lambda: _static_icon(name, theme.color(color), size, weight, theme.color(active_color)))
+
+
+def _static_icon(name, color, size, weight, active_color):
     color = color or theme.P.ink
     path = _phosphor_file(name, weight)
     if path is not None:
@@ -401,6 +444,10 @@ def build_icon(name, color=None, size=SIZE, weight="regular", active_color=None)
 
 
 def build_color_swatch_icon(color, size=SIZE):
+    return themed(lambda: _static_swatch(color, size))
+
+
+def _static_swatch(color, size):
     pixmap, painter = _canvas(size)
     painter.setPen(QPen(QColor(theme.P.border_strong), max(1.0, size * 0.05)))
     painter.setBrush(QBrush(QColor(color)))
@@ -412,6 +459,10 @@ def build_color_swatch_icon(color, size=SIZE):
 def indicator_icon(kind, checked, size=16):
     """A check box ("check") or radio dot ("radio") for menu rows, crisp at
     any scale."""
+    return themed(lambda: _static_indicator(kind, checked, size))
+
+
+def _static_indicator(kind, checked, size):
     icon = QIcon()
     for dpr in (1.0, 2.0, 3.0):
         pm = QPixmap(round(size * dpr), round(size * dpr))
@@ -453,6 +504,10 @@ def indicator_icon(kind, checked, size=16):
 def build_badged_icon(name, size=SIZE, weight="regular"):
     """`name`'s icon with a small accent dot in its top-right corner: the
     Canvas HUD's way of saying a feature is on."""
+    return themed(lambda: _static_badged(name, size, weight))
+
+
+def _static_badged(name, size, weight):
     base = build_icon(name, size=size, weight=weight)
     icon = QIcon()
     for dpr in (1.0, 2.0, 3.0):

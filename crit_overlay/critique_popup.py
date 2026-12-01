@@ -2,7 +2,7 @@
 spotlight, detail callout), opened from the toolbar's critique button.
 Same pattern as ShapePopup."""
 
-from . import constants as C
+from . import theme
 from .shape_popup import tool_row
 from .ui_widgets import PanelFrame, place_popup
 
@@ -17,7 +17,7 @@ class CritiquePopup(PanelFrame):
     def __init__(self, overlay):
         super().__init__()
         self._overlay = overlay
-        self.setStyleSheet(C.TOOLBAR_STYLE)
+        theme.style(self, theme.toolbar_style)
         self.buttons = tool_row(self, "Critique", "critique", CRITIQUE_LABELS, lambda label: f"{label} (K cycles)")
 
     def _pick(self, tool):

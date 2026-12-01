@@ -2,9 +2,10 @@
 backgrounds, and reload.
 
 Reload (F5, or automatically when a source file changes) restarts the
-lab process on the same page, size, background and width. A fresh process
-is the only reload that is always right: style sheets, icons and constants
-are computed at import, and widgets hold references to the old classes.
+lab process on the same page, size, background, width and appearance. A
+fresh process is the only reload that is always right: widgets hold
+references to the old classes. Appearance switches live, through the
+app's own Preferences path (Overlay._set_appearance).
 
 Screenshot (Ctrl+Shift+S) saves the whole current page, on its background,
 as a PNG under Pictures\\CritOverlay UI Lab and copies it to the clipboard.
@@ -16,14 +17,14 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QPoint, QRectF, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QFileSystemWatcher, QPoint, QPointF, QRectF, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
                                QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from crit_overlay import constants as C
 from crit_overlay import icons, theme
-from crit_overlay.ui_widgets import HatchRule
+from crit_overlay.ui_widgets import HatchRule, paint_caret
 
 from .pages import PAGES
 from .sandbox import WIDTHS, Sandbox, sample_image
@@ -54,12 +55,32 @@ def lab_style(p=None):
     QCheckBox {{ color: {p.ink}; }}
     QToolButton#LabButton:hover {{ background: {p.surface_alt}; border-color: {p.border_strong}; }}
     QToolButton#LabButton:checked {{ background: {p.surface_inset}; border-color: {p.border_strong}; }}
+    QWidget#LabSeg {{ background: {p.surface_inset}; border: 1px solid {p.border};
+                      border-radius: {theme.M.radius_chip + 1}px; }}
+    QToolButton#LabSegButton {{ border: none; border-radius: {theme.M.radius_chip}px; padding: 3px 10px;
+                                background: transparent; color: {p.ink_muted}; }}
+    QToolButton#LabSegButton:hover {{ background: {p.ink_rgba(p.hover_a)}; color: {p.ink}; }}
+    QToolButton#LabSegButton:checked {{ background: {p.active}; color: {p.active_ink}; font-weight: 600; }}
     QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
     QLabel#LabPageTitle {{ font-size: 20px; font-weight: 600; color: {p.ink}; }}
     QLabel#LabBlurb {{ color: {p.ink_muted}; }}
     QLabel#LabCaption {{ color: {p.ink_muted}; font-size: {theme.T.caption_px}px; }}
+    QComboBox#LabCombo {{ padding: 3px 24px 3px 8px; border-radius: {theme.M.radius_chip}px; }}
+    QComboBox#LabCombo::drop-down {{ border: none; width: 20px; }}
+    QComboBox#LabCombo::down-arrow {{ image: none; width: 0px; height: 0px; }}
     QStatusBar {{ background: {p.surface}; color: {p.ink_muted}; border-top: 1px solid {p.border}; }}
 """ + theme.field_style(p)
+
+
+class LabCombo(QComboBox):
+    """A combo box with the chrome's own caret (as the font list draws)."""
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        paint_caret(p, QPointF(self.width() - 12, self.height() / 2), QColor(theme.P.ink_muted))
+        p.end()
 
 
 class Backdrop(QWidget):
@@ -84,7 +105,10 @@ class Backdrop(QWidget):
             scale = max(rect.width() / src.width(), rect.height() / src.height())
             p.drawImage(QRectF(0, 0, src.width() * scale, src.height() * scale), self._art, src)
         else:
-            p.fillRect(rect, QColor({"Mockup": "#c4c4c4", "Surface": theme.P.surface_alt,
+            # The mockup's grey has a graphite counterpart, so page text
+            # (in the palette's ink) stays readable in either appearance.
+            mockup = "#c4c4c4" if theme.P.name == "light" else "#38383b"
+            p.fillRect(rect, QColor({"Mockup": mockup, "Surface": theme.P.surface_alt,
                                      "Dark": "#1e1e1e"}[self.mode]))
 
     def paintEvent(self, e):
@@ -99,14 +123,14 @@ class LabWindow(QMainWindow):
         self.setWindowTitle("CritOverlay UI Lab")
         # First: the sandbox's overlay sets the palette everything else is built from.
         self.sandbox = Sandbox(appearance)
-        self.appearance = theme.P.name
+        self.appearance = self.sandbox.overlay.appearance
         self.setWindowIcon(icons.build_icon("settings"))
         self.pages = [None] * len(PAGES)
         self._width = width
 
         root = QWidget(self)
         root.setObjectName("LabRoot")
-        root.setStyleSheet(lab_style())
+        theme.style(root, lab_style)
         self.setCentralWidget(root)
         v = QVBoxLayout(root)
         v.setContentsMargins(0, 0, 0, 0)
@@ -169,36 +193,22 @@ class LabWindow(QMainWindow):
         h.setContentsMargins(16, 10, 16, 10)
         h.setSpacing(12)
         mark = QLabel(bar)
-        mark.setPixmap(theme.logo_pixmap(15, 3.0, mark=True))
+        theme.bind(mark, lambda w: w.setPixmap(theme.logo_pixmap(15, 3.0, mark=True)))
         mark.setFixedSize(*theme.logo_size(15, mark=True))
         h.addWidget(mark)
         title = QLabel("CritOverlay /  UI Lab", bar)
         title.setObjectName("LabTitle")
         h.addWidget(title)
         h.addWidget(HatchRule(bar, 6), 1, Qt.AlignmentFlag.AlignVCenter)
-        for name in BACKGROUNDS:
-            b = QToolButton(bar)
-            b.setObjectName("LabButton")
-            b.setText(name)
-            b.setCheckable(True)
-            b.setAutoExclusive(True)
-            b.setChecked(name == background)
-            b.clicked.connect(lambda checked=False, n=name: self.backdrop.set_mode(n))
-            h.addWidget(b)
-        h.addSpacing(8)
-        # Appearance: a reload into the other palette, keeping the page,
-        # width, background and auto reload.
-        for name in theme.APPEARANCES:
-            b = QToolButton(bar)
-            b.setObjectName("LabButton")
-            b.setText(name.capitalize())
-            b.setCheckable(True)
-            b.setChecked(name == self.appearance)
-            b.setToolTip(f"Show the real components in the {name} appearance (reloads)")
-            b.clicked.connect(lambda checked=False, n=name: self._set_appearance(n))
-            h.addWidget(b)
-        h.addSpacing(8)
-        self.widths = QComboBox(bar)
+        h.addWidget(self._segmented(bar, BACKGROUNDS, background, self.backdrop_mode,
+                                    lambda n: f"Show the components on the {n.lower()} background"))
+        # Appearance: switched live, as Preferences does in the app.
+        self.appearance_buttons = self._segmented(
+            bar, theme.APPEARANCES, self.appearance, self._set_appearance,
+            lambda n: "Follow the Windows app mode" if n == "system" else f"Show the {n} appearance").buttons
+        h.addWidget(self.appearance_buttons["light"].parentWidget())
+        self.widths = LabCombo(bar)
+        self.widths.setObjectName("LabCombo")
         self.widths.setToolTip("Lay out the toolbar and Canvas HUD as on a monitor this wide (logical px)")
         for value, label in WIDTHS:
             self.widths.addItem(label, value)
@@ -225,6 +235,32 @@ class LabWindow(QMainWindow):
         meta.setObjectName("LabMeta")
         h.addWidget(meta)
         return bar
+
+    def _segmented(self, parent, names, current, on_pick, tip):
+        """One choice from a few: an inset group whose selection is amber,
+        as the app marks what's active."""
+        group = QWidget(parent)
+        group.setObjectName("LabSeg")
+        group.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        h = QHBoxLayout(group)
+        h.setContentsMargins(2, 2, 2, 2)
+        h.setSpacing(2)
+        group.buttons = {}
+        for name in names:
+            b = QToolButton(group)
+            b.setObjectName("LabSegButton")
+            b.setText(name.capitalize())
+            b.setCheckable(True)
+            b.setAutoExclusive(True)
+            b.setChecked(name == current)
+            b.setToolTip(tip(name))
+            b.clicked.connect(lambda checked=False, n=name: on_pick(n))
+            h.addWidget(b)
+            group.buttons[name] = b
+        return group
+
+    def backdrop_mode(self, mode):
+        self.backdrop.set_mode(mode)
 
     def show_page(self, index):
         area = self.stack.widget(index)
@@ -295,8 +331,13 @@ class LabWindow(QMainWindow):
             self._reload_timer.start()  # editors save in bursts
 
     def _set_appearance(self, name):
-        if name != self.appearance:
-            self.reload(appearance=name)
+        """Switch live, through the app's own Preferences path."""
+        self.appearance = name
+        self.sandbox.overlay._set_appearance(name)
+        self.appearance_buttons[name].setChecked(True)
+        page = self.current_page()
+        if page is not None:
+            page.refresh()
 
     def reload(self, appearance=None):
         g = self.geometry()
