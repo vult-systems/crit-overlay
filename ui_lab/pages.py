@@ -26,7 +26,7 @@ from crit_overlay.ui_widgets import (ChipButton, Collapsible, HatchRule, HexVali
                                      size_field)
 
 from .layout import FlowLayout, LabCombo, Plate, card, row, specimen
-from . import applied, margin_studies, micrographics, studies
+from . import applied, library_studies, margin_studies, micrographics, studies
 from .sandbox import MODES, embed, fresh, sample_image
 
 
@@ -935,6 +935,16 @@ class AppliedPage(Page):
             w.update()
 
 
+class LibraryStudiesPage(Page):
+    title, group = "Crit Library studies", "Studies in progress"
+    blurb = ("The Crit Library (issue #37): the library panel, the Proportion instrument and crit notes on the "
+             "canvas, the margin legend, and editing, in the Technical Instrument language. Lab only until a "
+             "direction is chosen.")
+
+    def build(self):
+        library_studies.build(self)
+
+
 PAGES = (TokensPage, PaletteStudiesPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage,
-         PanelsPage, LayoutPage, MarginStudiesPage, MicrographicsPage,
+         PanelsPage, LayoutPage, LibraryStudiesPage, MarginStudiesPage, MicrographicsPage,
          AppliedPage)
