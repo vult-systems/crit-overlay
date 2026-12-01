@@ -4,9 +4,9 @@
 
 **Added**
 
-- The usage guide opens with a labelled diagram of the toolbar and a
-  one-page map of the keys worth learning first, each in light and dark,
-  linked from the README.
+- A labelled diagram of the toolbar and a one-page map of the keys worth
+  learning first, each in light and dark, on the README and at the top
+  of the usage guide.
 
 **Build**
 
