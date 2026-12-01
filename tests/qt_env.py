@@ -16,3 +16,20 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen:configfile=" + os.path.relpath(_confi
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
+
+
+def _destroy_windows():
+    """Destroy the windows tests leave behind (panels are parentless top-level
+    windows; some tests make a second overlay) while Qt and Python are both
+    alive. Left to interpreter shutdown, the offscreen platform can crash
+    there (heap corruption), after every test has passed. The app itself
+    exits cleanly on the Windows platform."""
+    for w in app.topLevelWidgets():
+        w.deleteLater()
+    app.processEvents()
+    app.processEvents()
+
+
+import atexit  # noqa: E402
+
+atexit.register(_destroy_windows)

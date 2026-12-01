@@ -54,11 +54,12 @@ class ConfigTests(unittest.TestCase):
 
     def test_round_trip(self):
         cfg = AppConfig(self.path)
-        cfg.save(color="#123456", size=20, opacity=0.5, smoothing=0.3, backdrop="black", backdrop_opacity=0.7)
+        cfg.save(color="#123456", size=20, opacity=0.5, smoothing=0.3, backdrop_opacity=0.7)
         loaded = AppConfig(self.path).load()
         self.assertEqual(loaded["color"], "#123456")
         self.assertEqual(loaded["size"], 20)
-        self.assertEqual(loaded["backdrop"], "black")
+        self.assertAlmostEqual(loaded["backdrop_opacity"], 0.7)
+        self.assertNotIn("backdrop", loaded, "whether a backdrop is on is session state")
 
     def test_garbage_values_fall_back_to_defaults(self):
         self.path.write_text(
@@ -69,12 +70,56 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(loaded["color"], C.DEFAULT_COLOR)
         self.assertEqual(loaded["size"], C.MAX_SIZE)
         self.assertEqual(loaded["opacity"], C.DEFAULT_OPACITY)
-        self.assertIsNone(loaded["backdrop"])
         self.assertEqual(loaded["backdrop_opacity"], 0.1)
+
+    def test_appearance_round_trips_and_falls_back(self):
+        self.assertEqual(AppConfig(self.path).load()["appearance"], "light", "default")
+        AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0,
+                                  backdrop_opacity=0.5, appearance="dark")
+        self.assertEqual(AppConfig(self.path).load()["appearance"], "dark")
+        AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0,
+                                  backdrop_opacity=0.5, appearance="system")
+        self.assertEqual(AppConfig(self.path).load()["appearance"], "system")
+        self.path.write_text("[ui]\nappearance=purple\n", encoding="utf-8")
+        self.assertEqual(AppConfig(self.path).load()["appearance"], "light", "unknown value")
+
+    def test_factory_colors_come_from_the_palettes_and_saved_ones_stay(self):
+        from crit_overlay import guides, palettes
+        self.assertEqual(C.DEFAULT_COLOR, palettes.get("amber", 400).lower())
+        self.assertEqual(C.DEFAULT_MARGIN_COLOR, palettes.get("paper", 50).lower())
+        self.assertEqual(guides.GuideSettings().color, palettes.get("amber", 400).lower())
+        fresh = AppConfig(self.path).load()
+        self.assertEqual((fresh["color"], fresh["margin_color"]), (C.DEFAULT_COLOR, C.DEFAULT_MARGIN_COLOR))
+        # Colors that are just the old factory defaults follow the new ones
+        # (every earlier version saved them unasked) ...
+        self.path.write_text("[meta]\nsettings_version=4\n[brush]\ncolor=#FF4B4B\n[margin]\ncolor=#ffffff\n",
+                             encoding="utf-8")
+        loaded = AppConfig(self.path).load()
+        self.assertEqual((loaded["color"], loaded["margin_color"]), (C.DEFAULT_COLOR, C.DEFAULT_MARGIN_COLOR))
+        # ... and colors the user chose stay.
+        self.path.write_text("[meta]\nsettings_version=4\n[brush]\ncolor=#123456\n[margin]\ncolor=#000000\n",
+                             encoding="utf-8")
+        loaded = AppConfig(self.path).load()
+        self.assertEqual((loaded["color"], loaded["margin_color"]), ("#123456", "#000000"))
+        # Once migrated, an old-default value is the user's choice.
+        AppConfig(self.path).save(color="#ff4b4b", size=3, opacity=1, smoothing=0, backdrop_opacity=0.5)
+        self.assertEqual(AppConfig(self.path).load()["color"], "#ff4b4b")
+
+    def test_reset_preferences_restores_factory_defaults_and_keeps_compat(self):
+        self.path.write_text("[compat]\ninput=mouse\n", encoding="utf-8")
+        fresh = AppConfig(self.path).load()
+        cfg = AppConfig(self.path)
+        cfg.save(color="#123456", size=30, opacity=0.4, smoothing=0.5, backdrop_opacity=0.9,
+                 margin_width=50, margin_sides=(1, 2, 3, 4), margin_linked=False, margin_color="#000000",
+                 recent_colors=["#123456"], favorite_colors=["#654321"], appearance="dark")
+        self.assertNotEqual(AppConfig(self.path).load(), fresh)
+        self.assertEqual(cfg.reset_preferences(), fresh)
+        self.assertEqual(AppConfig(self.path).load(), fresh)
+        self.assertIn("input=mouse", self.path.read_text(encoding="utf-8"))
 
     def test_compat_section_survives_a_save(self):
         self.path.write_text("[compat]\ninput=mouse\n", encoding="utf-8")
-        AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0, backdrop=None, backdrop_opacity=0.5)
+        AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0, backdrop_opacity=0.5)
         self.assertIn("input=mouse", self.path.read_text(encoding="utf-8"))
 
 
@@ -105,9 +150,10 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(cfg.migrated_from, 1)
         self.assertEqual(cfg.load(), {
             "color": "#4dabf7", "size": 23, "opacity": 0.8, "smoothing": 0.25,
-            "backdrop": "white", "backdrop_opacity": 0.65,
+            # The backdrop's on/off is no longer saved; its strength is.
+            "backdrop_opacity": 0.65,
             # Added after v1.4.2 (#10): absent from old files, so defaults.
-            "margin_enabled": C.DEFAULT_MARGIN_ENABLED, "margins": [C.DEFAULT_MARGIN_SIZE] * 4,
+            "margin_width": C.DEFAULT_MARGIN_SIZE, "margin_sides": [C.DEFAULT_MARGIN_SIZE] * 4,
             "margin_linked": True,
             "margin_color": C.DEFAULT_MARGIN_COLOR, "margin_opacity": C.DEFAULT_MARGIN_OPACITY,
             # Text tool prototype: absent from old files, so defaults.
@@ -119,6 +165,12 @@ class MigrationTests(unittest.TestCase):
             "pressure_curve": "normal", "eraser_style": "hard", "eraser_opacity": 1.0,
             "recent_colors": [], "favorite_colors": [], "toolbar_positions": {},
             "brush_cursor": "outline",
+            # Redesign: older files keep the light appearance.
+            "appearance": "light",
+            # Geometric defaults: new, so dotted 1.5 px.
+            "line_styles": {"shape": "dotted", "callout": "dotted", "spotlight": "dotted"},
+            "outlines": {"shape": 1.5, "callout": 1.5, "spotlight": 1.5, "marker": 1.5},
+            "marker_look": "dotted",
         })
         q = QSettings(str(self.path), QSettings.Format.IniFormat)
         self.assertEqual(int(q.value("meta/settings_version")), SETTINGS_VERSION)

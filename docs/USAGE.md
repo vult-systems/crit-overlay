@@ -10,7 +10,7 @@
 | B | Brush (click the toolbar button again to choose a brush) |
 | E | Eraser (click again for hard or soft) |
 | U | Shapes: rectangle, ellipse, line, arrow (press again to cycle) |
-| T | Text (Ctrl+Enter commits, Esc cancels) |
+| T | Text (click again for typography). Enter accepts, Shift+Enter breaks a line, Esc cancels |
 | K | Critique tools: numbered marker, spotlight, detail callout (press again to cycle) |
 | [ / ] | Size down / up |
 | Alt + right-drag | Size (sideways) and opacity (up and down) on the canvas, for brushes, erasers and shapes |
@@ -74,8 +74,11 @@ rotation and so on.
 The **More** menu has Close capture (back to drawing on the live screen),
 Fit and Actual pixels, the screenshots folder, pass-through, Hide
 interface, Next monitor, Preferences and Exit. **Preferences** holds the
-pen pressure response (Soft, Normal, Firm), the brush cursor, the
-stabilizer, the input diagnostic and Start with Windows.
+app-wide settings: appearance, the input diagnostic, Start with Windows and
+the factory reset. How the brush feels is in **Brush options** (click the
+Brush tool again): the brushes, size, opacity, per-brush pressure controls,
+the pressure response (Soft, Normal, Firm), the stabilizer and the brush
+cursor.
 
 The **Canvas HUD** sits under a capture (at the bottom of the screen
 without one). It holds the margin, the backdrop, composition guides and
@@ -88,27 +91,89 @@ image analysis.
   opacity (each brush has its own pressure settings), and tilt-aware
   brushes respond to pen tilt. Erasers remove strokes from the image and
   the margin alike.
+- **The eraser** erases drawings partly, as always, and removes any
+  annotation it touches whole: rectangles, ellipses, lines, arrows, text,
+  callouts, spotlights and markers. Touching means what is drawn: an
+  outline, or inside a filled shape, marker, spotlight or callout. Passing
+  through the empty middle of an outline doesn't count. One stroke of the
+  eraser is one undo step.
 - **Shapes and text** stay editable. With **Select** (V), click one to
   move it, drag a corner to resize, drag the round handle (or type an
   angle) to rotate, and change its color, size or font from the properties
   row. Text side handles set a wrap width. Edits keep the stacking order and
   anything erased across them.
-- **Fonts:** IBM Plex Sans (default), IBM Plex Mono, Barlow Condensed,
-  Kalam, Architects Daughter and Permanent Marker, with their real weights.
-- Freehand strokes can't be selected; erase or undo them instead. One
-  annotation is selected at a time.
+- **Geometry is dotted by default:** rectangles, ellipses, lines, arrows,
+  callouts, spotlight edges, markers and composition guides start as 1.5 px
+  dots. Solid and Dashed are in the properties row (shapes) or the critique
+  panel. **Width** sets a shape's line width, apart from the brush size; a
+  dotted line's dots are exactly that wide, on screen and in the export.
+  These defaults are saved; Reset to factory defaults brings back dotted
+  1.5 px lines.
+- **Fills:** rectangles and ellipses can be filled. The fill swatch at the
+  end of the properties row opens the Fill panel: Fill on or off, its own
+  color and opacity, and Outline on or off for a fill-only shape. The
+  outline keeps the row's color, opacity, width and line style. Fills are
+  off to start.
+- **One editing rule** for shapes and critique tools: with nothing to edit,
+  a setting (line style, width, a tool's options) applies to the next
+  annotation. Right after you draw one, while its tool is still active, it
+  changes that annotation and the next ones. With an annotation selected,
+  it changes only that one. Every edit is one undo step. Markers are the
+  exception: their settings always set up the next marker, so the one you
+  just placed stays as it is until you select it.
+- **Text:** click to type; Enter accepts, Shift+Enter starts a new line
+  and Esc cancels. Click an existing text with the Text tool (or
+  double-click it with Select) to edit it. Tool shortcuts type as letters
+  while you edit.
+- **Typography:** click the Text tool again, or the font chip in the
+  properties row, for the typography panel: a live specimen, the family,
+  its real styles, size, opacity, alignment, rotation (for a selected
+  text) and color. The row keeps the font chip, size, alignment, opacity
+  and color.
+- **Fonts:** IBM Plex Sans (default), IBM Plex Sans Condensed, IBM Plex
+  Mono, IBM Plex Serif and Kalam, with their real weights. **More fonts**
+  lists Barlow Condensed, Architects Daughter and Permanent Marker (still
+  bundled) and every font installed on the computer, with a filter.
+- **Selecting several:** with Select, Shift+click adds or removes one, and
+  dragging from empty canvas draws a marquee around what you want
+  (Shift+drag adds to the selection). Click empty canvas to clear it.
+  Drag any selected item, or use the arrow keys, to move them all; Delete,
+  Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D work on all of them. The properties
+  row shows what they have in common (line style, width, opacity, color,
+  fill) and changes all of them; different values show as MIXED. Each
+  change is one undo step.
+- **Drawings** (freehand strokes) select and move like annotations, alone
+  or with others, keeping their brush texture, pressure and anything
+  erased from them. They don't resize or rotate.
 
 ## Critique tools
 
-Press **K** or use the critique button on the toolbar.
+Press **K** (it cycles the three) or use the critique button on the
+toolbar. The properties row shows all three tools: Detail callout,
+Spotlight and Numbered marker. Picking one opens its **critique panel**,
+with a diagram of what it will do and every setting; click the active tool
+again to close or reopen the panel. Starting an annotation closes the panel
+and keeps the tool. With a marker, spotlight or callout selected, the panel
+shows and edits that one.
+
+The row also has quick controls for the current tool, sharing one state
+with the panel: Zoom, Outline and Color for callouts; Dim, Outline and Color
+for spotlights; Size, Next, Opacity and Color for markers.
 
 - **Numbered markers** count up as you place them. Shift+N restarts at 1.
-  Markers work anywhere.
+  **Next** steps one number at a time when you drag or scroll it, over
+  1 to 99; click it to type a higher number (up to 999).
+  Markers work anywhere. They come as a dotted outline (the default), a
+  solid outline or filled, in circles or squares. Auto numbers contrast
+  with a filled marker and take an outlined marker's color.
 - **Spotlights** dim everything outside the shapes you draw. *Single* keeps
   one spotlight; *Multiple* lets several share one dim. They can be moved,
   resized and rotated with Select.
 - **Detail callouts** magnify part of the image in a separate view, with
   independent Zoom and Size. Drag the source or the view to place them.
+- **Outline** sets the line width of callout rings and connectors,
+  spotlight edges and outlined markers, apart from their size. Each tool
+  keeps its own, and its own line style.
 - All three export at full resolution. Spotlights and callouts need a
   capture.
 

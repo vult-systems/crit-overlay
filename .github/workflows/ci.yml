@@ -5,6 +5,7 @@
 # What runs depends on the files changed (against the PR base, or the previous
 # main commit for a push):
 #   docs/**, top-level *.md, LICENSE   docs link check only
+#   ui_lab/** (development only)       also lint
 #   tests/**                           also lint, the libmypaint build and unit tests
 #   anything else                      also both builds (build.bat, self-tests)
 # A push to main runs nothing when a pull request already passed full
@@ -48,6 +49,7 @@ jobs:
       docs: ${{ steps.plan.outputs.docs }}
       code: ${{ steps.plan.outputs.code }}
       build: ${{ steps.plan.outputs.build }}
+      lint: ${{ steps.plan.outputs.lint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,8 +65,10 @@ jobs:
         run: |
           set -euo pipefail
           tree=$(git rev-parse 'HEAD^{tree}')
+          # emit docs code build [lint]; lint defaults to code.
           emit() {
-            printf 'tree=%s\ndocs=%s\ncode=%s\nbuild=%s\n' "$tree" "$1" "$2" "$3" | tee -a "$GITHUB_OUTPUT"
+            printf 'tree=%s\ndocs=%s\ncode=%s\nbuild=%s\nlint=%s\n' "$tree" "$1" "$2" "$3" "${4:-$2}" \
+              | tee -a "$GITHUB_OUTPUT"
           }
 
           # Called by release.yml: the caller decides.
@@ -94,16 +98,18 @@ jobs:
             emit true true true; exit 0
           fi
           echo "$files" | sed 's/^/changed: /'
-          code=false; build=false
+          code=false; build=false; lint=false
           while IFS= read -r f; do
             case "$f" in
               ""|docs/*|LICENSE) ;;
+              ui_lab/*) lint=true ;;  # development only: never imported by the app or packaged
               */*) [[ "$f" == tests/* ]] && code=true || { code=true; build=true; } ;;
               *.md) ;;
               *) code=true; build=true ;;
             esac
           done <<< "$files"
-          emit true "$code" "$build"
+          [ "$code" = true ] && lint=true
+          emit true "$code" "$build" "$lint"
 
   docs:
     needs: changes
@@ -115,7 +121,7 @@ jobs:
 
   lint:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.lint == 'true'
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,9 +131,9 @@ jobs:
           cache: pip
           cache-dependency-path: packaging/requirements-lint.txt
       - run: "python -m pip install --require-hashes --only-binary=:all: -r packaging/requirements-lint.txt"
-      - run: python -m pyflakes crit_overlay packaging tests
+      - run: python -m pyflakes crit_overlay packaging tests ui_lab
       # Invalid escapes etc. are only warnings today; fail on them now.
-      - run: python -W error -m compileall -q -f crit_overlay packaging tests
+      - run: python -W error -m compileall -q -f crit_overlay packaging tests ui_lab
 
   # The brush engine. Builds mypaint.dll once from the hash-pinned sources
   # (third_party/libmypaint/build_libmypaint.py, MSVC and CMake from the

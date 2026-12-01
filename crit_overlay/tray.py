@@ -5,6 +5,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from . import constants as C
+from . import theme
 
 
 class TrayIcon(QSystemTrayIcon):
@@ -24,6 +25,7 @@ class TrayIcon(QSystemTrayIcon):
         # Kept on self: a QMenu with no parent can be garbage-collected out
         # from under the tray icon by PySide.
         self._menu = menu = QMenu()
+        theme.style(menu, theme.qmenu_style)
         self.show_hide_action = menu.addAction("Show/Hide")
         self.show_hide_action.triggered.connect(self.toggle_visibility_requested.emit)
         menu.addAction("Toggle Pass-through (F8)").triggered.connect(self.toggle_pass_through_requested.emit)

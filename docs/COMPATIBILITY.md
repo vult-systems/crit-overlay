@@ -4,13 +4,14 @@ This page separates what has actually been run from what is expected to
 work. **Tested** means the app was run in that configuration and the stated
 result observed. **Assumed** means it follows from vendor documentation or
 from the code, but nobody has run it. Move a row from Assumed to Tested only
-after running the [manual checklist](#manual-validation-outstanding-for-v200)
+after running the [manual checklist](#manual-validation-outstanding)
 there.
 
-Last updated for **v2.0.0**: PySide6 / Qt 6.8.3, PyInstaller 6.22.3,
-bundled Python **3.13.17**, libmypaint 1.6.1. The Tested rows were run on
-v1.5.0 release candidates unless they say otherwise; v2.0.0's own hardware
-checks are outstanding (#33).
+Last updated for **v2.1.0** (pre-release): PySide6 / Qt 6.8.3, PyInstaller
+6.22.3, bundled Python **3.13.17**, libmypaint 1.6.1. The Tested rows were
+run on v1.5.0 release candidates unless they say otherwise. The hardware
+checks of v2.0.0 and v2.1.0 are outstanding (#33); the owner has used
+v2.1.0's tools on a single monitor from source.
 
 ## Supported platform
 
@@ -98,26 +99,26 @@ exercises the toolbar and pass-through (see `crit_overlay/selftest.py`).
 | Building with Python 3.12 | | Lock installs (all wheels pure Python or abi3); only 3.13 actually built |
 | v2.0.0 brushes with a real pen | Cintiq Pro 27 at 150%, any Windows Ink tablet | Unit tests and the self-test check that every brush paints, with synthetic input only. Pressure after show, capture and monitor switch depends on the overlay taking the foreground, which hasn't been checked with a pen (#33 item 1) |
 | v2.0.0 editing and critique tools with a real pen | Select handles, text, margin edge handles, markers, spotlights, callouts, guides, analysis at 100% and 150% | Unit-tested with synthetic mouse and pen events on fake 150% + 100% monitors; never used with a pen (#33 items 5 to 8) |
+| v2.1.0 multi-selection, movable drawings, object-aware eraser and typography panel with a real pen | Shift+click, marquee, moving drawings, the eraser on annotations, the panel's font list and filter | Unit-tested with synthetic events; the owner used them from source on one monitor (mouse and pen, not yet recorded per configuration). Mixed-DPI and 100%/200% outstanding (#33) |
 | v2.0.0 on a clean or managed machine | | The build's static audit covers `mypaint.dll` (imports only `KERNEL32` and `ADVAPI32`); fonts and icons load from the bundle. Not run outside the build machine and CI (#33 items 13, 14) |
 
-## Known limitations (v2.0.0)
+## Known limitations
 
-These ship as they are; each is either by design or tracked (#19 for
-technical debt, #33 for v2.0.0 refinements). "From the code" means it
+As of v2.1.0. These ship as they are; each is either by design or tracked
+(#19 for technical debt, #33 for hardware acceptance and refinements). "From the code" means it
 follows from reading the code but hasn't been run.
 
 | Limitation | Effect and workaround | Tracking |
 |---|---|---|
-| Hardware checks outstanding | v2.0.0 was published before its pen and multi-monitor checks; see below. | #33 |
+| Hardware checks outstanding | v2.0.0 and the v2.1.0 pre-release were published before their pen, mixed-DPI and multi-monitor checks; see below. | #33 |
 | One monitor at a time | By design: Qt can't place one window accurately across monitors with different scaling. F7, the More menu or the tray moves it. | [Why one monitor at a time](#why-one-monitor-at-a-time) |
 | Pens only through Windows Ink | With a Wacom driver's "Use Windows Ink" off, strokes have no pressure and the eraser tip isn't detected. Turn Windows Ink on for `CritOverlay.exe` in the driver's per-application settings. | #5 |
 | Unsigned executables | SmartScreen warns on downloaded copies; AppLocker/WDAC need a hash or path rule, redone for each release. | #6 |
 | Old settings pin defaults | Every exit and hide writes all brush and margin values, so changed defaults never reach anyone who has run the app before. | #1 |
-| Session-only critique settings | Critique, guide and analysis settings reset when the app quits. | #33 |
-| Selection | One annotation at a time; freehand strokes can't be selected. | #33 |
-| Callouts and erasing | Erased parts of a callout don't follow when only its source or view is moved. | #33 |
+| Session-only settings | Line styles, outline widths and the markers' appearance are saved; the other critique settings, shape fills, guides and analysis reset when the app quits. | #33 |
+| Moving drawings | Drawings move but don't resize or rotate. Where they land the brush engine repaints them: a few pixels can differ by one level from before. | #33 |
 | Rotation and mirroring | Markers and callouts don't rotate. Text reads mirrored in a mirrored view. The spotlight dim strength isn't part of undo. | #33 |
-| Font picker | Long font names are cut off in the closed picker. | #33 |
+| System fonts | A text set in an installed system font looks different, or falls back, on a computer without that font. The curated fonts are bundled. | #33 |
 | Tray icon hidden on Windows 11 | New tray icons go to the hidden-icons overflow (^) until dragged onto the taskbar. Ctrl+Alt+D works either way. | #19 |
 | Tray notifications can be suppressed | The "hotkey already in use" and "still running" notices are Windows notifications; with notifications or Do Not Disturb off, only the log records a hotkey conflict. | #19 |
 | Upgrading while it runs | Starting a new version while an older copy is running only brings the old copy back. Exit from the tray first. From the code. | #19 |
@@ -126,13 +127,13 @@ follows from reading the code but hasn't been run.
 | No live drawing region | Area selection always captures; the live region from v1.5.0-rc.2 (#10) can't be set from the UI. Its code remains, and `--selftest` still checks that path on every monitor. | #26 |
 | Hotkey while an elevated app has focus | Untested. Use the tray icon if Ctrl+Alt+D doesn't respond there. | #33 item 16 |
 | Startup watchdog exit code | A launch stopped by the watchdog exits with an arbitrary code (low byte 1). The next launch's message and `faulthandler.log` are what to go by. | #19 |
-| Python 3.9 source runs | Still work for old lab installs, but 3.9 gets no security fixes. The release build bundles 3.13. | #8 |
+| Python 3.9 source runs | Still work for old lab installs, but 3.9 gets no security fixes. The release build bundles 3.13. With PySide6 6.7, the Margin chip's on tile sits a few pixels off its icon (6.7 lays tool-button icons out differently); the build bundles 6.8. | #8 |
 
-## Manual validation outstanding for v2.0.0
+## Manual validation outstanding
 
 The automated checks can't cover these. v2.0.0 was published as the stable
-release with all of them outstanding, by the owner's decision; they're
-tracked in #33, which has the full checklist. Each needs a person at the
+release, and v2.1.0 as a pre-release, with all of them outstanding, by the
+owner's decision; they're tracked in #33, which has the full checklist. Each needs a person at the
 machine. Record the machine (Windows build, GPU, monitors with scale, pen
 model) next to each result, and move the matching Assumed rows above to
 Tested.
@@ -144,7 +145,10 @@ Tested.
 - **Interface with the pen:** every toolbar button, panel and slider;
   panels close on Esc, an outside click and another app; toolbar docking
   and per-monitor position; Select handles, text, margin edge handles and
-  the critique tools at 100% and 150% and after a monitor switch.
+  the critique tools at 100% and 150% and after a monitor switch; in
+  v2.1.0 also the critique tools in the properties row, Shift+click and
+  marquee selection, moving drawings, the eraser on annotations and the
+  typography panel (its font list and filter keep pen pressure).
 - **Capture and export:** area and whole-monitor capture on each monitor,
   pan and zoom, a full-resolution PNG with no seam at any edge, F9 opening
   the viewer and then Explorer in front, Ctrl+Alt+D resuming with undo.

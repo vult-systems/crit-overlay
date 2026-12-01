@@ -17,6 +17,8 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QFontMetricsF, QPainter, QPainterPath,
                            QPalette, QPen, QPixmap, QTextDocument, QTextOption, QTransform)
 
+from . import strokes
+
 MIN_WIDTH_FACTOR = 0.35
 PRESSURE_WIDTH_FACTOR = 1.15
 
@@ -73,6 +75,25 @@ def shape_width(size):
     return width_for(size, effective_pressure(SHAPE_PRESSURE, 0.0))
 
 
+# Outlined geometry. Annotations made now carry extra["outline"]: their
+# size is the drawn line width (a dotted line's dot diameter), the number
+# the Width and Outline fields show. Older ones (no key) keep the first
+# engine's width (shape_width) and wider dots, so they never change.
+
+def is_outlined(stroke):
+    return bool(stroke.extra.get("outline"))
+
+
+def line_width(stroke):
+    """The width a shape or critique outline is drawn at, in stroke
+    coordinates."""
+    return max(0.05, stroke.size) if is_outlined(stroke) else shape_width(stroke.size)
+
+
+def dot_weight(stroke):
+    return 1.0 if is_outlined(stroke) else strokes.LEGACY_DOT_WEIGHT
+
+
 def constrain_end(shape, start, end):
     """Shift-constraint: squares and circles for rect/ellipse, 45-degree
     steps for line/arrow."""
@@ -111,7 +132,7 @@ def shape_path(stroke):
             dx, dy = b.x() - a.x(), b.y() - a.y()
             length = math.hypot(dx, dy)
             if length > 0:
-                w = shape_width(stroke.size)
+                w = line_width(stroke)
                 head = min(max(w * 3.0, 10.0), length * 0.5)
                 back = math.atan2(-dy, -dx)
                 for side in (-1, 1):
@@ -158,13 +179,13 @@ def local_transform(stroke):
 
 def shape_bounds(stroke, margin=3.0):
     if stroke.shape == "callout":
-        pad = shape_width(stroke.size) + margin
+        pad = line_width(stroke) + margin
         return callout_bounds(stroke).adjusted(-pad, -pad, pad, pad).toAlignedRect()
     if stroke.shape == "text":
         margin = max(margin, text_margin(stroke))
         local = text_rect(stroke).adjusted(-margin, -margin, margin, margin)
     else:
-        pad = shape_width(stroke.size) / 2 + margin
+        pad = line_width(stroke) / 2 + margin
         local = shape_path(stroke).boundingRect().adjusted(-pad, -pad, pad, pad)
     return local_transform(stroke).mapRect(local).toAlignedRect()
 
@@ -199,16 +220,13 @@ def render_shape_layer(stroke, dpr=1.0):
             paint_marker(painter, stroke, color)
         elif stroke.shape == "spotlight":
             if stroke.extra.get("edge", True):
-                painter.setPen(QPen(color, shape_width(stroke.size)))
+                painter.setPen(stroke_pen(stroke, color))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(shape_path(stroke))
         elif stroke.shape == "callout":
             paint_callout(painter, stroke, color)
         else:
-            painter.setPen(QPen(color, shape_width(stroke.size), Qt.PenStyle.SolidLine,
-                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(shape_path(stroke))
+            paint_styled_shape(painter, stroke, color)
         painter.restore()
         # Erasers are in canvas coordinates: drawn after the rotation is undone.
         if stroke.erasures:
@@ -409,46 +427,170 @@ def callout_bounds(stroke):
     return src.united(dest) if dest is not None else src
 
 
-def _support(kind, rect, nx, ny):
-    """The point of an ellipse or rect furthest along (nx, ny)."""
-    c = rect.center()
-    if kind in ("ellipse", "circle"):
-        rx, ry = rect.width() / 2, rect.height() / 2
-        k = math.hypot(nx * rx, ny * ry) or 1.0
-        return QPointF(c.x() + rx * rx * nx / k, c.y() + ry * ry * ny / k)
-    return QPointF(rect.right() if nx >= 0 else rect.left(), rect.bottom() if ny >= 0 else rect.top())
+def _outline_points(kind, rect, samples=360):
+    """A convex outline as points: a rect's corners, or an ellipse sampled
+    finely enough that a tangent found on it is off by under 1e-4 of its
+    radius."""
+    if kind not in ("ellipse", "circle"):
+        return [rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()]
+    c, rx, ry = rect.center(), rect.width() / 2, rect.height() / 2
+    return [QPointF(c.x() + rx * math.cos(t), c.y() + ry * math.sin(t))
+            for t in (2 * math.pi * i / samples for i in range(samples))]
+
+
+def _hull(points):
+    """Convex hull, counter-clockwise (monotone chain). points: (x, y, tag)."""
+    pts = sorted(set(points))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for pt in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], pt) <= 0:
+            lower.pop()
+        lower.append(pt)
+    for pt in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], pt) <= 0:
+            upper.pop()
+        upper.append(pt)
+    return lower[:-1] + upper[:-1]
+
+
+def connector_lines(kind, src, dest):
+    """The two lines that join a magnifier's source to its view: the outer
+    common tangents of the two outlines (ellipses), or the edges joining
+    their outer corners (rects). Each line touches both outlines and
+    crosses neither. [(on src, on dest)], or [] when the two overlap.
+    Shared by the canvas and the critique panel's illustration."""
+    if src.intersects(dest):
+        return []
+    pts = [(p.x(), p.y(), 0) for p in _outline_points(kind, src)]
+    pts += [(p.x(), p.y(), 1) for p in _outline_points(kind, dest)]
+    hull = _hull(pts)
+    lines = []
+    for i, a in enumerate(hull):
+        b = hull[(i + 1) % len(hull)]
+        if a[2] != b[2]:
+            on_src, on_dest = (a, b) if a[2] == 0 else (b, a)
+            lines.append((QPointF(on_src[0], on_src[1]), QPointF(on_dest[0], on_dest[1])))
+    return lines if len(lines) == 2 else []
 
 
 def callout_lines(stroke):
-    """Two lines joining the source to the destination along their outer
-    sides, as a magnifier is usually drawn."""
-    src = callout_source_rect(stroke)
+    """The callout's connector lines (connector_lines)."""
     dest = stroke.extra.get("dest")
     if dest is None:
         return []
-    dx, dy = dest.center().x() - src.center().x(), dest.center().y() - src.center().y()
-    d = math.hypot(dx, dy)
-    if d < 1e-6 or src.intersects(dest):
-        return []
-    nx, ny = -dy / d, dx / d
-    kind = stroke.variant or "ellipse"
-    return [(_support(kind, src, sx * nx, sx * ny), _support(kind, dest, sx * nx, sx * ny)) for sx in (1, -1)]
+    return connector_lines(stroke.variant or "ellipse", callout_source_rect(stroke), dest)
+
+
+def line_style(stroke):
+    """A geometric annotation's line style (strokes.STYLES); solid unless set."""
+    style = stroke.extra.get("line", "solid")
+    return style if style in strokes.STYLES else "solid"
+
+
+def styled_pen(color, width, style, weight=1.0):
+    pen = QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    return strokes.apply(pen, style, weight=weight)
+
+
+def stroke_pen(stroke, color, style=None, width=None):
+    """The pen for an annotation's outline: its own width and line style
+    (or the ones given), dots weighted as its convention draws them."""
+    return styled_pen(color, line_width(stroke) if width is None else width,
+                      line_style(stroke) if style is None else style, dot_weight(stroke))
+
+
+FILLABLE = ("rect", "ellipse")
+
+
+def fill_color(stroke):
+    """A rectangle's or ellipse's fill, its own color and opacity, or None."""
+    fill = stroke.extra.get("fill") if stroke.shape in FILLABLE else None
+    if not fill:
+        return None
+    c = QColor(fill)
+    c.setAlphaF(max(0.0, min(1.0, float(stroke.extra.get("fill_opacity", 1.0)))))
+    return c
+
+
+def has_outline(stroke):
+    """False only for a fill-only shape."""
+    return stroke.extra.get("outline_on", True) or fill_color(stroke) is None
+
+
+def composite_opacity(stroke):
+    """The opacity a shape's layer is composited at. A filled shape carries
+    its outline's and its fill's opacities in the layer itself, so the two
+    stay independent."""
+    return 1.0 if fill_color(stroke) is not None else stroke.opacity
+
+
+def paint_styled_shape(painter, stroke, color):
+    """Rectangles, ellipses, lines and arrows in their line style. An arrow's
+    head stays solid, so it always reads as a head. A filled rectangle or
+    ellipse: the fill, then its outline (if any) over it, each at
+    its own opacity."""
+    style = line_style(stroke)
+    fill = fill_color(stroke)
+    if fill is not None:
+        path = shape_path(stroke)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.fillPath(path, fill)
+        if not has_outline(stroke):
+            return
+        color = QColor(color)
+        color.setAlphaF(max(0.01, min(1.0, stroke.opacity)))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(stroke_pen(stroke, color))
+        painter.drawPath(path)
+        return
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    if stroke.shape == "arrow" and style != "solid":
+        (a, _), (b, _) = stroke.points[0], stroke.points[-1]
+        painter.setPen(stroke_pen(stroke, color))
+        painter.drawLine(a, b)
+        painter.setPen(stroke_pen(stroke, color, "solid"))
+        painter.drawPath(_arrow_head(stroke))
+        return
+    painter.setPen(stroke_pen(stroke, color))
+    painter.drawPath(shape_path(stroke))
+
+
+def _arrow_head(stroke):
+    (a, _), (b, _) = stroke.points[0], stroke.points[-1]
+    path = QPainterPath()
+    dx, dy = b.x() - a.x(), b.y() - a.y()
+    length = math.hypot(dx, dy)
+    if length > 0:
+        w = line_width(stroke)
+        head = min(max(w * 3.0, 10.0), length * 0.5)
+        back = math.atan2(-dy, -dx)
+        for side in (-1, 1):
+            ang = back + side * ARROW_HEAD_ANGLE
+            path.moveTo(b)
+            path.lineTo(b.x() + head * math.cos(ang), b.y() + head * math.sin(ang))
+    return path
 
 
 def paint_callout(painter, stroke, color):
     kind = stroke.variant or "ellipse"
     src = callout_source_rect(stroke)
     dest = stroke.extra.get("dest")
-    pen = QPen(color, shape_width(stroke.size), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-               Qt.PenJoinStyle.RoundJoin)
+    pen = stroke_pen(stroke, color)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     if dest is None:  # being drawn: the source region only
         painter.setPen(pen)
         painter.drawPath(_region_path(kind, src))
         return
     if stroke.extra.get("lines", True):
-        thin = QPen(pen)
-        thin.setWidthF(max(1.0, pen.widthF() * 0.6))
+        # Outlined callouts join with the outline's own dots; older ones
+        # with a thinner line.
+        thin = pen if is_outlined(stroke) else stroke_pen(stroke, color,
+                                                          width=max(1.0, shape_width(stroke.size) * 0.6))
         painter.setPen(thin)
         for a, b in callout_lines(stroke):
             painter.drawLine(a, b)
@@ -467,26 +609,55 @@ def paint_callout(painter, stroke, color):
     painter.drawPath(_region_path(kind, dest))
 
 
+MARKER_LOOKS = ("dotted", "solid", "filled")   # outline dotted (the default), outline solid, filled
+
+
+def marker_look(stroke):
+    """A marker's appearance; filled for markers made before outlines."""
+    look = stroke.extra.get("look", "filled")
+    return look if look in MARKER_LOOKS else "filled"
+
+
 def marker_text_color(stroke):
+    """Light and Dark are fixed; Auto contrasts with a filled marker's
+    color and takes an outlined marker's own color, like its outline."""
     mode = stroke.extra.get("text", "auto")
     if mode == "light":
         return QColor(255, 255, 255)
     if mode == "dark":
         return QColor(17, 17, 19)
     c = QColor(stroke.color)
+    if marker_look(stroke) != "filled":
+        c.setAlpha(255)
+        return c
     lum = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
     return QColor(17, 17, 19) if lum > 0.55 else QColor(255, 255, 255)
 
 
+def marker_outline_rect(stroke):
+    """Where an outlined marker's line runs: inset by half its width, so
+    the marker keeps its size whatever the outline."""
+    rect = QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
+    half = min(line_width(stroke), rect.height() * 0.25) / 2
+    return rect.adjusted(half, half, -half, -half)
+
+
 def paint_marker(painter, stroke, color):
     rect = QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(color)
-    if stroke.variant == "square":
-        r = rect.height() * 0.2
-        painter.drawRoundedRect(rect, r, r)
+    look = marker_look(stroke)
+    if look == "filled":
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        shape = rect
     else:
-        painter.drawEllipse(rect)
+        painter.setPen(stroke_pen(stroke, color, look))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        shape = marker_outline_rect(stroke)
+    if stroke.variant == "square":
+        r = shape.height() * 0.2
+        painter.drawRoundedRect(shape, r, r)
+    else:
+        painter.drawEllipse(shape)
     text = stroke.text or ""
     if not text:
         return

@@ -51,6 +51,20 @@ class PreviewTests(unittest.TestCase):
                 inked = sum(1 for x in range(0, 84, 2) for y in range(0, 28, 2) if img.pixelColor(x, y).alpha() > 10)
                 self.assertGreater(inked, 8)
 
+    def test_brush_specimens_are_distinct_and_share_a_frame(self):
+        imgs = {k: brush_preview.specimen(k, "#000000", 104, 40, 1.0).toImage() for k in brushes.PRESETS}
+        boxes = {}
+        for key, img in imgs.items():
+            xs = [x for x in range(104) for y in range(0, 40, 2) if img.pixelColor(x, y).alpha() > 20]
+            with self.subTest(key=key):
+                self.assertTrue(xs, "painted by the engine")
+                boxes[key] = (min(xs), max(xs))
+                self.assertLess(min(xs), 30, "starts on the left of the shared frame")
+                self.assertGreater(max(xs), 74, "runs across the frame")
+        self.assertEqual(len({img.bits().tobytes() for img in imgs.values()}), len(imgs), "one gesture per brush")
+        self.assertIs(brush_preview.preview("ink", "#000000", 104, 40, 1.0),
+                      brush_preview.specimen("ink", "#000000", 104, 40, 1.0), "tiles and chip share the cache")
+
     def test_previews_are_cached(self):
         a = brush_preview.preview("studio_pen", "#ffffff", 60, 20, 1.0)
         self.assertIs(brush_preview.preview("studio_pen", "#ffffff", 60, 20, 1.0), a)
@@ -60,6 +74,50 @@ class PolishTests(CaptureCase):
     def setUp(self):
         super().setUp()
         self.o._set_opacity(100)
+
+    def test_appearance_switches_live_and_saves(self):
+        from crit_overlay import capture as capture_mod
+        from crit_overlay import theme
+        from crit_overlay.config import AppConfig
+        from crit_overlay.models import Stroke
+        from PySide6.QtGui import QPixmap
+        self.addCleanup(lambda: (theme.use_appearance("light"), theme.refresh_widgets()))
+        o = self.o
+        pm = QPixmap(200, 150)
+        pm.fill(QColor("#808080"))
+        o._enter_capture(capture_mod.Capture(pm, QRect(0, 0, 200, 150)))
+        o.history.commit(Stroke("#ff0000", 4, 1.0))
+        o._set_mode("rect")
+        cap, strokes, undo = o.capture, list(o.history.strokes), len(o.history.undo_stack)
+
+        def ink(button):
+            img = button.icon().pixmap(QSize(22, 22)).toImage()
+            return {img.pixelColor(x, y).name() for x in range(22) for y in range(22)
+                    if img.pixelColor(x, y).alpha() > 250}
+
+        o._sync_prefs()
+        self.assertTrue(o.appearance_buttons["light"].isChecked())
+        light = ink(o.undo_btn)
+        self.assertIn(theme.LIGHT.ink, light)
+        o.appearance_buttons["dark"].click()
+        o._flush_settings()
+        self.assertEqual((o.appearance, theme.P.name), ("dark", "dark"), "applies now, no restart")
+        self.assertEqual(ink(o.undo_btn), {theme.DARK.ink}, "icons redraw from the new palette")
+        self.assertIn(theme.DARK.surface, o.panel.styleSheet(), "style sheets are rebuilt")
+        self.assertIn(theme.DARK.tooltip_bg, o.hover_tip.styleSheet())
+        self.assertIs(o.capture, cap)
+        self.assertEqual((o.history.strokes, len(o.history.undo_stack), o.mode), (strokes, undo, "rect"))
+        self.assertEqual(AppConfig(o._config.path).load()["appearance"], "dark")
+        # A popup built later is built in the current palette.
+        o._show_brush_popup(o.preset_btn)
+        self.assertIn(theme.DARK.surface, o._brush_popup.styleSheet())
+        o._brush_popup.close()
+        # System follows Windows; offscreen there's no scheme, so light.
+        o.appearance_buttons["system"].click()
+        self.assertEqual((o.appearance, theme.P.name), ("system", "light"))
+        self.assertEqual(ink(o.undo_btn), light)
+        o._flush_settings()
+        self.assertEqual(AppConfig(o._config.path).load()["appearance"], "system")
 
     def test_scrub_drag_wheel_and_entry(self):
         o = self.o
@@ -103,11 +161,21 @@ class PolishTests(CaptureCase):
             widths[mode] = o.panel.width()
             rest.add((o.panel.height(), o.panel.y(), round(o.panel.geometry().center().x() / 2)))
         self.assertEqual(len(rest), 1, "same height, row and center for every tool")
-        top = o.panel.layout().itemAt(0).layout().sizeHint().width() + 12
+        m = o.panel.layout().contentsMargins()
+        top = o.panel.layout().itemAt(0).layout().sizeHint().width() + m.left() + m.right()
         self.assertEqual(widths["brush"], top, "no empty space past the tool row")
-        self.assertGreater(widths["text"], widths["brush"], "the text controls widen it")
-        self.assertLessEqual(max(widths.values()), 640, "fits a 1280-wide monitor at 200%")
-        self.assertLessEqual(o.panel.height(), 110)
+        self.assertGreaterEqual(widths["text"], widths["brush"], "the text controls may widen it")
+        # A 1280-wide monitor at 200%: the compact density fits every tool.
+        compact = {}
+        for mode in widths:
+            o._set_mode(mode)
+            o._set_density("compact")
+            top, row = o._row_widths()
+            m = o.panel.layout().contentsMargins()
+            compact[mode] = max(top, row) + m.left() + m.right()
+        self.assertLessEqual(max(compact.values()), 640, "fits a 1280-wide monitor at 200%")
+        o._fit_panel_width()
+        self.assertLessEqual(o.panel.height(), 140, "branded header, hatch rule and properties, with tab and shadow")
         o._set_mode("select")
         self.assertGreaterEqual(o.props_hint.width(), o.props_hint.sizeHint().width(), "the hint isn't clipped")
 
@@ -136,6 +204,33 @@ class PolishTests(CaptureCase):
         self.assertFalse(hasattr(pop, "pick_btn"), "no eyedropper")
         pop.close()
 
+    def test_palette_presets_and_tones(self):
+        from crit_overlay import palettes
+        self.assertEqual([len(f.colors) for f in palettes.FAMILIES], [10] * 10)
+        self.assertEqual(palettes.get("coral", 500), "#E2664B")
+        self.assertEqual([f.signature_color for f, _t in palettes.SIGNATURES],
+                         ["#F3F1EC", "#DAD6CD", "#6B6F76", "#1F1E1C", "#3A4FD1", "#4C93C9", "#E2664B", "#E0A23A",
+                          "#6E8A6A", "#C23B3B"])
+        o = self.o
+        o.add_favorite_color("#123456")
+        o._show_color_popup()
+        pop = o._color_popup
+        grid = pop.palette_grid
+        swatches = [grid.itemAt(i).widget() for i in range(grid.count())]
+        self.assertEqual(len(swatches), 12, "ten signatures, white and black")
+        self.assertIn("Coral 500", swatches[6].toolTip())
+        self.assertIn("#E2664B", swatches[6].toolTip())
+        self.assertFalse(pop.tones.expanded(), "the ramps start folded away")
+        pop.family_buttons["INDIGO"].click()
+        tones = [pop.tone_row.itemAt(i).widget() for i in range(pop.tone_row.count())]
+        tones = [t for t in tones if t is not None]
+        self.assertEqual(len(tones), 10)
+        self.assertIn("Indigo 900", tones[-1].toolTip())
+        tones[-1].click()
+        self.assertEqual(o.color.name(), "#10175f")
+        self.assertIn("#123456", o.favorite_colors, "favorites are kept")
+        pop.close()
+
     def test_brush_picker_tiles(self):
         o = self.o
         o._set_mode("brush")
@@ -146,7 +241,7 @@ class PolishTests(CaptureCase):
             self.assertFalse(pop.buttons[key].icon().isNull(), "a rendered stroke, not just a name")
         pop.buttons["marker"].click()
         self.assertEqual(o.brush_preset, "marker")
-        self.assertIn("Marker", o.preset_btn.text())
+        self.assertIn("Marker", o.preset_btn.toolTip())
         pop.close()
 
     def test_more_menu_and_preferences(self):
@@ -155,9 +250,11 @@ class PolishTests(CaptureCase):
         self.assertIs(o.capture_btn.parent().window(), o)
         o._show_prefs()
         self.assertTrue(o.prefs_popup.isVisible())
-        o.pressure_buttons["soft"].click()
-        self.assertEqual(o.pressure_curve, "soft")
-        self.assertTrue(o.pressure_buttons["soft"].isChecked())
+        o.appearance_buttons["dark"].click()
+        self.assertEqual(o.appearance, "dark")
+        self.assertTrue(o.appearance_buttons["dark"].isChecked())
+        self.assertFalse(hasattr(o, "pressure_buttons"),
+                         "brush feel (pressure, stabilizer, cursor) is only in Brush options")
         o.prefs_popup.close()
         self.assertTrue(o.monitor_btn.toolTip())
 

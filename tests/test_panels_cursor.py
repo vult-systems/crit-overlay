@@ -159,7 +159,11 @@ class PanelsCursorTests(CaptureCase):
         o.save_settings_now()
         from crit_overlay.config import AppConfig
         self.assertEqual(AppConfig(o._config.path).load()["brush_cursor"], "outline")
-        self.assertTrue(o.cursor_buttons["outline"].isChecked())
+        o._show_brush_popup(o.preset_btn)
+        self.addCleanup(o._brush_popup.close)
+        self.assertTrue(o._brush_popup.cursor_btns["outline"].isChecked())
+        o._set_brush_cursor("hidden")
+        self.assertTrue(o._brush_popup.cursor_btns["hidden"].isChecked(), "the open panel follows")
 
     def test_the_cursor_never_reaches_exports(self):
         o = self.o

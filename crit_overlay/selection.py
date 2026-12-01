@@ -1,22 +1,35 @@
 """Geometry for the Select tool: hit testing, handles, move, resize and
 rotate.
 
-Works on shape and text annotations (Strokes with .shape set). Freehand
-strokes aren't selectable. Everything is in stroke coordinates and returns
+Works on shape and text annotations (Strokes with .shape set) and on
+freehand drawings, which move but don't resize or rotate (no handles).
+Erasers aren't selectable. Everything is in stroke coordinates and returns
 new Strokes; committed strokes are never changed in place (see History).
 """
 
 import math
 
 from PySide6.QtCore import QPointF, QRectF
-from PySide6.QtGui import QPainterPathStroker, QPolygonF, QTransform
+from PySide6.QtGui import QPainterPath, QPainterPathStroker, QPolygonF, QTransform
 
 from . import brush
 from . import brushes
 
 
 def selectable(stroke):
-    return stroke.shape is not None and not stroke.eraser
+    return not stroke.eraser and (stroke.shape is not None or bool(stroke.points))
+
+
+def freehand_rect(stroke):
+    """A drawing's box: its path, out by the brush's radius."""
+    xs = [p.x() for p, _ in stroke.points]
+    ys = [p.y() for p, _ in stroke.points]
+    r = freehand_radius(stroke)
+    return QRectF(min(xs) - r, min(ys) - r, max(xs) - min(xs) + 2 * r, max(ys) - min(ys) + 2 * r)
+
+
+def freehand_radius(stroke):
+    return max(0.5, stroke.size * getattr(stroke.brush, "scale", 1.0) / 2)
 
 
 def bounds(stroke):
@@ -25,6 +38,8 @@ def bounds(stroke):
 
 
 def local_bounds(stroke):
+    if stroke.shape is None:
+        return freehand_rect(stroke)
     if stroke.shape in ("line", "arrow", "rect", "ellipse"):
         return brush.shape_path(stroke).boundingRect()
     return brush.local_rect(stroke)
@@ -61,16 +76,61 @@ FILLED = ("marker", "spotlight", "callout")  # hit anywhere inside, not only on 
 
 
 def hit(stroke, pos, tolerance):
+    if stroke.shape is None:
+        # A drawing: near its path, within the brush's reach.
+        path = QPainterPath(stroke.points[0][0])
+        for p, _ in stroke.points[1:]:
+            path.lineTo(p)
+        if len(stroke.points) == 1:
+            path.lineTo(stroke.points[0][0] + QPointF(0.01, 0))
+        stroker = QPainterPathStroker()
+        stroker.setWidth(2 * (freehand_radius(stroke) + tolerance))
+        return stroker.createStroke(path).contains(QPointF(pos))
     pos = to_local(stroke, pos)
     if stroke.shape == "callout":
         return callout_part_at(stroke, pos, tolerance) is not None
-    if stroke.shape in FILLED:
+    if stroke.shape in FILLED or brush.fill_color(stroke) is not None:   # a filled shape: anywhere inside
         return _filled_hit(brush.shape_path(stroke), pos, tolerance)
     if stroke.shape == "text":
         return brush.text_rect(stroke).adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos)
     stroker = QPainterPathStroker()
-    stroker.setWidth(brush.shape_width(stroke.size) + 2 * tolerance)
+    stroker.setWidth(brush.line_width(stroke) + 2 * tolerance)
     return stroker.createStroke(brush.shape_path(stroke)).contains(pos)
+
+
+def erase_hit(stroke, pos, radius):
+    """Does an eraser of `radius` at `pos` (canvas coordinates) touch this
+    structured annotation? What is drawn counts, not the bounding box: an
+    outline (and a callout's connectors) within reach, or anywhere inside
+    a filled region (a marker, spotlight, callout region or view, a filled
+    rectangle or ellipse), or the text's block."""
+    if not selectable(stroke) or not is_annotation(stroke):
+        return False
+    local = to_local(stroke, pos)
+    if stroke.shape == "callout":
+        kind = stroke.variant or "ellipse"
+        regions = [brush.callout_source_rect(stroke)]
+        if stroke.extra.get("dest") is not None:
+            regions.append(QRectF(stroke.extra["dest"]))
+        for r in regions:
+            if _filled_hit(brush._region_path(kind, r), local, radius):
+                return True
+        if stroke.extra.get("lines", True):
+            for a, b in brush.callout_lines(stroke):
+                path = QPainterPath(a)
+                path.lineTo(b)
+                stroker = QPainterPathStroker()
+                stroker.setWidth(brush.line_width(stroke) + 2 * radius)
+                if stroker.createStroke(path).contains(local):
+                    return True
+        return False
+    return hit(stroke, pos, radius)
+
+
+def is_annotation(stroke):
+    """A structured annotation (shape, text, critique), not a freehand
+    stroke: the eraser removes these whole."""
+    return stroke.shape is not None
 
 
 def _filled_hit(path, pos, tolerance):
@@ -107,6 +167,8 @@ def handles(stroke, rotate_distance=None):
     rotate_distance, rotatable annotations also get "rotate", that far
     above the middle of the top edge, in the annotation's own up
     direction."""
+    if stroke.shape is None:
+        return {}   # a drawing moves; it doesn't resize or rotate
     if stroke.shape in ("line", "arrow"):
         return {"p0": stroke.points[0][0], "p1": stroke.points[-1][0]}
     if stroke.shape == "callout":
@@ -152,7 +214,7 @@ def absorb(strokes, stroke):
     if idx is None:
         return dup
     have = {id(e) for e, _t in dup.erasures}
-    pad = brush.shape_width(stroke.size) / 2 + 2
+    pad = brush.line_width(stroke) / 2 + 2
     area = bounds(stroke).adjusted(-pad, -pad, pad, pad)
     added = []
     for e in strokes[idx + 1:]:

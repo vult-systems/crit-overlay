@@ -37,6 +37,7 @@ root = Path(SPECPATH).resolve().parent
 
 _constants = (root / "crit_overlay" / "constants.py").read_text(encoding="utf-8")
 APP_VERSION = re.search(r'^APP_VERSION = "([^"]+)"', _constants, re.M).group(1)
+APP_DESCRIPTOR = re.search(r'^APP_DESCRIPTOR = "([^"]+)"', _constants, re.M).group(1)
 _v = [int(x) for x in re.findall(r"\d+", APP_VERSION)[:3]] + [0]
 _v = tuple((_v + [0, 0, 0, 0])[:4])
 
@@ -82,9 +83,12 @@ QT_EXCLUDES = [
     "_tkinter",
 ]
 
-# Fonts for the text tool, with their licenses (SIL OFL 1.1; Apache 2.0 for Permanent Marker).
+# Fonts for the text tool and the interface (Inter), with their licenses
+# (SIL OFL 1.1; Apache 2.0 for Permanent Marker); Phosphor icons (MIT) and
+# the CritOverlay logo.
 datas = [(str(root / "crit_overlay" / "fonts"), "crit_overlay/fonts"),
-         (str(root / "crit_overlay" / "lucide"), "crit_overlay/lucide")]
+         (str(root / "crit_overlay" / "phosphor"), "crit_overlay/phosphor"),
+         (str(root / "crit_overlay" / "branding"), "crit_overlay/branding")]
 # The brush engine, staged by third_party/libmypaint/build_libmypaint.py
 # (build.py runs it first). Required: fail here rather than ship without it.
 _mypaint = root / "crit_overlay" / "mypaint"
@@ -142,7 +146,7 @@ version_info = VSVersionInfo(
         StringFileInfo([
             StringTable("040904B0", [
                 StringStruct("CompanyName", "CritOverlay"),
-                StringStruct("FileDescription", "Crit Overlay drawing overlay"),
+                StringStruct("FileDescription", f"CritOverlay - {APP_DESCRIPTOR}"),
                 StringStruct("FileVersion", APP_VERSION),
                 StringStruct("InternalName", "CritOverlay"),
                 StringStruct("LegalCopyright", "MIT License"),

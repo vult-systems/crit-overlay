@@ -1,7 +1,8 @@
 """The Canvas HUD's image analysis panel.
 
-One view mode at a time (radio dots): original, grayscale, value groups,
-saturation, with the group count right under Value groups and only there.
+One view mode at a time, picked from D's designed previews of each mode
+(original, grayscale, value groups; the value bands follow the group
+count), with the group count under them while Value groups is on.
 Adjustments (squint, exposure, contrast) apply in every mode and have their
 own section and reset. Mirroring flips the whole view; its check boxes say
 whether it is on. Hold to see the original, Include in export, and Reset
@@ -11,19 +12,31 @@ everything. A frameless panel like the toolbar's menus
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import analysis
-from . import constants as C
+from . import theme
 from . import icons
-from .ui_widgets import MenuRow, ScrubField, place_popup, popup_frame
+from .instrument import ModeThumb
+from .ui_widgets import MenuRow, PanelHeader, ScrubField, place_popup, popup_frame
+
+PANEL_WIDTH = 250
+TRACK_WIDTH = PANEL_WIDTH - 20   # a slider row across the panel
+SUB_WIDTH = TRACK_WIDTH - 26     # indented under its option
+CAPTION_WIDTH = 62               # rails line up from here
+VALUE_WIDTH = 36                 # to here
 
 
-def _int_field(caption, lo, hi, fmt, step, tooltip, parent, width=112):
+def _int_field(caption, lo, hi, fmt, step, tooltip, parent, width=TRACK_WIDTH, track=True):
+    """An integer setting as a slider track (caption, rail, readout), the
+    same control as the toolbar's and Canvas HUD's sliders."""
     def parse(text):
         try:
             return int(round(float("".join(ch for ch in text if ch in "+-.0123456789") or "x")))
         except ValueError:
             return None
-    return ScrubField(caption, lo, hi, lambda v: int(round(v)), lambda p: int(p), fmt, parse,
-                      lambda v, s: int(round(v)) + s * step, tooltip, parent, width=width)
+    f = ScrubField(caption, lo, hi, lambda v: int(round(v)), lambda p: int(p), fmt, parse,
+                   lambda v, s: int(round(v)) + s * step, tooltip, parent, width=width, track=track)
+    f.flat = True
+    f.caption_width, f.value_width = CAPTION_WIDTH, VALUE_WIDTH
+    return f
 
 
 def _heading(pop, v, text):
@@ -48,26 +61,33 @@ class AnalysisPanel:
     def __init__(self, overlay):
         o = self._overlay = overlay
         pop = self.popup = popup_frame()
-        pop.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+        theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
         v = QVBoxLayout(pop)
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(1)
 
-        _heading(pop, v, "VIEW MODE")
+        v.addWidget(PanelHeader(pop, "View mode", "analysis", icons.build_icon("analysis", size=16)))
+        v.addSpacing(4)
+        _heading(pop, v, "MODE")
         self.mode_rows = {}
         self.steps = _int_field("Groups", 2, 10, lambda val: f"{int(val)}", 1, "How many value bands", pop,
-                                width=120)
-        self.steps.flat = True
+                                width=SUB_WIDTH)
         self.steps.valueChanged.connect(lambda val: o.set_analysis(steps=int(val)))
+        # Each mode as D's designed preview (instrument.ModeThumb); the
+        # canvas itself shows the real effect.
+        thumbs = QHBoxLayout()
+        thumbs.setSpacing(6)
         for mode in analysis.MODES:
-            row = MenuRow(pop, None, analysis.MODE_LABELS[mode], "Shift+G" if mode == "grayscale" else "")
-            row.clicked.connect(lambda checked=False, m=mode: o.set_analysis(mode=m))
-            v.addWidget(row)
-            self.mode_rows[mode] = row
-            if mode == "values":
-                self.steps_sub = _row(pop, v, self.steps, indent=26)
+            thumb = ModeThumb(pop, o, mode, analysis.MODE_LABELS[mode], lambda m=mode: o.set_analysis(mode=m))
+            thumbs.addWidget(thumb)
+            self.mode_rows[mode] = thumb
+        thumbs.addStretch(1)
+        v.addLayout(thumbs)
+        v.addSpacing(4)
+        self.mode_rows["original"].setToolTip("The capture as it is")
+        self.mode_rows["grayscale"].setToolTip("Grayscale (Shift+G): values without hue")
         self.mode_rows["values"].setToolTip("Flat value bands, for a notan or value study")
-        self.mode_rows["saturation"].setToolTip("Brighter where colors are more saturated")
+        self.steps_sub = _row(pop, v, self.steps, indent=4)
 
         _heading(pop, v, "ADJUSTMENTS · ALL MODES")
         self.blur = _int_field("Squint", 0, 60, lambda val: f"{int(val)}px", 2, "Blur, as if squinting", pop)
@@ -78,9 +98,7 @@ class AnalysisPanel:
         self.contrast = _int_field("Contrast", -100, 100, lambda val: f"{int(val):+d}", 5, "Contrast", pop)
         self.contrast.valueChanged.connect(lambda val: o.set_analysis(contrast=float(val)))
         for f in (self.blur, self.exposure, self.contrast):
-            f.flat = True
-        _row(pop, v, self.blur, self.exposure)
-        _row(pop, v, self.contrast)
+            _row(pop, v, f, indent=4)
         self.reset_adjust_row = MenuRow(pop, None, "Reset adjustments")
         self.reset_adjust_row.setToolTip("Squint, exposure and contrast back to none; the view mode stays")
         self.reset_adjust_row.clicked.connect(lambda: o.set_analysis(blur=0.0, exposure=0.0, contrast=0.0))
@@ -108,12 +126,13 @@ class AnalysisPanel:
         self.reset_row.setToolTip("Original view, no adjustments, not mirrored")
         self.reset_row.clicked.connect(o.reset_analysis)
         v.addWidget(self.reset_row)
-        pop.setFixedWidth(250)
+        pop.setFixedWidth(PANEL_WIDTH)
 
     def sync(self):
         a = self._overlay.analysis
         for mode, row in self.mode_rows.items():
-            row.set_indicator("radio", mode == a.mode)
+            row.setChecked(mode == a.mode)
+            row.update()   # the value groups thumbnail follows the group count
         self.steps_sub.setVisible(a.mode == "values")
         for f, value in ((self.steps, a.steps), (self.blur, a.blur), (self.exposure, round(a.exposure * 100)),
                          (self.contrast, a.contrast)):

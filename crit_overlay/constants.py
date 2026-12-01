@@ -3,24 +3,22 @@
 Keeps naming and versioning in one place for config.py and packaging.
 """
 
+from . import theme as _theme
+
 APP_NAME = "Crit Overlay"
 ORG_NAME = "CritOverlay"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
+APP_DESCRIPTOR = "Visual Critique Toolkit"  # the product line under the name
 
-ACCENT = "#ff4b4b"
+from . import palettes as _pal
 
-COLOR_PALETTE = [
-    "#ff4b4b",  # red (default)
-    "#ff9f43",  # orange
-    "#ffd43b",  # yellow
-    "#51cf66",  # green
-    "#22b8cf",  # cyan
-    "#4dabf7",  # blue
-    "#9775fa",  # violet
-    "#f06595",  # pink
-    "#f8f9fa",  # near-white
-    "#212529",  # near-black
-]
+# Factory default colors, from the curated palettes (palettes.py). Saved
+# preferences keep whatever the user chose.
+# Drawing (brush, shapes, lines, arrows, text, markers, callouts): Amber
+# 400, a warm critique mark that reads on light, mid-tone and dark artwork.
+ACCENT = _pal.get("amber", 400).lower()   # QColor.name() spelling
+
+# Annotation presets live in palettes.py (the curated families).
 
 # Brush defaults
 DEFAULT_COLOR = ACCENT
@@ -50,7 +48,7 @@ MARGIN_SIDES = ("top", "right", "bottom", "left")
 DEFAULT_MARGIN_ENABLED = False
 DEFAULT_MARGIN_SIZE = 120
 DEFAULT_MARGIN_LINKED = True
-DEFAULT_MARGIN_COLOR = "#ffffff"  # any #RRGGBB
+DEFAULT_MARGIN_COLOR = _pal.get("paper", 50).lower()  # Paper 50, the canvas tone; any #RRGGBB
 DEFAULT_MARGIN_OPACITY = 1.0
 
 # Text tool (on-screen pixel size, like the brush).
@@ -81,143 +79,26 @@ TABLET_MOUSE_GUARD_S = 0.35
 PANEL_MARGIN_TOP = 16
 RECENT_COLORS = 10
 FAVORITE_COLORS = 10
-# Neutral UI palette: selection is a lighter surface, not a colored outline.
-TEXT = "#e7e7ea"
-TEXT_DIM = "#8b8b93"
-ICON_SIZE = 20
+ICON_SIZE = _theme.M.icon_tool
 TOAST_GAP = 10
 TOAST_DURATION_MS = 1600
 STARTUP_HINT_MS = 3200
 
-TOOLBAR_STYLE = f"""
-    QFrame#Toolbar, QFrame#Toolbar QWidget {{
-        font-family: "Segoe UI", "IBM Plex Sans";
-        font-size: 12px;
-        color: {TEXT};
-    }}
-    QFrame#Toolbar {{
-        background: rgba(21,21,24,246);
-        border: 1px solid rgba(255,255,255,20);
-        border-radius: 12px;
-    }}
-    QToolButton {{
-        color: {TEXT};
-        background: transparent;
-        border: none;
-        border-radius: 7px;
-        padding: 6px;
-    }}
-    QToolButton:hover {{ background: rgba(255,255,255,18); }}
-    QToolButton:pressed {{ background: rgba(255,255,255,10); }}
-    QToolButton:checked {{ background: rgba(255,255,255,38); }}
-    QToolButton:checked:hover {{ background: rgba(255,255,255,48); }}
-    QToolButton:disabled {{ color: #5f5f66; }}
-    QToolButton#Chip {{
-        background: rgba(255,255,255,16);
-        padding: 3px 8px;
-        text-align: left;
-    }}
-    QToolButton#Chip:hover {{ background: rgba(255,255,255,28); }}
-    QToolButton#Seg {{ padding: 4px 10px; }}
-    QToolButton#Swatch {{ padding: 3px; }}
-    QToolButton#Tile {{ padding: 6px; border-radius: 9px; }}
-    QToolButton#Link {{ color: {TEXT_DIM}; padding: 3px 6px; }}
-    QToolButton#Disclosure {{ color: {TEXT_DIM}; padding: 4px 2px; font-weight: 600; }}
-    QToolButton#Disclosure:checked {{ background: transparent; }}
-    QToolButton#Disclosure:hover {{ background: rgba(255,255,255,12); }}
-    QLabel#SliderCaption, QLabel#MenuHeading {{
-        color: {TEXT_DIM};
-        font-size: 10px;
-        font-weight: 600;
-        letter-spacing: 1px;
-        padding: 2px 4px;
-    }}
-    QLabel#SliderValue {{ color: {TEXT_DIM}; font-size: 11px; min-width: 32px; }}
-    QLabel#HudCaption {{ color: {TEXT_DIM}; font-size: 11px; font-weight: 600; padding: 0 8px; }}
-    QLabel#Hint {{ color: {TEXT_DIM}; font-size: 12px; padding: 0 6px; }}
-    QFrame#Sep {{ background: rgba(255,255,255,20); }}
-    QFrame#Rule {{ background: rgba(255,255,255,14); }}
-    QSlider {{ min-height: 24px; }}
-    QSlider::groove:horizontal {{ height: 4px; background: rgba(255,255,255,26); border-radius: 2px; }}
-    QSlider::sub-page:horizontal {{ background: rgba(255,255,255,150); border-radius: 2px; }}
-    QSlider::handle:horizontal {{
-        width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: #f4f4f5;
-    }}
-    QToolButton:checked:disabled {{ background: rgba(255,255,255,12); }}
-    QSlider::sub-page:horizontal:disabled {{ background: rgba(255,255,255,40); }}
-    QSlider::handle:horizontal:disabled {{ background: #5c5c62; }}
-    QLabel#SliderCaption:disabled, QLabel#SliderValue:disabled {{ color: #55555b; }}
-"""
+# Interface styles come from the design tokens in theme.py (stdlib only,
+# so the launcher can still import this module before Qt loads). Built
+# when read, from the current palette, so the appearance chosen at startup
+# (theme.set_palette) reaches every widget: C.TOOLBAR_STYLE and so on.
+# FIELD_STYLE: numeric fields and the font list in the context bar and menus.
+_STYLES = {
+    "TOOLBAR_STYLE": _theme.toolbar_style,
+    "MENU_STYLE": _theme.menu_style,
+    "FIELD_STYLE": _theme.field_style,
+    "TOAST_STYLE": _theme.toast_style,
+    "PASS_THROUGH_BADGE_STYLE": _theme.badge_style,
+}
 
-MENU_STYLE = f"""
-    QPushButton#MenuRow {{
-        color: {TEXT};
-        background: transparent;
-        border: none;
-        border-radius: 6px;
-        padding: 6px 10px;
-        text-align: left;
-    }}
-    QPushButton#MenuRow:hover {{ background: rgba(255,255,255,18); }}
-    QPushButton#MenuRow:checked {{ background: rgba(255,255,255,34); }}
-    /* Rows with a check box or radio dot show their state with it alone. */
-    QPushButton#MenuRow[indicator="true"]:checked {{ background: transparent; }}
-    QPushButton#MenuRow[indicator="true"]:checked:hover {{ background: rgba(255,255,255,18); }}
-    QPushButton#MenuRow[sub="true"] {{ padding-left: 34px; color: {TEXT_DIM}; }}
-"""
 
-# Numeric fields and the font list in the context bar and menus.
-FIELD_STYLE = """
-    QAbstractSpinBox {
-        color: #eeeeef;
-        background: rgba(255,255,255,12);
-        border: 1px solid rgba(255,255,255,26);
-        border-radius: 6px;
-        padding: 2px 6px;
-        min-height: 22px;
-        selection-background-color: #32323a;
-    }
-    QAbstractSpinBox:focus { border: 1px solid rgba(255,255,255,70); }
-    QLineEdit { color: #eeeeef; background: rgba(255,255,255,12); border: 1px solid rgba(255,255,255,26);
-                border-radius: 6px; padding: 3px 6px; selection-background-color: #4a4a52; }
-    QLineEdit:focus { border: 1px solid rgba(255,255,255,80); }
-    QComboBox { color: #eeeeef; background: rgba(255,255,255,12); border: 1px solid rgba(255,255,255,26);
-                border-radius: 6px; padding: 3px 8px; min-width: 120px; min-height: 22px; }
-    QComboBox QAbstractItemView { color: #eeeeef; background: #141417; selection-background-color: #32323a; }
-    QComboBox#FontPick { min-width: 0px; padding: 2px 6px 2px 8px; combobox-popup: 0; }
-    QComboBox#FontPick:disabled { color: #8a8a90; }
-    QComboBox#FontPick::drop-down { border: none; width: 16px; }
-    QComboBox#FontPick > QFrame { background: #141417; border: none; }
-    QComboBox#FontPick QAbstractItemView {
-        padding: 4px; border: 1px solid rgba(255,255,255,30); outline: 0;
-    }
-    QComboBox#FontPick QAbstractItemView::item { min-height: 30px; padding: 0 8px; border-radius: 5px; color: #eeeeef; }
-    QComboBox#FontPick QAbstractItemView::item:hover { background: rgba(255,255,255,18); }
-    QComboBox#FontPick QAbstractItemView::item:selected { background: #32323a; }
-"""
-
-TOAST_STYLE = """
-    QLabel {
-        font-family: "Segoe UI", "IBM Plex Sans";
-        font-size: 12px;
-        color: #eeeeef;
-        background: rgba(12,12,14,240);
-        border: 1px solid #2a2a30;
-        border-radius: 6px;
-        padding: 6px 10px;
-    }
-"""
-
-PASS_THROUGH_BADGE_STYLE = f"""
-    QLabel {{
-        color: #eeeeef;
-        background: rgba(12,12,14,244);
-        border: 1px solid {ACCENT};
-        border-radius: 14px;
-        padding: 7px 14px;
-        font-weight: 600;
-    }}
-    QLabel:hover {{
-        background: rgba(255,75,75,32);
-    }}
-"""
+def __getattr__(name):
+    if name in _STYLES:
+        return _STYLES[name]()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

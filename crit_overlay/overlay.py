@@ -28,9 +28,9 @@ from PySide6.QtWidgets import (
     QApplication,
     QColorDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
-    QSlider,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -46,23 +46,30 @@ from . import compat
 from . import constants as C
 from . import icons
 from . import native_windows
+from . import strokes
 from . import paths
 from . import region as region_mod
 from . import selection as sel_mod
 from . import text_fonts
+from . import theme
 from .brush_popup import BrushPopup
 from .color_popup import ColorPopup
 from .config import AppConfig
 from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
-from .critique_popup import CritiquePopup
+from .fill_popup import FillPopup, fill_icon
+from .text_popup import TypographyPopup, font_chip_label, rotation_track
+from .critique_popup import (CRITIQUE_NAMES, OUTLINE_RANGE, CritiquePopup, dim_field, marker_size_field, next_field,
+                             outline_field, zoom_field)
+from .instrument import HistoryStrip
 from .native_windows import set_click_through
 from .pass_through_badge import PassThroughBadge
 from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
-from .ui_widgets import (FontCombo, MenuRow, ScrubField, angle_field, ToolbarGrip, close_panels, make_panel, percent_field, place_popup, px_field,
-                         size_field)
-from .color_popup import swatch_icon
+from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
+                         DotSlider, MenuRow, PanelFrame, PanelHeader, ToolbarGrip, close_panels,
+                         percent_field, place_popup, px_field, size_field)
+from .color_popup import mixed_swatch_icon, swatch_icon
 from . import brush_preview
 
 logger = logging.getLogger(f"{C.ORG_NAME}.overlay")
@@ -118,6 +125,12 @@ class Overlay(QWidget):
 
         self._config = AppConfig()
         saved = self._config.load()
+        # Preferences first (appearance included): every widget below is
+        # built from them. Session state starts from fixed defaults below.
+        self._apply_preferences(saved)
+        theme.use_appearance(self.appearance)
+        # System follows Windows' app mode while running.
+        QGuiApplication.styleHints().colorSchemeChanged.connect(self._apply_appearance)
 
         self.setWindowTitle(f"{C.APP_NAME} v{C.APP_VERSION}")
         self.setWindowFlags(
@@ -140,30 +153,16 @@ class Overlay(QWidget):
         # The shape the toolbar's shape button selects (see _set_mode).
         self._last_shape = "rect"
         # Critique tools (session settings; see models.CRITIQUE).
-        self._last_critique = "marker"
+        self._last_critique = CRITIQUE[0]   # detail callout on a fresh start
         self._critique_popup = None
-        self.marker_style = "circle"     # or "square"
-        self.marker_size = 28            # on-screen px, like the brush
-        self.marker_next = 1             # the number the next marker gets
-        self.marker_text = "auto"        # number color: auto, light, dark
-        self.spot_shape = "ellipse"      # or "rect"
-        self.spot_dim = 0.6
-        self.spot_edge = True
-        self.spot_multi = False          # Single: a new spotlight replaces the last
-        self.callout_shape = "ellipse"   # or "rect"
-        self.callout_mag = 2.0
-        self.callout_lines = True
-        self._last_critique_made = None  # the tool's settings edit it until another tool is picked
+        self._reset_critique_settings()
+        self._last_made = None  # the annotation just made: its tool's settings edit it until another tool is picked
         self._shape_popup = None
         # Unconstrained drag end of the shape being drawn, so pressing or
         # releasing Shift mid-drag can re-apply the constraint.
         self._shape_raw_end = None
         # Text tool. _text_edit is the text being typed (a Stroke with shape
         # "text"), drawn live and committed to history like any stroke.
-        self.text_family = saved["text_family"]
-        self.text_size = saved["text_size"]
-        self.text_weight = saved["text_weight"]
-        self.text_align = saved["text_align"]
         self._text_edit = None
         self._editor = None          # TextEditor for _text_edit
         self._text_clicks = (0.0, 0)  # (time, count) of clicks inside the text being edited
@@ -173,30 +172,27 @@ class Overlay(QWidget):
         # While it is dragged, _floating is its moved/resized preview and
         # the canvas is rebuilt without _hidden_stroke (the original).
         self.selection = None
+        # Two or more selected (Shift+click, marquee): the group, in history
+        # order. self.selection is None meanwhile; one selected is
+        # self.selection alone.
+        self.group = []
         self._floating = None
+        self._floating_group = []   # the group (or a drawing) where a move drags it
+        self._marquee = None        # (start, end, additive, base) in stroke coordinates
         self._hidden_stroke = None
+        # ids of strokes left out of the canvas for now: annotations an
+        # eraser gesture has touched (removed when it ends).
+        self._hidden_ids = set()
+        self._erased = []   # what the eraser gesture under way removes, in history order
         self._drag = None
         self._last_select_press = (0.0, None)
         self._annotation_clipboard = None
         self._paste_count = 0
-        self.color = QColor(saved["color"])
-        # Named brush_size (not `size`) so it never shadows QWidget.size().
-        self.brush_size = saved["size"]
-        self.opacity = saved["opacity"]
-        self.smoothing = saved["smoothing"]
         # Brushes (brushes.py; libmypaint draws every freehand stroke): the
         # preset, per-preset pressure controls, a separate eraser size.
-        self.eraser_size = saved["eraser_size"]
-        self.brush_preset = saved["brush_preset"]
-        self.brush_pressure = dict(saved["brush_pressure"])  # key -> (size, opacity)
         self._brush_popup = None
         self._input_has_pressure = False
         self._size_preview_until = 0.0
-        self.pressure_curve = saved["pressure_curve"]
-        self.eraser_opacity = saved["eraser_opacity"]
-        self.recent_colors = list(saved["recent_colors"])
-        self.favorite_colors = list(saved["favorite_colors"])
-        self.eraser_style = saved["eraser_style"]
         self._eraser_popup = None
         self._tilt = (0.0, 0.0)      # last pen tilt, libmypaint units
         self._mp = None              # mypaint_engine.StrokePainter while drawing
@@ -219,24 +215,20 @@ class Overlay(QWidget):
         # The brush cursor is a transient overlay: where it was last painted
         # (window rect), so every move clears exactly that and nothing else
         # lingers. Style: outline (the brush's size), crosshair, hidden.
-        self.brush_cursor = saved["brush_cursor"]
         self._cursor_drawn = None
         # The capture and history set aside while selecting a new area, so
         # Esc (or a failed grab) can bring them back; dropped when the new
         # capture or full-monitor drawing actually starts.
         self._stashed_session = None
-        self.backdrop = saved["backdrop"]
-        self.backdrop_opacity = saved["backdrop_opacity"]
+        # Whether a backdrop is on is session state: each start has none.
+        self.backdrop = C.DEFAULT_BACKDROP
         self.pass_through = False
 
-        # Drawing region (region.py): None is the full monitor. Per session;
-        # the margin settings are saved.
+        # Drawing region (region.py): None is the full monitor. Per session,
+        # as is whether the margin is on; its size, color and opacity are
+        # preferences (_apply_preferences).
         self.region = None
-        self.margin_enabled = saved["margin_enabled"]
-        self.margins = list(saved["margins"])  # top, right, bottom, left (logical px)
-        self.margin_linked = saved["margin_linked"]
-        self.margin_color = saved["margin_color"]  # #RRGGBB
-        self.margin_opacity = saved["margin_opacity"]
+        self.margin_enabled = C.DEFAULT_MARGIN_ENABLED
         self._selecting = False
         self._selection_anchor = None
         self._selection_point = None
@@ -313,7 +305,7 @@ class Overlay(QWidget):
             self._watch_screen(screen)
 
         self.hover_tip = QLabel("", self)
-        self.hover_tip.setStyleSheet(C.TOAST_STYLE)
+        theme.style(self.hover_tip, theme.toast_style)
         self.hover_tip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.hover_tip.hide()
         self._hover_tip_timer = QTimer(self)
@@ -331,7 +323,7 @@ class Overlay(QWidget):
         self._adjust = None          # Alt+right-drag size/opacity, {"anchor", "size", "opacity"}
         self._peek = False           # H held: annotations hidden (before/after)
         self._mid_pan = False        # middle-button pan in progress
-        self._toolbar_positions = dict(saved.get("toolbar_positions", {}))
+        # self._toolbar_positions: a preference (_apply_preferences)
         self.panel = self._build_panel()
         self.prefs_popup = self._build_prefs()
         self.more_menu = self._build_more_menu()
@@ -347,7 +339,7 @@ class Overlay(QWidget):
         self._refresh_history_buttons()
 
         self.toast_label = QLabel("", self)
-        self.toast_label.setStyleSheet(C.TOAST_STYLE)
+        theme.style(self.toast_label, theme.toast_style)
         self.toast_label.hide()
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
@@ -692,13 +684,22 @@ class Overlay(QWidget):
         return (not self._ui_hidden and not self.pass_through and not self._grabbing and not getattr(self, "_capturing", False)
                 and not self._selecting)
 
+    def _sync_capture_button(self):
+        """Region Capture shows as active (amber) while its selection drag
+        is pending."""
+        btn = getattr(self, "capture_btn", None)
+        if btn is not None and btn.isChecked() != bool(self._selecting):
+            btn.setChecked(bool(self._selecting))
+
     def _sync_canvas_strip(self):
+        self._sync_capture_button()
         strip = getattr(self, "canvas_strip", None)
         if strip is None:
             return
         strip.sync()
         show = self._canvas_strip_wanted()
         if show:
+            strip.fit(self._anchor_local_rect().width() - 8)
             strip.adjustSize()
             self._place_canvas_strip()
         strip.setVisible(show)
@@ -847,8 +848,9 @@ class Overlay(QWidget):
             if self.margin_linked:
                 self.margins = [value] * 4
             else:
-                self.margins = list(drag["orig"])
-                self.margins[i] = value
+                sides = list(drag["orig"])
+                sides[i] = value
+                self.margins = sides
             drag["pos"] = QPointF(pos)
             self.canvas_strip.sync()
             self.update()
@@ -872,15 +874,16 @@ class Overlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         drag = self._margin_drag
         active = drag["side"] if drag is not None else None
+        pal = theme.P
         for side, rect in self._margin_handle_rects().items():
             linked_active = drag is not None and self.margin_linked
-            on = side == active or linked_active
-            painter.setPen(QPen(QColor(0, 0, 0, 120), 3))
+            on = side == active or linked_active or side == self._margin_hover_side
+            painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.shadow, 70)), 3))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             r = min(rect.width(), rect.height()) / 2
             painter.drawRoundedRect(rect, r, r)
-            painter.setPen(QPen(QColor(77, 171, 247), 1.5))
-            painter.setBrush(QColor(77, 171, 247) if on else QColor(255, 255, 255))
+            painter.setPen(QPen(QColor(pal.ink), 1.2))
+            painter.setBrush(QColor(pal.active if on else pal.surface))
             painter.drawRoundedRect(rect, r, r)
         # The width of the side being dragged, or of the handle under the
         # pointer.
@@ -897,11 +900,29 @@ class Overlay(QWidget):
         """Default margin: linked width, color and opacity. On/off stays as
         it is."""
         before = self.drawable_rect()
-        self.margins = [C.DEFAULT_MARGIN_SIZE] * 4
         self.margin_linked = True
+        self.margin_width = C.DEFAULT_MARGIN_SIZE
+        self.margin_sides = [C.DEFAULT_MARGIN_SIZE] * 4
         self.margin_color = C.DEFAULT_MARGIN_COLOR
         self.margin_opacity = C.DEFAULT_MARGIN_OPACITY
         self._region_settings_changed(before)
+
+    # The margin keeps two sets of widths: margin_width, used while linked,
+    # and margin_sides, each side on its own while unlinked. Linking and
+    # unlinking switch between them and change neither, so repeated
+    # switching (or turning the margin off and on) never grows it.
+    @property
+    def margins(self):
+        """(top, right, bottom, left) in effect, in document px."""
+        return [self.margin_width] * 4 if self.margin_linked else list(self.margin_sides)
+
+    @margins.setter
+    def margins(self, values):
+        values = [int(v) for v in values]
+        if self.margin_linked:
+            self.margin_width = max(values)
+        else:
+            self.margin_sides = values
 
     @property
     def margin_size(self):
@@ -911,6 +932,68 @@ class Overlay(QWidget):
     @margin_size.setter
     def margin_size(self, value):
         self.margins = [int(value)] * 4
+
+    def _reset_critique_settings(self):
+        """The critique tools' starting settings (session state, not saved)."""
+        self.marker_style = "circle"     # or "square"
+        self.marker_size = 28            # on-screen px, like the brush
+        self.marker_next = 1             # the number the next marker gets
+        self.marker_text = "auto"        # number color: auto, light, dark
+        self.spot_shape = "ellipse"      # or "rect"
+        self.spot_dim = 0.6
+        self.spot_edge = True
+        self.spot_multi = False          # Single: a new spotlight replaces the last
+        self.callout_shape = "ellipse"   # or "rect"
+        self.callout_mag = 2.0
+        self.callout_lines = True
+        # A rectangle's or ellipse's fill: off to start, its own color and
+        # opacity; outline False draws the fill alone.
+        self.shape_fill = {"on": False, "color": C.DEFAULT_COLOR, "opacity": 0.3, "outline": True}
+
+    @property
+    def line_style(self):
+        """The next shape's line style (rectangles, ellipses, lines, arrows)."""
+        return self.line_styles["shape"]
+
+    def _apply_preferences(self, saved):
+        """Set every saved preference from AppConfig.load(): at startup
+        and after Reset to factory defaults (an empty file's values)."""
+        self.appearance = saved["appearance"]
+        self.text_family = saved["text_family"]
+        self.text_size = saved["text_size"]
+        self.text_weight = saved["text_weight"]
+        self.text_align = saved["text_align"]
+        self.color = QColor(saved["color"])
+        # Named brush_size (not `size`) so it never shadows QWidget.size().
+        self.brush_size = saved["size"]
+        self.opacity = saved["opacity"]
+        self.smoothing = saved["smoothing"]
+        # Brushes (brushes.py; libmypaint draws every freehand stroke): the
+        # preset, per-preset pressure controls, a separate eraser size.
+        self.eraser_size = saved["eraser_size"]
+        self.brush_preset = saved["brush_preset"]
+        self.brush_pressure = dict(saved["brush_pressure"])  # key -> (size, opacity)
+        self.pressure_curve = saved["pressure_curve"]
+        self.eraser_opacity = saved["eraser_opacity"]
+        self.eraser_style = saved["eraser_style"]
+        self.recent_colors = list(saved["recent_colors"])
+        self.favorite_colors = list(saved["favorite_colors"])
+        # The brush cursor: outline (the brush's size), crosshair, hidden.
+        self.brush_cursor = saved["brush_cursor"]
+        self.backdrop_opacity = saved["backdrop_opacity"]
+        self.margin_linked = saved["margin_linked"]
+        self.margin_width = saved["margin_width"]
+        self.margin_sides = list(saved["margin_sides"])
+        self.margin_color = saved["margin_color"]  # #RRGGBB
+        self.margin_opacity = saved["margin_opacity"]
+        self._toolbar_positions = dict(saved["toolbar_positions"])
+        # Geometric defaults (config.GEOMETRY_DEFAULTS: dotted, 1.5 px): line
+        # styles of shapes, callouts and spotlight edges; outline widths
+        # (on-screen px, as drawn: a dotted line's dots are this wide) of
+        # shapes, callouts, spotlights and markers; the markers' appearance.
+        self.line_styles = dict(saved["line_styles"])
+        self.outlines = dict(saved["outlines"])
+        self.marker_look = saved["marker_look"]
 
     def _position_pass_through_badge(self):
         # A separate top-level window, so this uses global screen
@@ -991,7 +1074,7 @@ class Overlay(QWidget):
         cap.setObjectName("SliderCaption")
         layout.addWidget(cap)
 
-        slider = QSlider(Qt.Orientation.Horizontal, row)
+        slider = DotSlider(Qt.Orientation.Horizontal, row)
         slider.setRange(minimum, maximum)
         slider.setValue(initial)
         slider.setFixedWidth(70)
@@ -1011,7 +1094,11 @@ class Overlay(QWidget):
         # WindowStaysOnTopHint. Track the text ourselves and draw our own
         # tip (self.hover_tip, a child of this window) from eventFilter()
         # instead.
+        # The text stays in toolTip() (it changes with state, and tests and
+        # accessibility read it); eventFilter() swallows Qt's own ToolTip
+        # event for these widgets, so only one tip ever shows.
         widget.setToolTip(tooltip)
+        widget.setProperty("crit_hover_tip", True)
         widget.installEventFilter(self)
         return widget
 
@@ -1019,12 +1106,22 @@ class Overlay(QWidget):
         if obj is getattr(self, "panel", None) and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
             self._sync_text_bar()
             return False
+        if obj is getattr(self, "panel", None) and event.type() == QEvent.Type.Resize:
+            self._place_grip()
+            return False
+        if event.type() == QEvent.Type.ToolTip and obj.property("crit_hover_tip"):
+            return True   # hover_tip shows it; a native tip as well would be a second one
         if event.type() == QEvent.Type.Enter:
             tip = obj.toolTip()
             if tip:
                 self._pending_hover = (obj, tip)
                 self._hover_tip_timer.start(400)
-        elif event.type() == QEvent.Type.Leave:
+        elif event.type() == QEvent.Type.Leave or (
+                event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.TabletPress)
+                and obj.property("crit_hover_tip")):
+            # Leaving, or pressing: a press opens a picker right where the
+            # tip would appear (the critique and shape pickers), and the
+            # picker's own buttons have tips of their own.
             self._hover_tip_timer.stop()
             self._pending_hover = None
             self.hover_tip.hide()
@@ -1054,10 +1151,14 @@ class Overlay(QWidget):
     # More menu; persistent preferences in a small Preferences popup. Tab
     # hides the toolbar.
 
-    def _tool_button(self, parent, icon_name, tooltip, checkable=False, layout=None):
+    def _tool_button(self, parent, icon_name, tooltip, checkable=False, layout=None, size=None, amber=False):
+        """amber: a tool (amber when active). Otherwise an option in the
+        properties row, which shows selected as a neutral inset."""
         btn = QToolButton(parent)
-        btn.setIcon(icons.build_icon(icon_name))
+        btn.setIcon(icons.build_icon(icon_name, active_color="active_ink" if amber else "ink"))
         btn.setIconSize(QSize(C.ICON_SIZE, C.ICON_SIZE))
+        if size:
+            btn.setFixedSize(size, size)
         btn.setCheckable(checkable)
         btn.setAutoRaise(True)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1067,43 +1168,87 @@ class Overlay(QWidget):
         return btn
 
     @staticmethod
-    def _separator(parent, layout):
-        line = QFrame(parent)
-        line.setObjectName("Sep")
-        line.setFixedWidth(1)
-        line.setFixedHeight(20)
-        layout.addWidget(line)
+    def _separator(parent, layout, height=28):
+        layout.addSpacing(theme.M.sm)
+        layout.addWidget(vsep(parent, height))
+        layout.addSpacing(theme.M.sm)
+
+    def _build_brand(self, panel):
+        """The branded header: the halftone logo, wordmark and descriptor
+        over a hatch rule. The text collapses on narrow monitors
+        (_fit_panel_width), leaving the logo."""
+        brand = QWidget(panel)
+        h = QHBoxLayout(brand)
+        h.setContentsMargins(2, 0, 6, 0)
+        h.setSpacing(10)
+        logo = QLabel(brand)
+        logo.setObjectName("BrandLogo")
+        lw, lh = theme.logo_size(36)
+        logo.setFixedSize(lw, lh)
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        theme.bind(logo, lambda w, d=max(2.0, dpr): w.setPixmap(theme.logo_pixmap(36, d)))
+        h.addWidget(logo)
+        text = QWidget(brand)
+        grid = QGridLayout(text)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(0)
+        title = QLabel("CritOverlay", text)
+        title.setObjectName("BrandTitle")
+        desc = QLabel(C.APP_DESCRIPTOR, text)
+        desc.setObjectName("BrandDescriptor")
+        # Identification, right-aligned on the title and descriptor lines.
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom
+        self.brand_version = QLabel(f"v{C.APP_VERSION}", text)
+        self.brand_version.setObjectName("BrandMeta")
+        sys_id = QLabel("CO/001", text)
+        sys_id.setObjectName("BrandMeta")
+        grid.addWidget(title, 0, 0, Qt.AlignmentFlag.AlignBottom)
+        grid.addWidget(self.brand_version, 0, 1, right)
+        grid.addWidget(desc, 1, 0)
+        grid.addWidget(sys_id, 1, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        grid.setRowMinimumHeight(2, 5)
+        grid.addWidget(HatchRule(text, 5), 3, 0, 1, 2)
+        h.addWidget(text)
+        self.brand_text = text
+        self._hoverable(logo, f"{C.APP_NAME} {C.APP_VERSION}")
+        return brand
 
     def _build_panel(self):
-        panel = QFrame(self)
-        panel.setObjectName("Toolbar")
-        panel.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE)
+        panel = ChromeFrame(self, tab=True)
+        theme.style(panel, theme.toolbar_style, theme.field_style)
         v = QVBoxLayout(panel)
-        v.setContentsMargins(6, 6, 6, 6)
-        v.setSpacing(5)
+        left, top_pad, right, bottom = ChromeFrame.pads(tab=True)
+        v.setContentsMargins(left + 12, top_pad + 9, right + 12, bottom + 6)
+        v.setSpacing(7)
         top = QHBoxLayout()
-        top.setSpacing(1)
+        top.setSpacing(6)
         v.addLayout(top)
 
         def tool(icon_name, tooltip, checkable=False):
-            return self._tool_button(panel, icon_name, tooltip, checkable, top)
+            return self._tool_button(panel, icon_name, tooltip, checkable, top, size=theme.M.tool_button, amber=True)
 
+        # The drag tab sits on the top edge, centered (placed in resizeEvent
+        # of the panel via _place_grip); not part of the rows.
         self.grip = ToolbarGrip(panel, self._grip_moved, self._grip_released, self._grip_reset)
         self._hoverable(self.grip, "Drag to move the toolbar (remembered per monitor). Double-click to reset")
-        top.addWidget(self.grip)
+        panel.installEventFilter(self)
+        self.brand = self._build_brand(panel)
+        top.addWidget(self.brand)
+        self._separator(panel, top, 40)
         self.select_btn = tool("select", "Select and move (V)", True)
         self.brush_btn = tool("brush", "Brush (B). Click again to choose a brush", True)
         self.eraser_btn = tool("eraser", "Eraser (E). Click again for hard or soft", True)
-        self.shape_btn = tool(self._last_shape, "Shapes (U cycles). Click again to choose", True)
-        self.text_btn = tool("text", "Text (T). Ctrl+Enter commits, Esc cancels", True)
-        self.critique_btn = tool(self._last_critique, "Critique: numbered markers, spotlight, detail callout "
-                                 "(K cycles). Click again to choose", True)
+        self.shape_btn = tool("shapes", "Shapes (U cycles). Click again to choose", True)
+        self.text_btn = tool("text", "Text (T). Click again for typography. Enter accepts, Shift+Enter breaks a "
+                                     "line, Esc cancels", True)
+        self.critique_btn = tool(self._last_critique, self._critique_tip(self._last_critique), True)
         self.critique_btn.clicked.connect(self._on_critique_button)
         self.select_btn.clicked.connect(lambda: self._set_mode("select"))
         self.brush_btn.clicked.connect(self._on_brush_button)
         self.eraser_btn.clicked.connect(self._on_eraser_button)
         self.shape_btn.clicked.connect(self._on_shape_button)
-        self.text_btn.clicked.connect(lambda: self._set_mode("text"))
+        self.text_btn.clicked.connect(self._on_text_button)
         for btn, mode in ((self.select_btn, "select"), (self.brush_btn, "brush"), (self.eraser_btn, "eraser"),
                           (self.text_btn, "text")):
             btn.setChecked(self.mode == mode)
@@ -1114,48 +1259,64 @@ class Overlay(QWidget):
         self.redo_btn = tool("redo", "Redo (Ctrl+Shift+Z)")
         self.undo_btn.clicked.connect(self.undo)
         self.redo_btn.clicked.connect(self.redo)
+        # The history as dots, beside undo and redo (instrument.HistoryStrip).
+        self.history_strip = HistoryStrip(panel, self)
+        top.addWidget(self.history_strip)
         self._separator(panel, top)
         self.clear_btn = tool("clear", "Clear all annotations (Shift+Delete; Ctrl+Z brings them back)")
         self.clear_btn.clicked.connect(self.clear)
         top.addStretch(1)
         self._separator(panel, top)
         # Capture group: an area, the whole monitor, then save.
-        self.capture_btn = tool("region", "Capture an area to annotate (R)")
+        self.capture_btn = tool("region", "Capture an area to annotate (R)", True)
         self.full_capture_btn = tool("monitor", "Capture the whole monitor (Shift+R)")
         self.snap_btn = tool("snapshot", "Save the annotated image (F9)")
-        self.capture_btn.clicked.connect(self.begin_region_selection)
+        self.capture_btn.clicked.connect(lambda: (self.begin_region_selection(), self._sync_capture_button()))
         self.full_capture_btn.clicked.connect(self.capture_full_monitor)
         self.snap_btn.clicked.connect(self.capture_annotated)
         self._separator(panel, top)
         self.more_btn = tool("more", "More: canvas, export, app")
         self.more_btn.clicked.connect(self._show_more_menu)
 
-        rule = QFrame(panel)
+        rule = HatchRule(panel)
         rule.setObjectName("Rule")
-        rule.setFixedHeight(1)
         v.addWidget(rule)
         self.props_bar = self._build_props_bar(panel)
         v.addWidget(self.props_bar)
         return panel
+
+    def _place_grip(self):
+        panel = getattr(self, "panel", None)
+        if panel is None:
+            return
+        tab = panel.tab_rect()
+        self.grip.move(round(tab.center().x() - self.grip.width() / 2), round(tab.top()) - 1)
+        self.grip.raise_()
 
     # -- properties row ----------------------------------------------------------
 
     _PROPS = {
         "brush": ("preset", "size", "opacity", "color"),
         "eraser": ("eraser_style", "size", "opacity"),
-        "shape": ("shape_type", "size", "opacity", "color"),
+        "shape": ("shape_type", "line_style", "outline", "opacity", "color", "fill"),
         "text": ("text", "text_size", "opacity", "color"),
         "select_text": ("text", "text_size", "rotation", "opacity", "color"),
-        "select_shape": ("size", "rotation", "opacity", "color"),
-        "select_line": ("size", "opacity", "color"),
-        "marker": ("critique_type", "marker_opts", "marker_size", "opacity", "color"),
-        "spotlight": ("critique_type", "spot_opts", "color"),
-        "callout": ("critique_type", "callout_opts", "color"),
-        "select_marker": ("marker_opts", "marker_size", "opacity", "color"),
-        "select_spotlight": ("spot_opts", "size", "rotation", "color"),
-        "select_callout": ("callout_opts", "size", "color"),
+        "select_shape": ("line_style", "outline", "rotation", "opacity", "color", "fill"),
+        "select_line": ("line_style", "outline", "opacity", "color"),
+        # Critique tools: the three tools (each opens its panel, where every
+        # setting is) and quick controls for the ones used most.
+        "marker": ("critique", "marker_size", "marker_next", "opacity", "color"),
+        "spotlight": ("critique", "spot_dim", "outline", "color"),
+        "callout": ("critique", "callout_zoom", "outline", "color"),
+        "select_marker": ("critique", "marker_size", "marker_next", "opacity", "color"),
+        "select_spotlight": ("critique", "spot_dim", "outline", "rotation", "color"),
+        "select_callout": ("critique", "callout_zoom", "outline", "color"),
+        "select_freehand": ("opacity", "color"),
         "select_none": ("hint",),
     }
+    # What a multi-selection can edit at once: the properties every selected
+    # kind shares, among these.
+    _GROUP_PROPS = ("line_style", "outline", "opacity", "color", "fill")
     _HINTS = {
         "select_none": "Click an annotation to select it",
     }
@@ -1164,28 +1325,35 @@ class Overlay(QWidget):
         """The properties row. Nothing in it takes keyboard focus, so typing
         text annotations and tool shortcuts keep working."""
         bar = QWidget(parent)
+        bar.setObjectName("Props")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(2, 0, 2, 0)
-        layout.setSpacing(6)
-        bar.setFixedHeight(32)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._props_gap = self._PROPS_GAP
+        layout.setSpacing(self._props_gap)
+        bar.setFixedHeight(34)
         sections = {}
 
         def section(name):
+            # Each section after the first opens with a hairline divider, as
+            # in the reference; the divider hides with its section.
             w = QWidget(bar)
             h = QHBoxLayout(w)
             h.setContentsMargins(0, 0, 0, 0)
-            h.setSpacing(2)
+            h.setSpacing(theme.M.sm)
+            div = vsep(w, 22)
+            div.setObjectName("Sep")
+            h.addWidget(div)
+            h.addSpacing(self._PROPS_GAP - theme.M.sm)
+            w.divider = div
             layout.addWidget(w)
             sections[name] = w
             return w, h
 
         w, h = section("preset")
-        self.preset_btn = QToolButton(w)
-        self.preset_btn.setObjectName("Chip")
-        self.preset_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.preset_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.preset_btn.setIconSize(QSize(44, 18))
-        self.preset_btn.setFixedWidth(150)
+        # The brush as a stroke preview with a caret; its name is in the
+        # tooltip and the picker.
+        self.preset_btn = ChipButton(w, icon_size=QSize(48, 22))
+        self.preset_btn.setFixedWidth(88)
         self.preset_btn.clicked.connect(lambda: self._show_brush_popup(self.preset_btn))
         self._hoverable(self.preset_btn, "Choose a brush (or click the Brush tool again)")
         h.addWidget(self.preset_btn)
@@ -1212,114 +1380,56 @@ class Overlay(QWidget):
             b.clicked.connect(lambda checked=False, s=shape: self._set_mode(s))
             self.shape_type_btns[shape] = b
 
-        w, h = section("critique_type")
-        self.critique_type_btns = {}
-        for tool, tip in (("marker", "Numbered marker"), ("spotlight", "Spotlight"), ("callout", "Detail callout")):
-            b = self._tool_button(w, tool, f"{tip} (K cycles)", True, h)
+        w, h = section("critique")
+        # The three critique tools, each its own glyph (the toolbar keeps
+        # them grouped under one tool and K): picking one opens its panel,
+        # the active one again opens or closes it. Active in Sage, like the
+        # tools (theme: #PropsTool).
+        self.critique_tool_btns = {}
+        for tool in CRITIQUE:
+            b = self._tool_button(w, tool, f"{CRITIQUE_NAMES[tool]} (K cycles). Click again for its settings", True, h,
+                                  amber=True)
+            b.setObjectName("PropsTool")
             b.setIconSize(QSize(18, 18))
-            b.clicked.connect(lambda checked=False, t=tool: self._set_mode(t))
-            self.critique_type_btns[tool] = b
+            b.setAccessibleName(CRITIQUE_NAMES[tool])
+            b.clicked.connect(lambda checked=False, t=tool: self._on_critique_tool(t))
+            self.critique_tool_btns[tool] = b
 
-        w, h = section("marker_opts")
-        self.marker_style_btns = {}
-        for style, icon, tip in (("circle", "ellipse", "Round marker"), ("square", "rect", "Square marker")):
-            b = self._tool_button(w, icon, tip, True, h)
-            b.setIconSize(QSize(16, 16))
-            b.clicked.connect(lambda checked=False, st=style: self._set_marker_style(st))
-            self.marker_style_btns[style] = b
-        self.marker_number = ScrubField("Next", 1, 999, lambda v: int(round(v)), lambda p: int(p),
-                                        lambda v: f"{int(round(v))}", lambda t: int(t) if t.strip().isdigit() else None,
-                                        lambda v, st: int(round(v)) + st, "Marker number: drag, scroll or click",
-                                        w, width=76, title="Marker number", reset_label="Restart at 1 (Shift+N)")
-        self.marker_number.valueChanged.connect(self._set_marker_next)
-        self.marker_number.resetRequested.connect(self.restart_numbering)
-        h.addWidget(self.marker_number)
-        self.marker_text_btn = QToolButton(w)
-        self.marker_text_btn.setObjectName("Seg")
-        self.marker_text_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.marker_text_btn.setFixedWidth(34)
-        self.marker_text_btn.clicked.connect(self._cycle_marker_text)
-        self._hoverable(self.marker_text_btn, "Number color: auto (click to change)")
-        h.addWidget(self.marker_text_btn)
-
+        # Quick controls: the same setters as the critique panel's.
+        w, h = section("callout_zoom")
+        self.callout_zoom_field = zoom_field(w, 150)
+        self.callout_zoom_field.valueChanged.connect(lambda val: self._set_callout(mag=val / 100.0))
+        h.addWidget(self.callout_zoom_field)
+        w, h = section("spot_dim")
+        self.spot_dim_field = dim_field(w, 150)
+        self.spot_dim_field.valueChanged.connect(lambda val: self._set_spot(dim=val / 100.0))
+        h.addWidget(self.spot_dim_field)
         w, h = section("marker_size")
-        self.marker_size_field = px_field("Size", 12, 160, "Marker size: drag, scroll or click", w)
-        self.marker_size_field.setValue(self.marker_size, emit=False)
+        self.marker_size_field = marker_size_field(w, 150)
         self.marker_size_field.valueChanged.connect(self._set_marker_size)
         h.addWidget(self.marker_size_field)
+        w, h = section("marker_next")
+        self.marker_next_field = next_field(w, 124)
+        self.marker_next_field.valueChanged.connect(self._set_marker_next)
+        h.addWidget(self.marker_next_field)
 
-        w, h = section("spot_opts")
-        self.spot_shape_btns = {}
-        for shape, tip in (("ellipse", "Round spotlight"), ("rect", "Rectangular spotlight")):
-            b = self._tool_button(w, shape, tip, True, h)
-            b.setIconSize(QSize(16, 16))
-            b.clicked.connect(lambda checked=False, sh=shape: self._set_spot(shape=sh))
-            self.spot_shape_btns[shape] = b
-        self.spot_count_btns = {}
-        for multi, label, tip in ((False, "Single", "Single: a new spotlight replaces the last one"),
-                                  (True, "Multiple", "Multiple: each new spotlight adds a region")):
-            b = QToolButton(w)
-            b.setObjectName("Seg")
-            b.setText(label)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.clicked.connect(lambda checked=False, m=multi: self._set_spot(multi=m))
-            self._hoverable(b, tip)
-            h.addWidget(b)
-            self.spot_count_btns[multi] = b
-        self.spot_dim_field = percent_field("Dim", 10, 95, "How dark the rest of the image gets (all spotlights)", w)
-        self.spot_dim_field.setFixedWidth(96)
-        self.spot_dim_field.valueChanged.connect(lambda v: self._set_spot(dim=v / 100.0))
-        h.addWidget(self.spot_dim_field)
-        self.spot_edge_btn = QToolButton(w)
-        self.spot_edge_btn.setObjectName("Seg")
-        self.spot_edge_btn.setText("Edge")
-        self.spot_edge_btn.setCheckable(True)
-        self.spot_edge_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.spot_edge_btn.clicked.connect(lambda checked: self._set_spot(edge=checked))
-        self._hoverable(self.spot_edge_btn, "Outline the spotlight in the current color and width")
-        h.addWidget(self.spot_edge_btn)
-
-        w, h = section("callout_opts")
-        self.callout_shape_btns = {}
-        for shape, tip in (("ellipse", "Round callout"), ("rect", "Rectangular callout")):
-            b = self._tool_button(w, shape, tip, True, h)
-            b.setIconSize(QSize(16, 16))
-            b.clicked.connect(lambda checked=False, sh=shape: self._set_callout(shape=sh))
-            self.callout_shape_btns[shape] = b
-        self.callout_mag_field = ScrubField("Zoom", 100, 1200, lambda v: int(round(v)), lambda p: int(p),
-                                            lambda v: f"{v / 100:g}x", lambda t: (
-                                                int(round(float(t.lower().replace("x", "").strip()) * 100))
-                                                if t.lower().replace("x", "").strip().replace(".", "", 1).isdigit()
-                                                else None),
-                                            lambda v, st: int(round(v)) + st * 25,
-                                            "Magnification: drag, scroll or click", w, width=88)
-        self.callout_mag_field.valueChanged.connect(lambda v: self._set_callout(mag=v / 100.0))
-        self._hoverable(self.callout_mag_field, "Zoom: how much the view magnifies. Keeps the view's size")
-        h.addWidget(self.callout_mag_field)
-        self.callout_size_field = px_field("Size", 24, 900, "View size (longer side). Keeps the zoom", w, width=92)
-        self.callout_size_field.valueChanged.connect(lambda v: self._set_callout(size=v))
-        h.addWidget(self.callout_size_field)
-        self.callout_lines_btn = QToolButton(w)
-        self.callout_lines_btn.setObjectName("Seg")
-        self.callout_lines_btn.setText("Lines")
-        self.callout_lines_btn.setCheckable(True)
-        self.callout_lines_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.callout_lines_btn.clicked.connect(lambda checked: self._set_callout(lines=checked))
-        self._hoverable(self.callout_lines_btn, "Lines joining the region to its magnified view")
-        h.addWidget(self.callout_lines_btn)
+        w, h = section("line_style")
+        self.line_style_btns = {}
+        for style in strokes.STYLES:
+            b = self._tool_button(w, f"line_{style}", f"{strokes.LABELS[style]} line", True, h)
+            b.setIconSize(QSize(18, 18))
+            b.clicked.connect(lambda checked=False, st=style: self._set_line_style(st))
+            self.line_style_btns[style] = b
 
         w, h = section("text")
-        self.font_combo = FontCombo(132, w)
-        for family in text_fonts.FAMILIES:
-            self.font_combo.add_face(family, family, text_fonts.DEFAULT_WEIGHT)
-        self.font_combo.currentTextChanged.connect(self._set_text_family)
-        self._hoverable(self.font_combo, "Font")
-        h.addWidget(self.font_combo)
-        self.weight_combo = FontCombo(88, w)
-        self.weight_combo.currentIndexChanged.connect(self._weight_picked)
-        self._hoverable(self.weight_combo, "Weight")
-        h.addWidget(self.weight_combo)
+        # The face as a chip ("Aa" in it, its short name and style, a caret)
+        # opening the typography panel, as the brush chip opens Brush options.
+        self.font_chip = ChipButton(w, "", None, QSize(20, 16))
+        self.font_chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.font_chip.setFixedWidth(200)
+        self.font_chip.clicked.connect(lambda: self._show_text_popup(self.font_chip))
+        self._hoverable(self.font_chip, "Typography: family, style, size, alignment (or click the Text tool again)")
+        h.addWidget(self.font_chip)
         self._sync_font_widgets()
         self.align_btns = {}
         for align in C.TEXT_ALIGNS:
@@ -1331,22 +1441,30 @@ class Overlay(QWidget):
             self.align_btns[align] = b
         self.text_bar = w
 
+        w, h = section("outline")
+        # The outline width of shapes and critique frames (what is drawn: a
+        # dotted line's dots are this wide). Captioned Width for shapes.
+        self.outline_field = outline_field(w, "Outline width", width=164)
+        self.outline_field.valueChanged.connect(lambda val: self._set_outline(val, self._context_family()))
+        h.addWidget(self.outline_field)
+
         w, h = section("size")
-        self.size_value_label = size_field("Size: drag, scroll or click. [ and ] step", w)
+        self.size_value_label = size_field("Size: drag, scroll or click. [ and ] step", w, track=True, width=176)
         self.size_value_label.setValue(self.brush_size, emit=False)
         self.size_value_label.valueChanged.connect(self._set_size)
         self.size_slider = self.size_value_label.slider
         h.addWidget(self.size_value_label)
 
         w, h = section("text_size")
-        self.text_size_label = px_field("Size", C.MIN_TEXT_SIZE, C.MAX_TEXT_SIZE, "Text size: drag, scroll or click", w)
+        self.text_size_label = px_field("Size", C.MIN_TEXT_SIZE, C.MAX_TEXT_SIZE, "Text size: drag, scroll or click", w,
+                                        width=168, track=True)
         self.text_size_label.setValue(self.text_size, emit=False)
         self.text_size_label.valueChanged.connect(self._set_text_size)
         self.text_size_slider = self.text_size_label.slider
         h.addWidget(self.text_size_label)
 
         w, h = section("rotation")
-        self.angle_field = angle_field("Rotation: drag, scroll (15\u00b0 steps), or click to type or reset", w)
+        self.angle_field = rotation_track(w, 180)
         self.angle_field.setValue(0, emit=False)
         self.angle_field.valueChanged.connect(lambda v: self._set_rotation(v, merge_key="rotation"))
         self.angle_field.resetRequested.connect(lambda: self._set_rotation(0))
@@ -1354,22 +1472,29 @@ class Overlay(QWidget):
         h.addWidget(self.angle_field)
 
         w, h = section("opacity")
-        self.opacity_value_label = percent_field("Opacity", 5, 100, "Opacity: drag, scroll or click", w)
-        self.opacity_value_label.setFixedWidth(110)
+        self.opacity_value_label = percent_field("Opacity", 5, 100, "Opacity: drag, scroll or click", w,
+                                                 track=True, width=196)
         self.opacity_value_label.setValue(int(self.opacity * 100), emit=False)
         self.opacity_value_label.valueChanged.connect(self._set_opacity)
         self.opacity_slider = self.opacity_value_label.slider
         h.addWidget(self.opacity_value_label)
 
         w, h = section("color")
-        self.color_btn = QToolButton(w)
-        self.color_btn.setObjectName("Swatch")
-        self.color_btn.setIconSize(QSize(22, 22))
-        self.color_btn.setAutoRaise(True)
-        self.color_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.color_btn = ChipButton(w, icon_size=16)
+        self.color_btn.setFixedWidth(56)
         self.color_btn.clicked.connect(self._show_color_popup)
         self._hoverable(self.color_btn, "Color: palette, any color, HEX, recent, favorites")
         h.addWidget(self.color_btn)
+
+        w, h = section("fill")
+        # Rectangles and ellipses: the fill as a swatch (struck through when
+        # off) opening the Fill panel. The outline keeps the row's color,
+        # opacity, width and line style.
+        self.fill_btn = ChipButton(w, icon_size=16)
+        self.fill_btn.setFixedWidth(56)
+        self.fill_btn.clicked.connect(lambda: self._show_fill_popup(self.fill_btn))
+        self._hoverable(self.fill_btn, "Fill: on or off, its own color and opacity, outline on or off")
+        h.addWidget(self.fill_btn)
 
         w, h = section("hint")
         self.props_hint = QLabel("", w)
@@ -1379,6 +1504,8 @@ class Overlay(QWidget):
         layout.addStretch(1)
         self._props_sections = sections
         return bar
+
+    _PROPS_GAP = 12  # between property sections, split by a hairline
 
     def _fix_panel_width(self):
         """One height for every tool (the properties row is always shown
@@ -1396,13 +1523,16 @@ class Overlay(QWidget):
         panel = getattr(self, "panel", None)
         if panel is None or not hasattr(self, "_props_sections"):
             return
-        top = panel.layout().itemAt(0).layout().sizeHint().width()
-        shown = [self._props_sections[n] for n in self._PROPS.get(self._props_context(), ())]
-        for w in shown:
-            w.layout().invalidate()  # a changed hint text, a hidden field
-            w.updateGeometry()       # and the bar's cached size for it
-        row = sum(w.sizeHint().width() for w in shown) + 6 * max(0, len(shown) - 1) + 4
-        width = max(top, row) + 12
+        m = panel.layout().contentsMargins()
+        room = self._anchor_local_rect().width() - 32
+        # On a narrow monitor the wordmark gives way first, then the rows
+        # tighten (compact fields, closer tools).
+        for density in ("full", "no_brand", "compact"):
+            self._set_density(density)
+            top, row = self._row_widths()
+            width = max(top, row) + m.left() + m.right()
+            if width <= room:
+                break
         if width == panel.width():
             return
         center = panel.geometry().center().x()
@@ -1411,6 +1541,61 @@ class Overlay(QWidget):
             x, y = self._clamp_panel(center - width // 2, panel.y(), self._anchor_local_rect())
             panel.move(x, y)
 
+    _TRACK_WIDTHS = {"size_value_label": (176, 88), "opacity_value_label": (196, 110),
+                     "text_size_label": (168, 88), "outline_field": (164, 88), "angle_field": (180, 96), "callout_zoom_field": (150, 84),
+                     "spot_dim_field": (150, 84), "marker_size_field": (150, 84), "marker_next_field": (124, 76)}
+
+    def _set_density(self, density):
+        """full: the reference layout; no_brand: without wordmark and
+        descriptor; compact: also compact value fields and tighter spacing,
+        for small or high-scale monitors."""
+        compact = density == "compact"
+        self.brand_text.setVisible(density == "full")
+        self.history_strip.setVisible(not compact)   # the undo/redo buttons stay
+        self.brand.layout().invalidate()  # its cached hint still counts hidden text
+        self.brand.updateGeometry()
+        self.panel.layout().itemAt(0).layout().setSpacing(1 if compact else 6)
+        m = self.panel.layout().contentsMargins()
+        left, _, right, _ = ChromeFrame.pads(tab=True)
+        inner = 8 if compact else 12
+        self.panel.layout().setContentsMargins(left + inner, m.top(), right + inner, m.bottom())
+        self._props_gap = 6 if compact else self._PROPS_GAP
+        self.props_bar.layout().setSpacing(self._props_gap)
+        for name, (wide, narrow) in self._TRACK_WIDTHS.items():
+            f = getattr(self, name)
+            f.track = not compact
+            f.setFixedWidth(narrow if compact else wide)
+            f.update()
+        self._density = density
+
+    def _props_for(self, ctx):
+        """The sections a context shows: the fill only for rectangles and
+        ellipses; for a multi-selection, what all of it shares."""
+        if ctx == "select_group":
+            shared = None
+            for m in self.group:
+                names = set(self._PROPS.get(self._stroke_context(m), ()))
+                shared = names if shared is None else shared & names
+            return tuple(n for n in self._GROUP_PROPS if n in (shared or ()))
+        names = self._PROPS.get(ctx, ())
+        if ctx == "shape" and self.mode not in brush.FILLABLE:
+            names = tuple(n for n in names if n != "fill")
+        return names
+
+    def _row_widths(self):
+        """(tool row, current properties row) widths, laid out as shown."""
+        shown = [self._props_sections[n] for n in self._props_for(self._props_context())]
+        for i, w in enumerate(shown):
+            w.divider.setVisible(i > 0)
+            # the first section starts flush (no divider, no gap)
+            w.layout().itemAt(1).changeSize(0 if i == 0 else self._props_gap - theme.M.sm, 0)
+            w.layout().invalidate()  # a changed hint text, a hidden field
+            w.updateGeometry()       # and the bar's cached size for it
+        row = sum(w.sizeHint().width() for w in shown) + self._props_gap * max(0, len(shown) - 1)
+        top_layout = self.panel.layout().itemAt(0).layout()
+        top_layout.invalidate()
+        return top_layout.sizeHint().width(), row
+
     def _return_focus(self):
         self.setFocus()
 
@@ -1418,23 +1603,55 @@ class Overlay(QWidget):
         if self._text_edit is not None or self.mode == "text":
             return "text"
         if self.mode == "select":
-            s = self.selection
-            if s is None:
-                return "select_none"
-            if s.shape == "text":
-                return "select_text"
-            if s.shape in CRITIQUE:
-                return "select_" + s.shape
-            return "select_shape" if sel_mod.rotatable(s) else "select_line"
+            if self.group:
+                return "select_group"
+            return "select_none" if self.selection is None else self._stroke_context(self.selection)
         if self.mode in SHAPES:
             return "shape"
         return self.mode
 
+    @staticmethod
+    def _stroke_context(s):
+        """The properties context of one selected stroke."""
+        if s.shape is None:
+            return "select_freehand"
+        if s.shape == "text":
+            return "select_text"
+        if s.shape in CRITIQUE:
+            return "select_" + s.shape
+        return "select_shape" if sel_mod.rotatable(s) else "select_line"
+
+    def selected(self):
+        """Everything selected: the group, the one selection, or nothing."""
+        return list(self.group) if self.group else [self.selection] if self.selection is not None else []
+
+    def _set_selected(self, items):
+        """Select `items` (any number), in history order."""
+        order = {id(st): i for i, st in enumerate(self.history)}
+        items = sorted({id(st): st for st in items if id(st) in order}.values(), key=lambda st: order[id(st)])
+        if len(items) <= 1:
+            self.group = []
+            self.selection = None
+            if items:
+                self._set_selection(items[0])
+            else:
+                self._sync_text_bar()
+                self.update()
+            return
+        self.group = items
+        self.selection = None
+        self._sync_text_bar()
+        self.update()
+
     def _update_preset_chip(self):
         key = self.brush_preset
         dpr = max(1.0, float(self.devicePixelRatioF()))
-        self.preset_btn.setIcon(QIcon(brush_preview.preview(key, self.color, 44, 18, dpr, size=5.0)))
-        self.preset_btn.setText(self._preset_label(key))
+        # In ink, like the rest of the chrome: the stroke shows the brush,
+        # the swatch beside it the color.
+        self.preset_btn.setIcon(icons.themed(lambda: QIcon(brush_preview.preview(key, theme.P.ink, 48, 22, dpr,
+                                                                                 size=3.0))))
+        self.preset_btn.setToolTip(f"Brush: {self._preset_label(key)} (click to choose, or click the Brush "
+                                   "tool again)")
 
     def _sync_text_bar(self):
         """Show the properties for the current tool or selection, and none
@@ -1443,9 +1660,10 @@ class Overlay(QWidget):
         bar = getattr(self, "props_bar", None)
         if bar is None or not hasattr(self, "_props_sections"):
             return
+        self._sync_line_style()
         panel_off = self.panel.isHidden() and self.panel.testAttribute(Qt.WidgetAttribute.WA_WState_ExplicitShowHide)
         ctx = self._props_context()
-        wanted = set() if panel_off else set(self._PROPS.get(ctx, ()))
+        wanted = set() if panel_off else set(self._props_for(ctx))
         for name, w in self._props_sections.items():
             w.setVisible(name in wanted)
         if wanted:
@@ -1454,12 +1672,9 @@ class Overlay(QWidget):
                 b.setChecked(style == self.eraser_style)
             for shape, b in self.shape_type_btns.items():
                 b.setChecked(shape == self.mode)
-            for tool, b in self.critique_type_btns.items():
-                b.setChecked(tool == self.mode)
             self._sync_critique_widgets()
-            self.size_value_label.caption = "Width" if ctx in ("shape", "select_shape", "select_line", "spotlight",
-                                                               "callout", "select_spotlight",
-                                                               "select_callout") else "Size"
+            self._sync_outline_field()
+            self._sync_fill()
             self._sync_angle_field(self.selection)
             self.props_hint.setText(self._HINTS.get(ctx, ""))
             self._sync_size_slider()
@@ -1478,9 +1693,8 @@ class Overlay(QWidget):
     # -- More menu and Preferences ----------------------------------------------
 
     def _menu_popup(self):
-        menu = make_panel(QFrame(None))
-        menu.setObjectName("Toolbar")
-        menu.setStyleSheet(C.TOOLBAR_STYLE + C.FIELD_STYLE + C.MENU_STYLE)
+        menu = PanelFrame()
+        theme.style(menu, theme.toolbar_style, theme.field_style, theme.menu_style)
         v = QVBoxLayout(menu)
         v.setContentsMargins(6, 6, 6, 6)
         v.setSpacing(1)
@@ -1545,57 +1759,30 @@ class Overlay(QWidget):
         return menu
 
     def _build_prefs(self):
-        """Persistent preferences: how the pen feels and how the app starts."""
+        """Persistent preferences for the whole app: appearance, diagnostics,
+        startup and reset. How the brush feels (pressure response,
+        stabilizer, brush cursor) is in Brush options, beside the brushes."""
         pop, v = self._menu_popup()
-        v.setContentsMargins(10, 10, 10, 10)
+        v.setContentsMargins(12, 10, 12, 12)
         v.setSpacing(6)
-        self._menu_heading(pop, v, "PRESSURE RESPONSE", first=True)
+        v.addWidget(PanelHeader(pop, "Preferences", "prefs", icons.build_icon("settings", size=16),
+                                "App-wide settings", level="full"))
+        v.addSpacing(2)
+        self._menu_heading(pop, v, "APPEARANCE", first=True)
         r = QHBoxLayout()
         r.setSpacing(2)
-        self.pressure_buttons = {}
-        for name, tip in (("soft", "Full strength with a light touch"), ("normal", "Linear"),
-                          ("firm", "Needs more force for full strength")):
+        self.appearance_buttons = {}
+        for name in theme.APPEARANCES:
             b = QToolButton(pop)
             b.setObjectName("Seg")
             b.setText(name.capitalize())
             b.setCheckable(True)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(f"Pen pressure response: {tip}")
-            b.clicked.connect(lambda checked=False, n=name: (self._set_pressure_curve(n), self._sync_prefs()))
+            b.setToolTip("Follow the Windows app mode" if name == "system" else f"{name.capitalize()} interface")
+            b.clicked.connect(lambda checked=False, n=name: self._set_appearance(n))
             r.addWidget(b)
-            self.pressure_buttons[name] = b
+            self.appearance_buttons[name] = b
         r.addStretch(1)
-        v.addLayout(r)
-        self._menu_heading(pop, v, "BRUSH CURSOR")
-        r = QHBoxLayout()
-        r.setSpacing(2)
-        self.cursor_buttons = {}
-        for name, tip in (("outline", "A circle the size of the brush"), ("crosshair", "A small crosshair"),
-                          ("hidden", "No brush cursor")):
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(name.capitalize())
-            b.setCheckable(True)
-            b.setChecked(name == self.brush_cursor)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda checked=False, n=name: self._set_brush_cursor(n))
-            r.addWidget(b)
-            self.cursor_buttons[name] = b
-        r.addStretch(1)
-        v.addLayout(r)
-        self._menu_heading(pop, v, "STABILIZER")
-        r = QHBoxLayout()
-        self.smoothing_slider = QSlider(Qt.Orientation.Horizontal, pop)
-        self.smoothing_slider.setRange(0, 90)
-        self.smoothing_slider.setValue(int(self.smoothing * 100))
-        self.smoothing_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.smoothing_slider.setToolTip("Steadier lines that trail the pen (all brushes)")
-        self.smoothing_slider.valueChanged.connect(self._on_smoothing_slider_changed)
-        r.addWidget(self.smoothing_slider, 1)
-        self.smoothing_value_label = QLabel(f"{int(self.smoothing * 100)}%", pop)
-        self.smoothing_value_label.setObjectName("SliderValue")
-        r.addWidget(self.smoothing_value_label)
         v.addLayout(r)
         self._menu_heading(pop, v, "DIAGNOSTICS")
         self.diag_btn = MenuRow(pop, None, "Show input diagnostic", "Ctrl+Shift+I")
@@ -1615,14 +1802,108 @@ class Overlay(QWidget):
         v.addWidget(self.autostart_btn)
         self.autostart_btn.hide()  # until app.py says autostart is available
         self.startup_heading.hide()
-        pop.setFixedWidth(250)
+        self._menu_heading(pop, v, "RESET")
+        self.factory_reset_btn = MenuRow(pop, icons.build_icon("rotate"), "Reset to factory defaults…")
+        self.factory_reset_btn.setToolTip("Every preference back to how Crit Overlay ships (asks first)")
+        self.factory_reset_btn.clicked.connect(lambda: self._ask_factory_reset(True))
+        v.addWidget(self.factory_reset_btn)
+        # Confirmation in place (no dialog: a modal would take the pen's
+        # focus away from the overlay).
+        self.factory_reset_confirm = QWidget(pop)
+        c = QVBoxLayout(self.factory_reset_confirm)
+        c.setContentsMargins(4, 2, 0, 2)
+        c.setSpacing(6)
+        note = QLabel("Reset every preference? Colors, brushes, text, margin, recent colors, favorites and "
+                      "toolbar positions go back to the defaults. The capture and its annotations stay.",
+                      self.factory_reset_confirm)
+        note.setObjectName("Hint")
+        note.setWordWrap(True)
+        c.addWidget(note)
+        r = QHBoxLayout()
+        r.setSpacing(2)
+        for text, slot in (("Reset", self._confirm_factory_reset), ("Cancel", lambda: self._ask_factory_reset(False))):
+            b = QToolButton(self.factory_reset_confirm)
+            b.setObjectName("Seg")
+            b.setText(text)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(slot)
+            r.addWidget(b)
+            if text == "Reset":
+                self.factory_reset_ok = b
+        r.addStretch(1)
+        c.addLayout(r)
+        v.addWidget(self.factory_reset_confirm)
+        self.factory_reset_confirm.hide()
+        pop.setFixedWidth(276)
         return pop
 
+    def _ask_factory_reset(self, ask):
+        self.factory_reset_btn.setVisible(not ask)
+        self.factory_reset_confirm.setVisible(ask)
+        self.prefs_popup.adjustSize()
+
+    def _confirm_factory_reset(self):
+        self._ask_factory_reset(False)
+        self.reset_to_factory_defaults()
+
     def _sync_prefs(self):
-        for name, b in self.pressure_buttons.items():
-            b.setChecked(name == self.pressure_curve)
+        for name, b in self.appearance_buttons.items():
+            b.setChecked(name == self.appearance)
+
+    def _set_appearance(self, name):
+        """Save the appearance and switch the running interface to it."""
+        if name not in theme.APPEARANCES:
+            return
+        self.appearance = name
+        self._save_settings()
+        self._sync_prefs()
+        self._apply_appearance()
+
+    def reset_to_factory_defaults(self):
+        """Every preference back to its factory default (AppConfig) and the
+        session to its starting state: brush tool, margin, backdrop, guides
+        and view mode off. The capture and its annotations stay; they are
+        work, not settings. Preferences asks for confirmation first."""
+        self._commit_text()
+        self._set_selection(None)
+        self._apply_preferences(self._config.reset_preferences())
+        self.margin_enabled = C.DEFAULT_MARGIN_ENABLED
+        self.backdrop = C.DEFAULT_BACKDROP
+        fresh = guides_mod.GuideSettings()
+        self.set_guides(**{name: getattr(fresh, name) for name in guides_mod.GuideSettings.__slots__})
+        self.analysis.include_in_export = False
+        self.reset_analysis()
+        self._reset_critique_settings()
+        self._sync_critique_widgets()
+        self._set_mode("brush")
+        self._apply_appearance()
+        self._update_preset_chip()
+        self._sync_size_slider()
+        self._sync_opacity_slider()
+        self._sync_color_swatch()
+        self._set_smoothing(int(round(self.smoothing * 100)))
+        self._sync_font_widgets()
+        self._sync_text_size_widgets()
+        self._sync_text_bar()
+        self._sync_prefs()
+        self._region_settings_changed(self.drawable_rect())
+        self._place_chrome()
+        self.update()
+        self._flush_settings()
+        self._toast("Preferences reset to factory defaults")
+
+    def _apply_appearance(self, *_scheme):
+        """Repaint the interface in the palette the appearance resolves to
+        (System changes with Windows). Widgets stay as they are, so the
+        capture, annotations, history, tools and panel positions do too."""
+        if theme.resolve(self.appearance) == theme.P.name:
+            return
+        theme.use_appearance(self.appearance)
+        theme.refresh_widgets()
+        self.update()
 
     def _show_prefs(self):
+        self._ask_factory_reset(False)
         self._sync_prefs()
         place_popup(self.prefs_popup, self.more_btn, align="right")
 
@@ -1695,27 +1976,53 @@ class Overlay(QWidget):
         self._text_style_changed("family")
 
     def _sync_font_widgets(self):
-        """Point the font and weight pickers at text_family and text_weight,
-        listing only the weights bundled for that family."""
+        """The font chip shows text_family at text_weight; the typography
+        panel, while open, follows."""
         family, weight = self.text_family, self.text_weight
-        for combo in (self.font_combo, self.weight_combo):
-            combo.blockSignals(True)
-        self.font_combo.setCurrentText(family)
-        self.font_combo.show_face(family, text_fonts.DEFAULT_WEIGHT)
-        self.weight_combo.clear()
-        weights = text_fonts.WEIGHTS[family]
-        for w in weights:
-            self.weight_combo.add_face(text_fonts.WEIGHT_NAMES[w], family, w, w)
-        self.weight_combo.setCurrentIndex(weights.index(weight))
-        self.weight_combo.setEnabled(len(weights) > 1)
-        self.weight_combo.show_face(family, weight)
-        for combo in (self.font_combo, self.weight_combo):
-            combo.blockSignals(False)
+        chip = getattr(self, "font_chip", None)
+        if chip is not None:
+            def glyph():
+                pm = QPixmap(40, 32)
+                pm.setDevicePixelRatio(2)
+                pm.fill(Qt.GlobalColor.transparent)
+                p = QPainter(pm)
+                p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+                f = QFont(family)
+                f.setPixelSize(14)
+                f.setWeight(QFont.Weight(int(weight)))
+                p.setFont(f)
+                p.setPen(QColor(theme.P.ink))
+                p.drawText(QRectF(0, 0, 20, 16), Qt.AlignmentFlag.AlignCenter, "Aa")
+                p.end()
+                return QIcon(pm)
+            chip.setIcon(icons.themed(glyph))
+            label = font_chip_label(family, weight)
+            chip.setText(ChipButton._display(label))
+            chip._label = label
+            chip.setToolTip(f"{family} {text_fonts.WEIGHT_NAMES.get(weight, weight)}: typography panel "
+                            "(or click the Text tool again)")
+        self._sync_text_popup()
 
-    def _weight_picked(self, index):
-        weight = self.weight_combo.itemData(index)
-        if weight is not None:
-            self._set_text_weight(weight)
+    def _sync_text_popup(self):
+        pop = getattr(self, "_text_popup", None)
+        if pop is not None and pop.isVisible():
+            pop.sync()
+
+    def _on_text_button(self):
+        was_text = self.mode == "text"
+        self._set_mode("text")
+        if was_text:
+            self._show_text_popup(self.text_btn)
+
+    def _show_text_popup(self, anchor):
+        if getattr(self, "_text_popup", None) is None:
+            self._text_popup = TypographyPopup(self)
+        self._text_popup.show_below(anchor)
+
+    def _show_text_color_popup(self, anchor):
+        if getattr(self, "_text_color_popup", None) is None:
+            self._text_color_popup = ColorPopup(self)
+        self._text_color_popup.show_below(anchor)
 
     def _set_text_size(self, value):
         self.text_size = int(value)
@@ -1727,6 +2034,7 @@ class Overlay(QWidget):
             widget.blockSignals(True)
             widget.setValue(self.text_size)
             widget.blockSignals(False)
+        self._sync_text_popup()
 
     def _set_text_weight(self, weight):
         self.text_weight = text_fonts.weight(self.text_family, weight)
@@ -1738,6 +2046,7 @@ class Overlay(QWidget):
         for a, btn in self.align_btns.items():
             btn.setChecked(a == align)
         self._text_style_changed("align")
+        self._sync_text_popup()
 
     # -- text editing -------------------------------------------------------
 
@@ -1823,11 +2132,17 @@ class Overlay(QWidget):
             if self.mode != "select":
                 return True  # a click outside only commits
         if self.mode == "select":
-            self._select_press(pos)
+            self._select_press(pos, bool(modifiers & Qt.KeyboardModifier.ShiftModifier))
             return True
         if self.mode != "text":
             return False
         if self.pass_through or not self._in_drawable(pos):
+            return True
+        # With the Text tool, clicking an existing text edits it (so does a
+        # double-click with Select) instead of starting another on top.
+        hit = sel_mod.topmost_hit(self.history, pos, self._select_tolerance())
+        if hit is not None and hit.shape == "text":
+            self._begin_text(sel_mod.absorb(self.history, hit), original=hit, caret_at=pos)
             return True
         stroke = Stroke(self.color, self.text_size / self._view_scale(), self.opacity, shape="text")
         stroke.font = TextStyle(self.text_family, self.text_weight, self.text_align)
@@ -1853,10 +2168,11 @@ class Overlay(QWidget):
         if key == Qt.Key.Key_Escape:
             self._cancel_text()
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if ctrl:
-                self._commit_text()
-            else:
+            # Enter accepts (Ctrl+Enter too); Shift+Enter breaks the line.
+            if shift and not ctrl:
                 ed.insert("\n")
+            else:
+                self._commit_text()
         elif key == Qt.Key.Key_Backspace:
             ed.backspace(word=ctrl)
         elif key == Qt.Key.Key_Delete:
@@ -1920,7 +2236,7 @@ class Overlay(QWidget):
         pad = 4 / self._view_scale()
         painter.drawRect(brush.text_rect(te).adjusted(-pad, -pad, pad, pad))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(77, 171, 247, 90))
+        painter.setBrush(QColor(*theme.rgba_tuple(theme.P.active, 120)))
         for rect in self._editor.selection_rects():
             painter.drawRect(rect)
         caret = QPen(QColor(te.color), 2)
@@ -1929,13 +2245,33 @@ class Overlay(QWidget):
         painter.drawLine(*self._editor.caret_line())
         painter.restore()
 
+    def _paint_floating_group(self, painter):
+        """A dragged multi-selection or drawing. Drawings show the layer
+        rendered at the press, moved; the brush engine repaints them once,
+        where they land."""
+        drag = self._drag or {}
+        dx, dy = drag.get("delta", (0.0, 0.0))
+        layers = drag.get("layers", {})
+        for src, item in zip(drag.get("srcs", ()), self._floating_group):
+            found = layers.get(id(src))
+            if item.shape is not None:
+                self._paint_floating(painter, item)
+            elif found is not None:
+                pixmap, origin = found
+                painter.save()
+                painter.setOpacity(max(0.01, min(1.0, item.opacity)))
+                painter.drawPixmap(QPointF(origin) + QPointF(dx, dy), pixmap)
+                painter.restore()
+            else:
+                self._draw_stroke(painter, item)
+
     def _paint_floating(self, painter, stroke):
         layer = brush.render_shape_layer(stroke, self._canvas_dpr())
         if layer is None:
             return
         pixmap, origin = layer
         painter.save()
-        painter.setOpacity(max(0.01, min(1.0, stroke.opacity)))
+        painter.setOpacity(max(0.01, min(1.0, brush.composite_opacity(stroke))))
         painter.drawPixmap(origin, pixmap)
         painter.restore()
 
@@ -1956,26 +2292,33 @@ class Overlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, bool(angle) or self.capture is not None
                               and (self.capture.flip_h or self.capture.flip_v))
         painter.setBrush(Qt.BrushStyle.NoBrush)
+        pal = theme.P
+        # Ink dashes on a light halo: readable over dark and light artwork.
         for poly in outlines:
-            painter.setPen(QPen(QColor(0, 0, 0, 140), 1))
+            painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.surface, 190)), 3))
             painter.drawPolygon(poly)
-            painter.setPen(QPen(QColor(77, 171, 247, 230), 1, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor(pal.ink), 1, Qt.PenStyle.DashLine))
             painter.drawPolygon(poly)
         points = sel_mod.handles(stroke, self._rotate_distance())
         rotate = points.pop("rotate", None)
+        drag = self._drag
+        rotating = drag is not None and drag["kind"] == "rotate"
         if rotate is not None:
-            # A stem from the top edge to the round rotation handle.
+            # A stem from the top edge to the round rotation handle, amber
+            # while it turns.
             top = (outline[0] + outline[1]) / 2
             v = self._to_view(rotate)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setPen(QPen(QColor(77, 171, 247, 200), 1))
+            painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.surface, 190)), 3))
             painter.drawLine(top, v)
-            painter.setBrush(QColor(255, 255, 255))
-            r = self._HANDLE_PX / 2 + 1
+            painter.setPen(QPen(QColor(pal.ink), 1))
+            painter.drawLine(top, v)
+            painter.setBrush(QColor(pal.active if rotating else pal.surface))
+            r = self._HANDLE_PX / 2 + 1.5
             painter.drawEllipse(v, r, r)
         h = self._HANDLE_PX
-        painter.setPen(QPen(QColor(77, 171, 247), 1))
-        painter.setBrush(QColor(255, 255, 255))
+        painter.setPen(QPen(QColor(pal.ink), 1))
+        painter.setBrush(QColor(pal.surface))
         for point in points.values():
             v = self._to_view(point)
             painter.save()
@@ -1983,9 +2326,58 @@ class Overlay(QWidget):
             painter.rotate(angle)
             painter.drawRect(QRectF(-h / 2, -h / 2, h, h))
             painter.restore()
-        drag = self._drag
-        if drag is not None and drag["kind"] == "rotate" and drag["moved"] and "pos" in drag:
+        if rotating and drag["moved"] and "pos" in drag:
             self._paint_angle_readout(painter, self._to_view(drag["pos"]), stroke.rotation)
+        painter.restore()
+
+    def _paint_group(self, painter):
+        """A multi-selection: each member's outline as a single selection
+        draws it, without handles, inside one box with corner ticks and a
+        count. Window coordinates, never in a screenshot."""
+        members = self._floating_group or self.group
+        if not members:
+            return
+        pal = theme.P
+        pad = 3 / self._view_scale()
+        box = QRectF()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for m in members:
+            for r in sel_mod.outline_rects(m):
+                poly = QPolygonF([self._to_view(q) for q in
+                                  brush.local_transform(m).map(QPolygonF(r.adjusted(-pad, -pad, pad, pad)))])
+                box = box.united(poly.boundingRect())
+                painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.surface, 190)), 3))
+                painter.drawPolygon(poly)
+                painter.setPen(QPen(QColor(pal.ink), 1, Qt.PenStyle.DotLine))
+                painter.drawPolygon(poly)
+        if len(members) > 1:
+            box = box.adjusted(-4, -4, 4, 4)
+            tick = 8
+            for corner, (sx, sy) in ((box.topLeft(), (1, 1)), (box.topRight(), (-1, 1)),
+                                     (box.bottomLeft(), (1, -1)), (box.bottomRight(), (-1, -1))):
+                for width, color in ((3, QColor(*theme.rgba_tuple(pal.surface, 190))), (1.4, QColor(pal.ink))):
+                    painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.SquareCap))
+                    painter.drawLine(corner, corner + QPointF(tick * sx, 0))
+                    painter.drawLine(corner, corner + QPointF(0, tick * sy))
+            if not self._floating_group:
+                self._paint_pill(painter, QPointF(box.left(), box.top() - 26), f"{len(members):02d} SELECTED")
+        painter.restore()
+
+    def _paint_marquee(self, painter):
+        """The marquee: a dotted ink frame on a halo over a faint tint."""
+        start, end, _additive, _base = self._marquee
+        r = QRectF(self._to_view(start), self._to_view(end)).normalized()
+        pal = theme.P
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.fillRect(r, QColor(*theme.rgba_tuple(pal.active, 36)))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(*theme.rgba_tuple(pal.surface, 190)), 3))
+        painter.drawRect(r)
+        painter.setPen(QPen(QColor(pal.ink), 1, Qt.PenStyle.DotLine))
+        painter.drawRect(r)
         painter.restore()
 
     def _paint_angle_readout(self, painter, at, angle):
@@ -1993,19 +2385,36 @@ class Overlay(QWidget):
         self._paint_readout(painter, at, f"{angle:.0f}\u00b0")
 
     def _paint_readout(self, painter, at, text):
-        """A small pill beside the pointer (rotation angle, margin width)."""
-        font = QFont("Segoe UI")  # the toolbar's face
-        font.setPixelSize(12)
-        font.setWeight(QFont.Weight.DemiBold)
+        """A small pill beside the pointer (rotation angle, margin width,
+        selection size)."""
+        self._paint_pill(painter, QPointF(at.x() + 16, at.y() + 14), text)
+
+    @staticmethod
+    def _paint_pill(painter, top_left, text, center=False, right=False):
+        """A readout in the tooltip's colors and the interface face, with
+        tabular figures so a changing value doesn't jitter. `center` puts
+        `top_left`'s x at the middle of the pill, `right` at its right."""
+        pal = theme.P
+        font = QFont(theme.MONO_FAMILY)   # canvas readouts are numbers: IBM Plex Mono
+        font.setPixelSize(theme.T.value_px + 1)
+        font.setWeight(QFont.Weight.Medium)
+        try:  # tabular figures; QFont.Tag("tnum") needs PySide6 6.8 (6.7 has the type, not this constructor)
+            font.setFeature(QFont.Tag("tnum"), 1)
+        except (AttributeError, TypeError):
+            pass
+        painter.save()
         painter.setFont(font)
-        fm = painter.fontMetrics()
-        box = QRectF(at.x() + 16, at.y() + 14, fm.horizontalAdvance(text) + 14, fm.height() + 6)
+        fm = QFontMetricsF(font)
+        w, h = fm.horizontalAdvance(text) + 16, fm.height() + 8
+        x = top_left.x() - (w / 2 if center else w if right else 0)
+        box = QRectF(x, top_left.y(), w, h)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 20, 23, 240))
-        painter.drawRoundedRect(box, 6, 6)
-        painter.setPen(QColor(244, 244, 246))
+        painter.setBrush(QColor(*theme.rgba_tuple(pal.tooltip_bg, 238)))
+        painter.drawRoundedRect(box, theme.M.radius_chip, theme.M.radius_chip)
+        painter.setPen(QColor(pal.tooltip_ink))
         painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
 
     _ROTATE_HANDLE_PX = 22
 
@@ -2020,8 +2429,9 @@ class Overlay(QWidget):
         return 6 / self._view_scale()
 
     def _set_selection(self, stroke):
-        if stroke is self.selection:
+        if stroke is self.selection and not self.group:
             return
+        self.group = []
         self.selection = stroke
         if stroke is not None and stroke.shape == "text":
             self._show_text_style(stroke)
@@ -2078,11 +2488,26 @@ class Overlay(QWidget):
         self._refresh_history_buttons()
         self.update()
 
-    def _select_press(self, pos):
+    def _select_press(self, pos, shift=False):
+        """Select tool press. Shift+click adds or removes one; a press on
+        empty canvas starts a marquee (Shift+marquee adds to the selection)
+        and otherwise clears it; a press on something selected moves all of
+        it; a drawing moves (no handles)."""
         now = time.monotonic()
         last_time, last_hit = self._last_select_press
         tol = self._select_tolerance()
-        if self.selection is not None:
+        current = self.selected()
+        if shift:
+            hit = sel_mod.topmost_hit(self.history, pos, tol)
+            if hit is None:
+                self._marquee = (QPointF(pos), QPointF(pos), True, current)
+                return
+            members = [m for m in current if m is not hit] if any(m is hit for m in current) else current + [hit]
+            self._set_selected(members)
+            if any(m is hit for m in self.selected()):
+                self._start_group_move(pos)
+            return
+        if self.selection is not None and self.selection.shape is not None:
             handle = sel_mod.handle_at(self.selection, pos, tol, self._rotate_distance())
             if handle == "rotate":
                 c = sel_mod.center(self.selection)
@@ -2100,8 +2525,15 @@ class Overlay(QWidget):
                 return
         hit = sel_mod.topmost_hit(self.history, pos, tol)
         self._last_select_press = (now, hit)
+        if hit is not None and self.group and any(m is hit for m in self.group):
+            self._start_group_move(pos)   # all of the selection moves together
+            return
         self._set_selection(hit)
         if hit is None:
+            self._marquee = (QPointF(pos), QPointF(pos), False, [])
+            return
+        if hit.shape is None:
+            self._start_group_move(pos)   # a drawing moves as its own layer
             return
         double = hit is last_hit and now - last_time < QApplication.doubleClickInterval() / 1000.0
         if double and hit.shape == "text":
@@ -2113,12 +2545,48 @@ class Overlay(QWidget):
         self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": hit, "moved": False,
                       "part": part}
 
+    def _start_group_move(self, pos):
+        self._drag = {"kind": "group", "start": QPointF(pos), "moved": False, "orig": self.selected()}
+
+    def _snap_delta(self, dx, dy, members):
+        """A move that takes a drawing goes in whole canvas pixels, so the
+        brush engine repaints it pixel for pixel (its replay is
+        deterministic) on screen and in the export alike."""
+        if not any(m.shape is None for m in members):
+            return dx, dy
+        dpr = self._canvas_dpr()
+        return round(dx * dpr) / dpr, round(dy * dpr) / dpr
+
     def _annotation_move(self, pos):
         if self._text_dragging and self._editor is not None:
             self._editor.place(sel_mod.to_local(self._text_edit, pos), extend=True)
             self.update()
             return
+        if self._marquee is not None:
+            start, _end, additive, base = self._marquee
+            self._marquee = (start, QPointF(pos), additive, base)
+            self.update()
+            return
         drag = self._drag
+        if drag is not None and drag["kind"] == "group":
+            dx, dy = pos.x() - drag["start"].x(), pos.y() - drag["start"].y()
+            if not drag["moved"]:
+                if max(abs(dx), abs(dy)) * self._view_scale() < 3:
+                    return
+                drag["moved"] = True
+                drag["srcs"] = [sel_mod.absorb(self.history, m) for m in drag["orig"]]
+                # Drawings drag as their rendered layer (the brush engine
+                # repaints them once, where they land).
+                dpr = self._canvas_dpr()
+                drag["layers"] = {id(src): brushes.freehand_layer(src, dpr, cache=False)
+                                  for src in drag["srcs"] if src.shape is None}
+                self._hidden_ids = {id(m) for m in drag["orig"]}
+                self._rebuild_canvas()
+            dx, dy = self._snap_delta(dx, dy, drag["orig"])
+            drag["delta"] = (dx, dy)
+            self._floating_group = [sel_mod.translated(src, dx, dy) for src in drag["srcs"]]
+            self.update()
+            return
         if drag is None:
             return
         drag["pos"] = QPointF(pos)
@@ -2150,7 +2618,20 @@ class Overlay(QWidget):
 
     def _annotation_release(self):
         self._text_dragging = False
+        if self._marquee is not None:
+            self._finish_marquee()
+            return
         drag, self._drag = self._drag, None
+        if drag is not None and drag["kind"] == "group":
+            if drag["moved"]:
+                moved, self._floating_group = self._floating_group, []
+                self._hidden_ids = set()
+                self.history.replace_many(drag["orig"], moved)
+                self._set_selected(moved)
+                self._rebuild_canvas()
+                self._refresh_history_buttons()
+                self.update()
+            return
         if drag is None or not drag["moved"]:
             return
         floating, self._floating = self._floating, None
@@ -2161,6 +2642,32 @@ class Overlay(QWidget):
         else:
             self._rebuild_canvas()
             self.update()
+
+    def _finish_marquee(self):
+        """Select what the marquee touches (added to the selection with
+        Shift). A click without a drag only clears it."""
+        start, end, additive, base = self._marquee
+        self._marquee = None
+        rect = QRectF(start, end).normalized()
+        if rect.width() * self._view_scale() < 3 and rect.height() * self._view_scale() < 3:
+            self.update()
+            return
+        caught = [st for st in self.history if sel_mod.selectable(st) and self._touches(st, rect)]
+        self._set_selected((base + caught) if additive else caught)
+
+    @staticmethod
+    def _touches(stroke, rect):
+        """Whether a marquee touches what is drawn: a drawing's path, an
+        annotation's outline box."""
+        if stroke.shape is None:
+            if not sel_mod.freehand_rect(stroke).intersects(rect):
+                return False
+            r = sel_mod.freehand_radius(stroke)
+            grown = rect.adjusted(-r, -r, r, r)
+            return any(grown.contains(p) for p, _ in stroke.points)
+        # Out by the line's reach: a level line's box has no height.
+        w = brush.line_width(stroke) / 2 + 0.5 if stroke.shape != "text" else 0.5
+        return sel_mod.outline(stroke).boundingRect().adjusted(-w, -w, w, w).intersects(rect)
 
     def _offset_copy(self, stroke):
         self._paste_count += 1
@@ -2179,18 +2686,38 @@ class Overlay(QWidget):
     _MIME = "application/x-crit-overlay-annotation"
 
     def copy_selection(self):
-        if self.selection is None:
+        members = self.selected()
+        if not members:
             return
-        self._annotation_clipboard = sel_mod.absorb(self.history, self.selection)
+        self._annotation_clipboard = [sel_mod.absorb(self.history, m) for m in members]
         self._paste_count = 0
         mime = QMimeData()
         mime.setData(self._MIME, b"1")
-        if self.selection.shape == "text":
-            mime.setText(self.selection.text)
+        texts = [m.text for m in members if m.shape == "text"]
+        if texts:
+            mime.setText("\n".join(texts))
         QApplication.clipboard().setMimeData(mime)
 
+    def _add_copies(self, copies):
+        """Paste or duplicate: the copies go on top as one undo step and
+        become the selection."""
+        step_count = self._paste_count = self._paste_count + 1
+        step = 16 * step_count / self._view_scale()
+        dx, dy = self._snap_delta(step, step, copies)
+        placed = [sel_mod.translated(c, dx, dy) for c in copies]
+        if len(placed) == 1:
+            self._add_annotation(placed[0])
+            return
+        self.history.change([], placed)
+        if self.mode != "select":
+            self._set_mode("select")
+        self._set_selected(placed)
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
+
     def cut_selection(self):
-        if self.selection is not None:
+        if self.selected():
             self.copy_selection()
             self.delete_selection()
 
@@ -2200,8 +2727,8 @@ class Overlay(QWidget):
         if self._text_edit is not None:
             return
         mime = QApplication.clipboard().mimeData()
-        if mime is not None and mime.hasFormat(self._MIME) and self._annotation_clipboard is not None:
-            self._add_annotation(self._offset_copy(self._annotation_clipboard))
+        if mime is not None and mime.hasFormat(self._MIME) and self._annotation_clipboard:
+            self._add_copies(list(self._annotation_clipboard))
             return
         text = QApplication.clipboard().text().replace("\r\n", "\n").replace("\r", "\n")
         text = "".join(ch for ch in text if ch == "\n" or ch.isprintable()).strip("\n")
@@ -2215,15 +2742,18 @@ class Overlay(QWidget):
         self._add_annotation(stroke)
 
     def duplicate_selection(self):
-        if self.selection is not None:
+        members = self.selected()
+        if members:
             self._paste_count = 0
-            self._add_annotation(self._offset_copy(sel_mod.absorb(self.history, self.selection)))
+            self._add_copies([sel_mod.absorb(self.history, m) for m in members])
 
     def delete_selection(self):
-        if self.selection is None or self._drag is not None:
+        members = self.selected()
+        if not members or self._drag is not None:
             return
-        self.history.change([self.selection], [])
+        self.history.change(members, [])
         self.selection = None
+        self.group = []
         self._rebuild_canvas()
         self._refresh_history_buttons()
         self._sync_text_bar()
@@ -2233,8 +2763,17 @@ class Overlay(QWidget):
         step = (10 if big else 1) / self._view_scale()
         dx, dy = {Qt.Key.Key_Left: (-step, 0), Qt.Key.Key_Right: (step, 0),
                   Qt.Key.Key_Up: (0, -step), Qt.Key.Key_Down: (0, step)}[key]
-        moved = sel_mod.translated(sel_mod.absorb(self.history, self.selection), dx, dy)
-        self._replace_selection(moved, merge_key="nudge")
+        members = self.selected()
+        dx, dy = self._snap_delta(dx, dy, members)
+        moved = [sel_mod.translated(sel_mod.absorb(self.history, m), dx, dy) for m in members]
+        if len(members) == 1:
+            self._replace_selection(moved[0], merge_key="nudge")
+            return
+        self.history.replace_many(members, moved, merge_key="nudge")
+        self.group = moved
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
 
     def _install_shortcuts(self):
         def add(seq, fn):
@@ -2308,10 +2847,9 @@ class Overlay(QWidget):
             size=self.brush_size,
             opacity=self.opacity,
             smoothing=self.smoothing,
-            backdrop=self.backdrop,
             backdrop_opacity=self.backdrop_opacity,
-            margin_enabled=self.margin_enabled,
-            margins=tuple(self.margins),
+            margin_width=self.margin_width,
+            margin_sides=tuple(self.margin_sides),
             margin_linked=self.margin_linked,
             margin_color=self.margin_color,
             margin_opacity=self.margin_opacity,
@@ -2329,6 +2867,10 @@ class Overlay(QWidget):
             favorite_colors=self.favorite_colors,
             toolbar_positions=self._toolbar_positions,
             brush_cursor=self.brush_cursor,
+            appearance=self.appearance,
+            line_styles=self.line_styles,
+            outlines=self.outlines,
+            marker_look=self.marker_look,
         )
 
     # State setters. Every mutable tool property goes through one of these,
@@ -2337,7 +2879,7 @@ class Overlay(QWidget):
 
     def _set_mode(self, mode):
         if mode != getattr(self, "mode", None):
-            self._last_critique_made = None
+            self._last_made = None
         if mode != "text":
             self._commit_text()
         if mode != "select":
@@ -2356,12 +2898,15 @@ class Overlay(QWidget):
         self.eraser_btn.setChecked(mode == "eraser")
         if mode in SHAPES and mode != self._last_shape:
             self._last_shape = mode
-            self.shape_btn.setIcon(icons.build_icon(mode))
         self.shape_btn.setChecked(mode in SHAPES)
         if mode in CRITIQUE and mode != self._last_critique:
             self._last_critique = mode
-            self.critique_btn.setIcon(icons.build_icon(mode))
+            self.critique_btn.setIcon(icons.build_icon(mode, active_color="active_ink"))
+            self.critique_btn.setToolTip(self._critique_tip(mode))
         self.critique_btn.setChecked(mode in CRITIQUE)
+        popup = getattr(self, "_critique_popup", None)
+        if popup is not None and popup.isVisible() and mode in CRITIQUE:
+            popup.sync()
         if mode in CRITIQUE:
             self.setCursor(Qt.CursorShape.CrossCursor)
         if getattr(self, "size_slider", None) is not None:
@@ -2466,13 +3011,170 @@ class Overlay(QWidget):
         self._set_mode(nxt)
         self.status_changed.emit(SHAPE_LABELS[nxt])
 
+    # -- critique tools and geometry settings --------------------------------------------
+    #
+    # One rule for every geometric and critique setting (line style, outline
+    # width, fill, a tool's own options): with nothing to edit it sets the
+    # next annotation; an annotation just made with the tool, while the tool
+    # is still active, takes it and so does the next; a selected annotation
+    # takes it alone. Markers are placed in runs, so theirs only ever set
+    # the next one unless a marker is selected. Edits are single undo steps
+    # (merged while scrubbed).
+
+    CRITIQUE_CONTEXTS = ("callout", "spotlight", "marker", "select_callout", "select_spotlight", "select_marker")
+
     def _on_critique_button(self):
+        """The toolbar's grouped critique tool: the last one used; clicked
+        again, its panel."""
         was = self.mode in CRITIQUE
         self._set_mode(self._last_critique)
         if was:
-            if self._critique_popup is None:
-                self._critique_popup = CritiquePopup(self)
-            self._critique_popup.show_below(self.critique_btn)
+            self._toggle_critique_panel(self.critique_btn)
+
+    def _on_critique_tool(self, tool):
+        """A critique tool in the properties row: picking it opens its
+        panel, the active one again opens or closes it."""
+        anchor = self.critique_tool_btns[tool]
+        if self._props_context() in self.CRITIQUE_CONTEXTS and self.critique_tool() == tool:
+            self._toggle_critique_panel(anchor)
+        else:
+            self._set_mode(tool)
+            self._show_critique_panel(anchor)
+        self._sync_critique_widgets()   # the button checked itself on click
+
+    def _toggle_critique_panel(self, anchor):
+        pop = self._critique_popup
+        if pop is not None and (pop.isVisible() or pop.just_closed()):
+            pop.close()
+        else:
+            self._show_critique_panel(anchor)
+
+    def _show_critique_panel(self, anchor):
+        """The critique panel: every setting of the current critique tool."""
+        if self._critique_popup is None:
+            self._critique_popup = CritiquePopup(self)
+        self._critique_popup.show_below(anchor)
+
+    def critique_tool(self):
+        """The critique tool the panel shows: the selected critique
+        annotation's, the active tool, or the last one used."""
+        s = self.selection
+        if self.mode == "select" and s is not None and s.shape in CRITIQUE:
+            return s.shape
+        return self.mode if self.mode in CRITIQUE else self._last_critique
+
+    @staticmethod
+    def _family(shape):
+        """Settings families: the four shapes share one, each critique tool
+        has its own."""
+        return "shape" if shape in SHAPES else shape
+
+    def _context_family(self):
+        """The family the properties row edits: the selection's, or the
+        active tool's."""
+        if self.mode == "select":
+            s = self.selection
+            return self._family(s.shape) if s is not None and s.shape not in (None, "text") else None
+        if self.mode in SHAPES or self.mode in CRITIQUE:
+            return self._family(self.mode)
+        return None
+
+    def _edit_target(self, family):
+        """The annotation a family's settings edit: the selected one of that
+        family, or with its tool active, the one just made; else None."""
+        s = self.selection
+        if self.mode == "select":
+            return s if s is not None and self._family(s.shape) == family else None
+        t = self._last_made
+        if (family != "marker" and t is not None and t.shape == self.mode and self._family(t.shape) == family
+                and self.history.contains(t)):
+            return t
+        return None
+
+    def _is_selected(self, st):
+        return st is not None and self.mode == "select" and st is self.selection
+
+    def _edit(self, family, set_default, apply=None, merge_key=None, group_filter=None):
+        """A setting by the rule above: set_default() for the next
+        annotation unless a selection is edited, apply(copy) on the target.
+        A multi-selection takes it on every member it fits (group_filter,
+        or the same family), as one undo step."""
+        if self.group:
+            if apply is not None:
+                fits = group_filter or (lambda m: self._family(m.shape) == family)
+                self._modify_group(apply, fits, merge_key)
+            self._sync_critique_widgets()
+            self.update()
+            return
+        target = self._edit_target(family)
+        if not self._is_selected(target):
+            set_default()
+            self._save_settings()   # the geometric defaults are preferences
+        if target is not None and apply is not None:
+            self._modify_target(target, apply, merge_key)
+        self._sync_critique_widgets()
+        self.update()
+
+    def _modify_group(self, fn, fits=None, merge_key=None):
+        """Apply fn to copies of the selected members that fit, as one undo
+        step (merged while a field is scrubbed)."""
+        olds = [m for m in self.group if fits is None or fits(m)]
+        if not olds:
+            return
+        news = []
+        for m in olds:
+            new = m.copy()
+            fn(new)
+            news.append(new)
+        self.history.replace_many(olds, news, merge_key)
+        swap = {id(o): n for o, n in zip(olds, news)}
+        self.group = [swap.get(id(m), m) for m in self.group]
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
+
+    def _modify_target(self, st, fn, merge_key=None):
+        """Apply fn to a copy of committed `st` as one undo step (merged
+        while a field is scrubbed) and show it at once."""
+        if st is self.selection:
+            self._modify_selection(fn, merge_key)
+            return
+        new = st.copy()
+        fn(new)
+        self.history.replace(st, new, merge_key)
+        self._last_made = new
+        self._rebuild_canvas()
+        self._refresh_history_buttons()
+        self.update()
+
+    def critique_state(self):
+        """What the critique panel and the quick controls show: the
+        settings of the annotation they edit (selected, or just made with
+        the tool) where it has its own, otherwise the next one's."""
+        m = self._edit_target("marker")
+        sel_m = m if self._is_selected(m) else None
+        sp = self._edit_target("spotlight")
+        co = self._edit_target("callout")
+        number = int(sel_m.text) if sel_m is not None and sel_m.text.isdigit() else self.marker_next
+        return {
+            "marker_style": m.variant if m is not None else self.marker_style,
+            "marker_look": brush.marker_look(m) if m is not None else self.marker_look,
+            "marker_text": m.extra.get("text", "auto") if m is not None else self.marker_text,
+            "marker_number": number,
+            "marker_selected": sel_m is not None,
+            "marker_size": round(brush.local_rect(m).height() * self._view_scale()) if m is not None
+            else self.marker_size,
+            "marker_outline": self.outline_for("marker"),
+            "spot_shape": sp.variant if sp is not None else self.spot_shape,
+            "spot_edge": sp.extra.get("edge", True) if sp is not None else self.spot_edge,
+            "spot_line": brush.line_style(sp) if sp is not None else self.line_styles["spotlight"],
+            "callout_shape": co.variant if co is not None else self.callout_shape,
+            "callout_mag": brush.callout_zoom(co) if co is not None else self.callout_mag,
+            "callout_lines": co.extra.get("lines", True) if co is not None else self.callout_lines,
+            "callout_view": round(max(co.extra["dest"].width(), co.extra["dest"].height()) * self._view_scale())
+            if co is not None else None,
+            "line_style": brush.line_style(co) if co is not None else self.line_styles["callout"],
+        }
 
     def _cycle_critique(self):
         """K: the critique tool, then the next one."""
@@ -2481,20 +3183,24 @@ class Overlay(QWidget):
         else:
             nxt = self._last_critique
         self._set_mode(nxt)
-        self._toast({"marker": "Numbered marker", "spotlight": "Spotlight", "callout": "Detail callout"}[nxt], 900)
+        self._toast(CRITIQUE_NAMES[nxt], 900)
+
+    @staticmethod
+    def _critique_tip(tool):
+        names = ", ".join(CRITIQUE_NAMES[t].lower() for t in CRITIQUE)
+        return f"{CRITIQUE_NAMES[tool]} (K). K cycles {names}; click again for its settings"
 
     def restart_numbering(self):
         """Shift+N: the next marker is 1 again."""
         self._set_marker_next(1)
         self._toast("Markers restart at 1", 900)
 
-    # Critique settings: the tool's next annotation, or the selected one.
-
     def _selected_critique(self, shape):
         s = self.selection
         return s if self.mode == "select" and s is not None and s.shape == shape else None
 
     def _set_marker_next(self, value):
+        """The next marker's number, or a selected marker's own."""
         value = max(1, int(round(value)))
         sel = self._selected_critique("marker")
         if sel is not None:
@@ -2504,148 +3210,264 @@ class Overlay(QWidget):
         self._sync_critique_widgets()
 
     def _set_marker_style(self, style):
-        self.marker_style = style
-        if self._selected_critique("marker") is not None:
-            self._modify_selection(lambda s: setattr(s, "variant", style))
-        self._sync_critique_widgets()
+        if style in ("circle", "square"):
+            self._edit("marker", lambda: setattr(self, "marker_style", style), lambda s: setattr(s, "variant", style))
+
+    def _set_marker_look(self, look):
+        """Dotted or solid outline, or filled. A marker made before outlines
+        takes the outline width when it gets one."""
+        if look not in brush.MARKER_LOOKS:
+            return
+        width = self.outlines["marker"] / self._view_scale()
+
+        def apply(s):
+            s.extra["look"] = look
+            if look != "filled" and not brush.is_outlined(s):
+                s.extra["outline"] = True
+                s.size = width
+        self._edit("marker", lambda: setattr(self, "marker_look", look), apply)
+
+    def _set_marker_text(self, mode):
+        if mode in ("auto", "light", "dark"):
+            self._edit("marker", lambda: setattr(self, "marker_text", mode),
+                       lambda s: s.extra.__setitem__("text", mode))
 
     def _cycle_marker_text(self):
         order = ("auto", "light", "dark")
-        sel = self._selected_critique("marker")
-        current = sel.extra.get("text", "auto") if sel is not None else self.marker_text
-        nxt = order[(order.index(current) + 1) % 3]
-        self.marker_text = nxt
-        if sel is not None:
-            self._modify_selection(lambda s: s.extra.__setitem__("text", nxt))
-        self._sync_critique_widgets()
+        current = self.critique_state()["marker_text"]
+        self._set_marker_text(order[(order.index(current) + 1) % 3])
 
     def _set_marker_size(self, value):
-        self.marker_size = int(value)
-        sel = self._selected_critique("marker")
-        if sel is not None:
-            side = value / self._view_scale()
+        value = int(round(value))
+        side = value / self._view_scale()
 
-            def resize(s):
-                c = brush.local_rect(s).center()
-                s.points = [(QPointF(c.x() - side / 2, c.y() - side / 2), brush.SHAPE_PRESSURE),
-                            (QPointF(c.x() + side / 2, c.y() + side / 2), brush.SHAPE_PRESSURE)]
-            self._modify_selection(resize, merge_key="marker_size")
+        def resize(s):
+            c = brush.local_rect(s).center()
+            s.points = [(QPointF(c.x() - side / 2, c.y() - side / 2), brush.SHAPE_PRESSURE),
+                        (QPointF(c.x() + side / 2, c.y() + side / 2), brush.SHAPE_PRESSURE)]
+        self._edit("marker", lambda: setattr(self, "marker_size", value), resize, "marker_size")
 
     def _set_spot(self, **values):
         """Spotlight settings. Dim is one strength for the whole
-        composition and repaints at once; shape and edge belong to each
-        region: the selected one (or the one just made with the tool) and
-        the next. Multiple decides whether a new region joins the others or
-        replaces them."""
-        names = {"shape": "spot_shape", "dim": "spot_dim", "edge": "spot_edge", "multi": "spot_multi"}
-        for name, value in values.items():
-            setattr(self, names[name], value)
-        target = self._critique_target("spotlight")
-        if target is not None and ("shape" in values or "edge" in values):
-            def apply(st):
-                if "shape" in values:
-                    st.variant = values["shape"]
-                if "edge" in values:
-                    st.extra["edge"] = values["edge"]
-            self._modify_critique(target, apply)
-        self._sync_critique_widgets()
-        self.update()
+        composition and repaints at once; Multiple decides whether a new
+        region joins the others or replaces them. Shape, edge and its line
+        belong to each region (the rule above)."""
+        if "dim" in values:
+            self.spot_dim = values["dim"]
+        if "multi" in values:
+            self.spot_multi = values["multi"]
+        own = {k: values[k] for k in ("shape", "edge") if k in values}
+        if not own:
+            self._sync_critique_widgets()
+            self.update()
+            return
+
+        def defaults():
+            for k, v in own.items():
+                setattr(self, {"shape": "spot_shape", "edge": "spot_edge"}[k], v)
+
+        def apply(st):
+            if "shape" in own:
+                st.variant = own["shape"]
+            if "edge" in own:
+                st.extra["edge"] = own["edge"]
+        self._edit("spotlight", defaults, apply)
 
     def _set_callout(self, **values):
-        """Shape, zoom, view size (longer side, on-screen px) or lines, for
-        the selected callout (or the one just made with the tool) and the
-        next one. Zoom keeps the view's size and changes the region; Size
-        keeps the zoom and changes both about their centers."""
-        target = self._critique_target("callout")
-        for name in ("shape", "mag", "lines"):
-            if name in values:
-                setattr(self, {"shape": "callout_shape", "mag": "callout_mag", "lines": "callout_lines"}[name],
-                        values[name])
-        if target is not None:
-            def apply(st):
-                if "shape" in values:
-                    st.variant = values["shape"]
-                if "lines" in values:
-                    st.extra["lines"] = values["lines"]
-                dest = QRectF(st.extra["dest"])
-                if "mag" in values:
-                    zoom = max(sel_mod.MIN_ZOOM, min(sel_mod.MAX_ZOOM, values["mag"]))
-                    st.extra["src_size"] = (dest.width() / zoom, dest.height() / zoom)
-                if "size" in values:
-                    zoom = brush.callout_zoom(st)
-                    k = (values["size"] / self._view_scale()) / max(dest.width(), dest.height())
-                    c = dest.center()
-                    w, h = dest.width() * k, dest.height() * k
-                    st.extra["dest"] = QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
-                    st.extra["src_size"] = (w / zoom, h / zoom)
-            merge = "callout_mag" if "mag" in values else "callout_size" if "size" in values else None
-            self._modify_critique(target, apply, merge)
-        self._sync_critique_widgets()
+        """Shape, zoom, view size (longer side, on-screen px) or lines (the
+        rule above; Size only for a callout that exists). Zoom keeps the
+        view's size and changes the region; Size keeps the zoom and changes
+        both about their centers."""
+        names = {"shape": "callout_shape", "mag": "callout_mag", "lines": "callout_lines"}
 
-    def _critique_target(self, shape):
-        """What critique settings edit: the selected annotation of that
-        kind, or with the tool active, the one it just made."""
-        sel = self._selected_critique(shape)
-        if sel is not None:
-            return sel
-        t = self._last_critique_made
-        if self.mode == shape and t is not None and t.shape == shape and self.history.contains(t):
-            return t
-        return None
+        def defaults():
+            for name, attr in names.items():
+                if name in values:
+                    setattr(self, attr, values[name])
 
-    def _modify_critique(self, st, fn, merge_key=None):
-        """Apply fn to a copy of committed `st` as one undo step (merged
-        while a field is scrubbed) and show it at once."""
-        if st is self.selection:
-            self._modify_selection(fn, merge_key)
+        def apply(st):
+            if "shape" in values:
+                st.variant = values["shape"]
+            if "lines" in values:
+                st.extra["lines"] = values["lines"]
+            dest = QRectF(st.extra["dest"])
+            if "mag" in values:
+                zoom = max(sel_mod.MIN_ZOOM, min(sel_mod.MAX_ZOOM, values["mag"]))
+                st.extra["src_size"] = (dest.width() / zoom, dest.height() / zoom)
+            if "size" in values:
+                zoom = brush.callout_zoom(st)
+                k = (values["size"] / self._view_scale()) / max(dest.width(), dest.height())
+                c = dest.center()
+                w, h = dest.width() * k, dest.height() * k
+                st.extra["dest"] = QRectF(c.x() - w / 2, c.y() - h / 2, w, h)
+                st.extra["src_size"] = (w / zoom, h / zoom)
+        merge = "callout_mag" if "mag" in values else "callout_size" if "size" in values else None
+        self._edit("callout", defaults, apply, merge)
+
+    OUTLINE_RANGE = OUTLINE_RANGE
+
+    def outline_for(self, family):
+        """The outline width (on-screen px, as drawn) a family's controls
+        show: the annotation they edit, or the next one's."""
+        t = self._edit_target(family)
+        if t is not None:
+            return round(brush.line_width(t) * self._view_scale(), 2)
+        return self.outlines[family]
+
+    def _set_outline(self, px, family):
+        """Outline width (on-screen px) by the rule above: what is drawn, so
+        a dotted outline's dots are this wide. A callout's connectors follow
+        it. An annotation made before outlines takes this convention when
+        its width is set."""
+        if family not in self.outlines and not self.group:
             return
-        new = st.copy()
-        fn(new)
-        self.history.replace(st, new, merge_key)
-        self._last_critique_made = new
-        self._rebuild_canvas()
-        self._refresh_history_buttons()
-        self.update()
+        lo, hi = self.OUTLINE_RANGE
+        px = round(max(lo, min(hi, float(px))), 2)
+        size = px / self._view_scale()
+
+        def apply(st):
+            st.size = size
+            st.extra["outline"] = True
+        self._edit(family, lambda: self.outlines.__setitem__(family, px), apply, "outline",
+                   group_filter=lambda m: m.shape in SHAPES or m.shape in CRITIQUE)
+
+    def fill_state(self):
+        """The fill the Fill panel and chip show: the rectangle or ellipse
+        it edits (selected, or just made), otherwise the next one's."""
+        t = self._edit_target("shape")
+        if self.group:
+            t = next((m for m in self.group if m.shape in brush.FILLABLE), None)
+        if t is not None and t.shape in brush.FILLABLE:
+            fill = t.extra.get("fill")
+            return {"on": bool(fill), "color": fill or self.shape_fill["color"],
+                    "opacity": float(t.extra.get("fill_opacity", self.shape_fill["opacity"])),
+                    "outline": brush.has_outline(t)}
+        return dict(self.shape_fill)
+
+    def _set_fill(self, **values):
+        """Fill on or off, its color, its opacity, or the outline on or off,
+        by the rule above. A fill-only shape needs its fill: turning the
+        fill off brings the outline back, and the outline turns off only
+        with a fill."""
+        new = self.fill_state()
+        new.update(values)
+        if not new["on"]:
+            new["outline"] = True
+
+        def defaults():
+            self.shape_fill.update(new)
+
+        def apply(s):
+            if s.shape not in brush.FILLABLE:
+                return
+            # Each shape keeps what wasn't changed (a multi-selection's
+            # members their own colors when only the opacity moves).
+            own = {"on": bool(s.extra.get("fill")), "color": s.extra.get("fill") or new["color"],
+                   "opacity": float(s.extra.get("fill_opacity", new["opacity"])), "outline": brush.has_outline(s)}
+            own.update(values)
+            if not own["on"]:
+                own["outline"] = True
+            for key in ("fill", "fill_opacity", "outline_on"):
+                s.extra.pop(key, None)
+            if own["on"]:
+                s.extra.update(fill=QColor(own["color"]).name(), fill_opacity=float(own["opacity"]),
+                               outline_on=bool(own["outline"]))
+        self._edit("shape", defaults, apply, "fill_opacity" if set(values) == {"opacity"} else None,
+                   group_filter=lambda m: m.shape in brush.FILLABLE)
+        self._sync_fill()
+
+    def _sync_fill(self):
+        btn = getattr(self, "fill_btn", None)
+        if btn is None:
+            return
+        st = self.fill_state()
+        btn.setIcon(fill_icon(st))
+        pop = getattr(self, "_fill_popup", None)
+        if pop is not None and pop.isVisible():
+            pop.sync()
+
+    def _show_fill_popup(self, anchor):
+        if getattr(self, "_fill_popup", None) is None:
+            self._fill_popup = FillPopup(self)
+        self._fill_popup.show_below(anchor)
+
+    def _show_fill_color_popup(self, anchor):
+        if getattr(self, "_fill_color_popup", None) is None:
+            self._fill_color_popup = ColorPopup(self, target="fill")
+        self._fill_color_popup.show_below(anchor)
+
+    def _set_line_style(self, style, family=None):
+        """Solid, dotted or dashed, for a family (the properties row's: the
+        selection's or the active tool's), by the rule above."""
+        family = family or self._context_family()
+        if style not in strokes.STYLES or (family not in self.line_styles and not self.group):
+            return
+        self._edit(family, lambda: self.line_styles.__setitem__(family, style),
+                   lambda s: s.extra.__setitem__("line", style),
+                   group_filter=lambda m: self._family(m.shape) in self.line_styles)
+        self._sync_line_style()
+
+    def _sync_line_style(self):
+        if not hasattr(self, "line_style_btns"):
+            return
+        if self.group:
+            # Every member's style, or none checked when they differ.
+            styles = {brush.line_style(m) for m in self.group if self._family(m.shape) in self.line_styles}
+            for style, b in self.line_style_btns.items():
+                b.setChecked(styles == {style})
+            return
+        family = self._context_family()
+        family = family if family in self.line_styles else "shape"
+        t = self._edit_target(family)
+        current = brush.line_style(t) if t is not None else self.line_styles[family]
+        for style, b in self.line_style_btns.items():
+            b.setChecked(style == current)
+
+    def _sync_outline_field(self):
+        field = getattr(self, "outline_field", None)
+        if field is not None and self.group:
+            widths = [round(brush.line_width(m) * self._view_scale(), 2) for m in self.group
+                      if m.shape in SHAPES or m.shape in CRITIQUE]
+            if widths:
+                field.caption = "Width" if all(m.shape in SHAPES for m in self.group) else "Outline"
+                field.mixed = len(set(widths)) > 1
+                field.setValue(widths[0], emit=False)
+                field.setEnabled(True)
+                field.update()
+            return
+        if field is not None:
+            field.mixed = False
+        family = self._context_family()
+        if field is None or family not in self.outlines:
+            return
+        field.caption = "Width" if family == "shape" else "Outline"
+        field.setToolTip("Line width: drag, scroll or click. A dotted line's dots are this wide" if family == "shape"
+                         else f"{CRITIQUE_NAMES[family]} outline width: drag, scroll or click")
+        field.setValue(self.outline_for(family), emit=False)
+        st = self.critique_state()
+        field.setEnabled(not (family == "spotlight" and not st["spot_edge"])
+                         and not (family == "marker" and st["marker_look"] == "filled"))
+        field.update()
 
     def _sync_critique_widgets(self):
-        if not hasattr(self, "marker_style_btns"):
+        """The critique tool buttons, the quick controls and the panel (while
+        open) show one state."""
+        if not hasattr(self, "critique_tool_btns"):
             return
-        m = self._selected_critique("marker")
-        sp = self._selected_critique("spotlight")
-        co = self._selected_critique("callout")
-        style = m.variant if m is not None else self.marker_style
-        for name, b in self.marker_style_btns.items():
-            b.setChecked(name == style)
-        number = int(m.text) if m is not None and m.text.isdigit() else self.marker_next
-        self.marker_number.setValue(number, emit=False)
-        self.marker_number.caption = "No." if m is not None else "Next"
-        text = m.extra.get("text", "auto") if m is not None else self.marker_text
-        self.marker_text_btn.setText({"auto": "Aa", "light": "A", "dark": "A"}[text])
-        self.marker_text_btn.setStyleSheet({"auto": "", "light": "color: #ffffff;", "dark": "color: #8b8b93;"}[text])
-        self.marker_text_btn.setToolTip(f"Number color: {text} (click to change)")
-        if m is not None:
-            self.marker_size_field.setValue(round(brush.local_rect(m).height() * self._view_scale()), emit=False)
-        else:
-            self.marker_size_field.setValue(self.marker_size, emit=False)
-        sp = self._critique_target("spotlight")
-        shape = sp.variant if sp is not None else self.spot_shape
-        for name, b in self.spot_shape_btns.items():
-            b.setChecked(name == shape)
-        for multi, b in self.spot_count_btns.items():
-            b.setChecked(multi == self.spot_multi)
+        popup = getattr(self, "_critique_popup", None)
+        if popup is not None and popup.isVisible():
+            popup.sync()
+        tool = self.critique_tool()
+        on = self._props_context() in self.CRITIQUE_CONTEXTS
+        for t, b in self.critique_tool_btns.items():
+            b.setChecked(on and t == tool)
+        st = self.critique_state()
+        self.callout_zoom_field.setValue(round(st["callout_mag"] * 100), emit=False)
         self.spot_dim_field.setValue(round(self.spot_dim * 100), emit=False)
-        self.spot_edge_btn.setChecked(sp.extra.get("edge", True) if sp is not None else self.spot_edge)
-        co = self._critique_target("callout")
-        shape = co.variant if co is not None else self.callout_shape
-        for name, b in self.callout_shape_btns.items():
-            b.setChecked(name == shape)
-        mag = brush.callout_zoom(co) if co is not None else self.callout_mag
-        self.callout_mag_field.setValue(round(mag * 100), emit=False)
-        self.callout_size_field.setEnabled(co is not None)
-        if co is not None:
-            dest = co.extra["dest"]
-            self.callout_size_field.setValue(round(max(dest.width(), dest.height()) * self._view_scale()), emit=False)
-        self.callout_lines_btn.setChecked(co.extra.get("lines", True) if co is not None else self.callout_lines)
+        self.marker_size_field.setValue(st["marker_size"], emit=False)
+        self.marker_next_field.caption = "No." if st["marker_selected"] else "Next"
+        self.marker_next_field.setValue(st["marker_number"], emit=False)
+        self._sync_outline_field()
 
     def _callout_image(self):
         """What callouts magnify: the image as shown (the analysis view
@@ -2705,8 +3527,9 @@ class Overlay(QWidget):
 
     def _visible_spotlights(self):
         hidden = self._hidden_stroke
-        out = [st for st in self.history if st.shape == "spotlight" and st is not hidden]
-        for extra in (self._floating, self.current):
+        out = [st for st in self.history if st.shape == "spotlight" and st is not hidden
+               and id(st) not in self._hidden_ids]
+        for extra in (self._floating, self.current, *self._floating_group):
             if extra is not None and extra.shape == "spotlight" and len(extra.points) >= 2:
                 out.append(extra)
         return out
@@ -2732,6 +3555,11 @@ class Overlay(QWidget):
     def _active_size(self):
         if self.mode == "eraser":
             return self.eraser_size
+        if self.mode == "select" and self.group:
+            widths = [brush.line_width(m) for m in self.group if m.shape in SHAPES or m.shape in CRITIQUE]
+            return round(widths[0] * self._view_scale(), 2) if widths else self.brush_size
+        if self._context_family() == "shape":
+            return self.outline_for("shape")
         shape = self._selected_shape()
         if shape is not None:
             return round(max(C.MIN_SIZE, min(C.MAX_SIZE, shape.size * self._view_scale())), 2)
@@ -2747,6 +3575,8 @@ class Overlay(QWidget):
     def _active_opacity(self):
         if self.mode == "eraser":
             return self.eraser_opacity
+        if self.mode == "select" and self.group:
+            return self.group[0].opacity
         if self.mode == "select" and self.selection is not None:
             return self.selection.opacity
         return self.opacity
@@ -2757,13 +3587,30 @@ class Overlay(QWidget):
             widget.blockSignals(True)
             widget.setValue(percent)
             widget.blockSignals(False)
+        self.opacity_value_label.mixed = (self.mode == "select"
+                                          and len({round(m.opacity, 3) for m in self.group}) > 1)
+        self.opacity_value_label.update()
+        self._sync_text_popup()
 
     def _sync_color_swatch(self):
+        if self.mode == "select" and self.group:
+            colors = list(dict.fromkeys(m.color.name() for m in self.group))
+            self.color_btn.setIcon(swatch_icon(colors[0], 16) if len(colors) == 1
+                                   else mixed_swatch_icon(colors[0], colors[1], 16))
+            return
         color = self.selection.color if (self.mode == "select" and self.selection is not None) else self.color
-        self.color_btn.setIcon(swatch_icon(color, 22))
+        self.color_btn.setIcon(swatch_icon(color, 16))
 
     def _set_size(self, value):
         value = round(max(C.MIN_SIZE, min(C.MAX_SIZE, float(value))), 2)
+        if self.mode == "select" and self.group:
+            if "outline" in self._props_for("select_group"):
+                self._set_outline(value, None)
+            return
+        if self.mode != "eraser" and self._context_family() == "shape":
+            # Shapes: their outline width, apart from the brush size.
+            self._set_outline(value, "shape")
+            return
         if self.mode == "eraser":
             self.eraser_size = value
         else:
@@ -2795,6 +3642,10 @@ class Overlay(QWidget):
             self._text_edit.opacity = self.opacity
             self.setFocus()
             self.update()
+        elif self.group:
+            opacity = self.opacity
+            self._modify_group(lambda s: setattr(s, "opacity", opacity), merge_key="opacity")
+            self._sync_opacity_slider()
         elif self.selection is not None:
             opacity = self.opacity
             self._modify_selection(lambda s: setattr(s, "opacity", opacity), merge_key="opacity")
@@ -2807,14 +3658,14 @@ class Overlay(QWidget):
     def _set_smoothing(self, percent):
         percent = max(0, min(90, int(round(percent))))
         self.smoothing = percent / 100.0
-        self.smoothing_slider.blockSignals(True)
-        self.smoothing_slider.setValue(percent)
-        self.smoothing_slider.blockSignals(False)
-        self.smoothing_value_label.setText(f"{percent}%")
+        self._sync_brush_popup()
         self._save_settings()
 
-    def _on_smoothing_slider_changed(self, v):
-        self._set_smoothing(v)
+    def _sync_brush_popup(self):
+        """Brush options, while open, follows changes made elsewhere."""
+        pop = getattr(self, "_brush_popup", None)
+        if pop is not None and pop.isVisible():
+            pop.sync()
 
     def _set_color(self, color, remember=True):
         self.color = QColor(color)
@@ -2826,6 +3677,9 @@ class Overlay(QWidget):
         if self._text_edit is not None:
             self._text_edit.color = QColor(self.color)
             self.setFocus()
+        elif self.group:
+            color = QColor(self.color)
+            self._modify_group(lambda s: setattr(s, "color", QColor(color)), merge_key="color")
         elif self.selection is not None:
             color = QColor(self.color)
             self._modify_selection(lambda s: setattr(s, "color", QColor(color)), merge_key="color")
@@ -2863,8 +3717,8 @@ class Overlay(QWidget):
 
     def _backdrop_icon(self, value):
         if value is None:
-            return icons.build_icon("backdrop_off")
-        return icons.build_color_swatch_icon("#ffffff" if value == "white" else "#000000")
+            return icons.build_icon("backdrop", "ink_subtle", weight="bold", size=18)
+        return swatch_icon("#ffffff" if value == "white" else "#000000", 16)
 
     def _set_backdrop(self, value):
         self.backdrop = value
@@ -2983,7 +3837,7 @@ class Overlay(QWidget):
 
     # -- image analysis -------------------------------------------------------
     #
-    # Original, grayscale, value groups or saturation, with squint blur,
+    # Original, grayscale or value groups, with squint blur,
     # exposure and contrast, all on a copy of the image (analysis.py).
     # Annotations sit on their own layer and never change. Mirroring flips
     # the whole view, so annotations, guides and callouts stay on the
@@ -3081,9 +3935,8 @@ class Overlay(QWidget):
     # -- composition guides -------------------------------------------------
 
     def set_guide(self, kind, on):
-        kinds = set(self.guides.kinds)
-        (kinds.add if on else kinds.discard)(kind)
-        self.set_guides(kinds=kinds, visible=True)
+        """One guide at a time: turning one on replaces the current one."""
+        self.set_guides(kinds={kind} if on else set(), visible=True)
 
     def set_guides(self, **values):
         for name, value in values.items():
@@ -3159,6 +4012,8 @@ class Overlay(QWidget):
                 scale, offset = r_scale, r_offset
         self.capture.scale = scale
         self.capture.offset = offset
+        if getattr(self, "canvas_strip", None) is not None:
+            self.canvas_strip.sync_meta()
         if getattr(self, "canvas_strip", None) is not None and not self.canvas_strip.isHidden():
             self._place_canvas_strip()
         self.update()
@@ -3251,6 +4106,8 @@ class Overlay(QWidget):
         self._panel_moved_in_capture = False
         self.history.clear()
         self.current = None
+        self._erased = []
+        self._hidden_ids.clear()
         self.cursor_pos = None  # window coordinates until the next move
         self.lazy_pos = None
         self._fit_capture()
@@ -3376,7 +4233,7 @@ class Overlay(QWidget):
         if self._text_edit is not None:
             self._text_key(event)
             return
-        if (self.selection is not None and self._drag is None and event.key() in
+        if (self.selected() and self._drag is None and event.key() in
                 (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down)):
             self._nudge(event.key(), bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             event.accept()
@@ -3474,6 +4331,7 @@ class Overlay(QWidget):
             return
         cap.scale = scale
         cap.offset = offset
+        self.canvas_strip.sync_meta()
         self._toast(f"{self.zoom_percent():.0f}%", 700)
         if not self.canvas_strip.isHidden():
             self._place_canvas_strip()
@@ -3538,20 +4396,9 @@ class Overlay(QWidget):
 
     def _paint_adjust_hud(self, painter):
         a = self._adjust
-        painter.save()
-        text = f"{brushes.format_size(self._active_size())}   {int(round(self._active_opacity() * 100))}%"
-        f = QFont("Segoe UI")
-        f.setPixelSize(12)
-        painter.setFont(f)
-        fm = QFontMetricsF(f)
-        w = fm.horizontalAdvance(text) + 16
-        r = QRectF(a["anchor"].x() - w / 2, a["anchor"].y() + self._ring_diameter() / 2 + 10, w, 22)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 20, 23, 225))
-        painter.drawRoundedRect(r, 6, 6)
-        painter.setPen(QColor(C.TEXT))
-        painter.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
-        painter.restore()
+        text = f"SIZE {brushes.format_size(self._active_size())}   OPACITY {int(round(self._active_opacity() * 100))}%"
+        self._paint_pill(painter, QPointF(a["anchor"].x(), a["anchor"].y() + self._ring_diameter() / 2 + 10),
+                         text, center=True)
 
     # -- temporary tools ------------------------------------------------------------
 
@@ -3588,7 +4435,7 @@ class Overlay(QWidget):
         if self._margin_drag is not None:
             self._margin_input("cancel", QPointF())
             return
-        if self._drag is not None:
+        if self._drag is not None or self._marquee is not None:
             self._cancel_manipulation()
             return
         if self.current is not None and self.current.shape is not None:
@@ -3597,7 +4444,7 @@ class Overlay(QWidget):
             self._shape_raw_end = None
             self.update()
             return
-        if self.selection is not None:
+        if self.selected():
             self._set_selection(None)
             return
         if self._selecting:
@@ -3610,6 +4457,11 @@ class Overlay(QWidget):
         self._drag = None
         self._sync_angle_field(self.selection)
         self._floating = None
+        self._floating_group = []
+        self._marquee = None
+        if self._hidden_ids:
+            self._hidden_ids = set()
+            self._rebuild_canvas()
         self._text_dragging = False
         if self._hidden_stroke is not None:
             self._hidden_stroke = None
@@ -3639,7 +4491,8 @@ class Overlay(QWidget):
         if self._selection_anchor is None:
             return None
         rect = region_mod.selection_rect(self._selection_anchor, self._selection_point, self.rect())
-        return rect.adjusted(-3, -3, 3, 3)
+        # Room for the corner marks and the size readout under the corner.
+        return rect.adjusted(-140, -4, 4, 44)
 
     def set_margin_enabled(self, enabled):
         before = self.drawable_rect()
@@ -3664,18 +4517,21 @@ class Overlay(QWidget):
             self.set_margin_size(value)
             return
         before = self.drawable_rect()
-        i = C.MARGIN_SIDES.index(side)
-        self.margins[i] = max(C.MARGIN_SIDE_MIN, min(C.MARGIN_MAX_SIZE, int(round(value))))
+        sides = list(self.margin_sides)
+        sides[C.MARGIN_SIDES.index(side)] = max(C.MARGIN_SIDE_MIN, min(C.MARGIN_MAX_SIZE, int(round(value))))
+        self.margin_sides = sides
         self.margin_enabled = True
         self._region_settings_changed(before)
 
     def set_margin_linked(self, linked):
-        """Linking evens the sides out to the widest, so nothing written in
-        the margin is cut off."""
+        """Linked uses the one width, unlinked the four sides; switching
+        keeps both as they were. Sides never set on their own start from
+        the width, so the first unlink doesn't jump."""
         before = self.drawable_rect()
-        self.margin_linked = bool(linked)
-        if self.margin_linked:
-            self.margins = [max(C.MARGIN_MIN_SIZE, max(self.margins))] * 4
+        linked = bool(linked)
+        if not linked and self.margin_linked and len(set(self.margin_sides)) == 1:
+            self.margin_sides = [self.margin_width] * 4
+        self.margin_linked = linked
         self._region_settings_changed(before)
 
     def set_margin_color(self, name):
@@ -3870,16 +4726,27 @@ class Overlay(QWidget):
         self.update()
         QApplication.processEvents()
 
+    def _restore_step_state(self, entry, index):
+        """Tool state recorded with an undo step: index 0 before, 1 after."""
+        for name, values in entry.state.items():
+            setattr(self, name, values[index])
+        if entry.state:
+            self._sync_critique_widgets()
+
     def undo(self):
         self._commit_text()
-        if self.history.undo():
+        entry = self.history.undo()
+        if entry:
+            self._restore_step_state(entry, 0)
             self._rebuild_canvas()
             self._refresh_history_buttons()
             self.update()
 
     def redo(self):
         self._commit_text()
-        if self.history.redo():
+        entry = self.history.redo()
+        if entry:
+            self._restore_step_state(entry, 1)
             self._rebuild_canvas()
             self._refresh_history_buttons()
             self.update()
@@ -3891,6 +4758,7 @@ class Overlay(QWidget):
         if self.current is not None:
             self.current = None
             self._live_layer = None
+            self._drop_erasing()
         if len(self.history) == 0:
             self.update()
             return
@@ -3905,8 +4773,13 @@ class Overlay(QWidget):
         if self.selection is not None and not self.history.contains(self.selection):
             self.selection = None
             self._sync_text_bar()
+        if self.group and not all(self.history.contains(m) for m in self.group):
+            self._set_selected([m for m in self.group if self.history.contains(m)])
         self.undo_btn.setEnabled(len(self.history.undo_stack) > 0)
         self.redo_btn.setEnabled(len(self.history.redo_stack) > 0)
+        strip = getattr(self, "history_strip", None)
+        if strip is not None:
+            strip.sync()
 
     # -- stroke lifecycle --------------------------------------------------
 
@@ -3930,9 +4803,14 @@ class Overlay(QWidget):
         # Brush size is on-screen size; a fitted (shrunk) capture gets a
         # proportionally larger stroke in image pixels.
         shape = self.mode if self.mode in SHAPES and not use_eraser else None
-        base = self.eraser_size if use_eraser else self.brush_size
+        base = self.eraser_size if use_eraser else self.outlines["shape"] if shape is not None else self.brush_size
         strength = self.eraser_opacity if use_eraser else self.opacity
         self.current = Stroke(self.color, base / self._view_scale(), strength, use_eraser, shape)
+        if shape is not None:
+            self.current.extra = {"line": self.line_styles["shape"], "outline": True}
+            f = self.shape_fill
+            if shape in brush.FILLABLE and f["on"]:
+                self.current.extra.update(fill=f["color"], fill_opacity=f["opacity"], outline_on=f["outline"])
         self._live_layer = None
         self._live_layer_origin = None
         if shape is not None:
@@ -3948,6 +4826,9 @@ class Overlay(QWidget):
         # its time step, pressure and tilt, and does its own dynamics. A
         # mouse (no pressure sensor) paints at full pressure.
         self.current.brush = self._stroke_spec(use_eraser)
+        if use_eraser:
+            self._erased = []
+            self._erase_objects(QPointF(pos), QPointF(pos))
         self.current.dtimes = [0.0]
         self.current.tilts = [self._tilt]
         self._mp_has_pressure = self._input_has_pressure
@@ -3964,39 +4845,41 @@ class Overlay(QWidget):
         self.history.redo_stack.clear()
         self._refresh_history_buttons()
 
-    CRITIQUE_OUTLINE = 2.5  # on-screen size of a new spotlight edge or callout ring
-
     def _begin_critique(self, pos):
         """A press with a critique tool. A marker goes down at once with the
         next number; a spotlight or callout is dragged like a shape."""
         if self.mode == "marker":
             side = self.marker_size / self._view_scale()
-            st = Stroke(self.color, self.brush_size / self._view_scale(), self.opacity, shape="marker")
+            st = Stroke(self.color, self.outlines["marker"] / self._view_scale(), self.opacity, shape="marker")
             st.variant = self.marker_style
             st.text = str(self.marker_next)
-            st.extra = {"text": self.marker_text}
+            st.extra = {"text": self.marker_text, "look": self.marker_look, "outline": True}
             st.points = [(QPointF(pos.x() - side / 2, pos.y() - side / 2), brush.SHAPE_PRESSURE),
                          (QPointF(pos.x() + side / 2, pos.y() + side / 2), brush.SHAPE_PRESSURE)]
+            # The next number belongs to this undo step: undoing the marker
+            # gives its number back, redo takes it again. Other steps
+            # (strokes, edits) don't touch it.
+            before = self.marker_next
             self.marker_next += 1
-            self.history.commit(st)
+            self.history.commit(st, state={"marker_next": (before, self.marker_next)})
             self._commit_stroke_to_canvas(st)
             self._refresh_history_buttons()
-            self._last_critique_made = st
+            self._last_made = st
             self._sync_critique_widgets()
             self.update()
             return
         if self.capture is None:
             self._toast("Spotlights and callouts work on a capture (R or Shift+R)")
             return
-        # A thin outline to start with (the Size field adjusts a selected one),
-        # not the brush size: a spotlight edge or callout ring is a frame.
-        st = Stroke(self.color, self.CRITIQUE_OUTLINE / self._view_scale(), 1.0, shape=self.mode)
+        # A thin outline (the tool's Outline), not the brush size: a
+        # spotlight edge or callout ring is a frame.
+        st = Stroke(self.color, self.outlines[self.mode] / self._view_scale(), 1.0, shape=self.mode)
         if self.mode == "spotlight":
             st.variant = self.spot_shape
-            st.extra = {"edge": self.spot_edge}
+            st.extra = {"edge": self.spot_edge, "line": self.line_styles["spotlight"], "outline": True}
         else:
             st.variant = self.callout_shape
-            st.extra = {"lines": self.callout_lines}
+            st.extra = {"lines": self.callout_lines, "line": self.line_styles["callout"], "outline": True}
         st.points = [(QPointF(pos), brush.SHAPE_PRESSURE), (QPointF(pos), brush.SHAPE_PRESSURE)]
         self.current = st
         self._live_layer = None
@@ -4031,6 +4914,8 @@ class Overlay(QWidget):
         self._mp_last_time = now
         pr = (pressure if pressure > 0 else 0.0) if self._mp_has_pressure else mypaint_engine.MOUSE_PRESSURE
         self._stroke_pressure = pr
+        if self.current.eraser:
+            self._erase_objects(self.current.points[-1][0], at)
         self.current.points.append((at, pr))
         self.current.dtimes.append(dt)
         self.current.tilts.append(self._tilt)
@@ -4170,22 +5055,37 @@ class Overlay(QWidget):
             self.lazy_pos = None
             self._live_layer = None
             self._live_layer_origin = None
+            erased, self._erased = self._erased, []
+            if finished.eraser and erased:
+                # One undo step: the touched annotations out, the eraser
+                # (what it erased of the drawings) in.
+                self._hidden_ids.clear()
+                self.history.change(erased, [finished] if finished.points else [])
+                if self.selection is not None and not self.history.contains(self.selection):
+                    self.selection = None
+                self._rebuild_canvas()
+                self._refresh_history_buttons()
+                self._sync_text_bar()
+                self.update()
+                return
             replaced = ([st for st in self.history if st.shape == "spotlight"]
                         if finished.points and finished.shape == "spotlight" and not self.spot_multi else [])
             if replaced:
                 self.history.change(replaced, [finished])
                 self._rebuild_canvas()
                 self._refresh_history_buttons()
-                self._last_critique_made = finished
+                self._last_made = finished
                 self._sync_critique_widgets()
                 self.update()
             elif finished.points:
                 self.history.commit(finished)
                 self._commit_stroke_to_canvas(finished)
                 self._refresh_history_buttons()
-                if finished.shape in CRITIQUE:
-                    self._last_critique_made = finished
+                if finished.shape in CRITIQUE or finished.shape in SHAPES:
+                    self._last_made = finished
                     self._sync_critique_widgets()
+                    self._sync_line_style()
+                    self._sync_size_slider()
                 self._mark_dirty(*(p for p, _ in finished.points))
                 if finished.shape is not None:
                     # The finished shape's own bounds, not just the live
@@ -4194,6 +5094,42 @@ class Overlay(QWidget):
                     self.update(shape_rect.united(self._stroke_view_rect(finished)))
             else:
                 self.update()
+
+    def _erase_objects(self, a, b):
+        """Structured annotations the eraser touches between a and b (stroke
+        coordinates) leave the canvas now and the history when the gesture
+        ends (_end_stroke). Freehand strokes are erased partly, as drawn."""
+        radius = max(0.5 / self._view_scale(), self.current.size / 2)
+        candidates = [st for st in self.history if sel_mod.is_annotation(st) and not st.eraser
+                      and id(st) not in self._hidden_ids]
+        if not candidates:
+            return
+        dist = math.hypot(b.x() - a.x(), b.y() - a.y())
+        steps = max(1, int(math.ceil(dist / max(radius * 0.5, 0.5 / self._view_scale()))))
+        reach = QRectF(a, b).normalized().adjusted(-radius, -radius, radius, radius)
+        touched = []
+        for st in candidates:
+            if not sel_mod.bounds(st).adjusted(-radius, -radius, radius, radius).intersects(reach):
+                continue
+            for i in range(steps + 1):
+                t = i / steps
+                if sel_mod.erase_hit(st, QPointF(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t), radius):
+                    touched.append(st)
+                    break
+        if touched:
+            self._hidden_ids.update(id(st) for st in touched)
+            order = {id(st): i for i, st in enumerate(self.history)}
+            self._erased = sorted(self._erased + touched, key=lambda st: order[id(st)])
+            self._rebuild_canvas()
+            self.update()
+
+    def _drop_erasing(self):
+        """An eraser gesture that ends without committing: what it touched
+        comes back."""
+        if self._erased or self._hidden_ids:
+            self._erased = []
+            self._hidden_ids.clear()
+            self._rebuild_canvas()
 
     def _stroke_view_rect(self, stroke):
         """Window rect covering a shape annotation as drawn (rotation,
@@ -4315,6 +5251,7 @@ class Overlay(QWidget):
             if event_type == QEvent.Type.TabletRelease:
                 self._tablet_contact = False
                 if self.current is not None:
+                    self._drop_erasing()
                     self.current = None
                     self.lazy_pos = None
                     self.update()
@@ -4386,7 +5323,7 @@ class Overlay(QWidget):
         elif event_type == QEvent.Type.TabletMove:
             if self._tablet_contact and self.current is not None:
                 self._add_point(pos, pressure)
-            elif self._tablet_contact and (self._drag is not None or self._text_dragging):
+            elif self._tablet_contact and (self._drag is not None or self._text_dragging or self._marquee is not None):
                 self._annotation_move(pos)
             elif not self._tablet_contact and self.current is None:
                 self._move_cursor(pos)
@@ -4467,7 +5404,7 @@ class Overlay(QWidget):
                 self._pan_input("move", pos)
             elif self._margin_drag is not None:
                 self._margin_input("move", pos)
-            elif self._drag is not None or self._text_dragging:
+            elif self._drag is not None or self._text_dragging or self._marquee is not None:
                 self._annotation_move(self._to_doc(pos))
             elif event.buttons() & Qt.MouseButton.LeftButton and not self._point_over_ui(pos):
                 self._add_point(self._to_doc(pos), 0.65)
@@ -4539,7 +5476,7 @@ class Overlay(QWidget):
             if layer is not None:
                 pixmap, origin = layer
                 painter.save()
-                painter.setOpacity(max(0.01, min(1.0, stroke.opacity)))
+                painter.setOpacity(max(0.01, min(1.0, brush.composite_opacity(stroke))))
                 painter.drawPixmap(origin, pixmap)
                 painter.restore()
             return
@@ -4711,7 +5648,7 @@ class Overlay(QWidget):
                     absorbers.setdefault(id(eraser), []).append(stroke)
             drawn = set()
             for stroke in self.history:
-                if stroke is hidden:
+                if stroke is hidden or id(stroke) in self._hidden_ids:
                     continue
                 self._draw_stroke(painter, stroke)
                 drawn.add(id(stroke))
@@ -4835,12 +5772,15 @@ class Overlay(QWidget):
                     # it can't reach through to the backdrop the way the
                     # eraser does. No buffer needed.
                     painter.save()
-                    painter.setOpacity(max(0.01, min(1.0, self.current.opacity)))
+                    live = brush.composite_opacity(self.current) if self.current.shape else self.current.opacity
+                    painter.setOpacity(max(0.01, min(1.0, live)))
                     self._paint_live(painter)
                     painter.restore()
 
             if self._floating is not None and not self._peek:
                 self._paint_floating(painter, self._floating)
+            if self._floating_group:
+                self._paint_floating_group(painter)
             if self._text_edit is not None and not self._capturing and not self._peek:
                 self._paint_live_text(painter)
             if self.capture is not None and not self._capturing and not self.pass_through:
@@ -4850,8 +5790,13 @@ class Overlay(QWidget):
             if clipped:
                 painter.restore()
             if (self.selection is not None and self._text_edit is None and not self._capturing
-                    and not self.pass_through and not self._peek):
+                    and not self.pass_through and not self._peek and not self._floating_group):
                 self._paint_selection(painter)
+            if ((self.group or self._floating_group) and not self._capturing and not self.pass_through
+                    and not self._peek):
+                self._paint_group(painter)
+            if self._marquee is not None and not self._capturing:
+                self._paint_marquee(painter)
             if self._margin_handles_shown():
                 self._paint_margin_handles(painter)
             if self._adjust is not None and not self._capturing:
@@ -4880,12 +5825,17 @@ class Overlay(QWidget):
                         and self.mode in ("brush", "eraser")):
                     self._paint_size_preview(painter, cursor_view, d)
                 if self.mode == "eraser":
-                    ring_color = QColor(255, 255, 255, 210)
+                    ring_color = QColor(*theme.rgba_tuple(theme.P.surface, 230))
                 else:
                     ring_color = QColor(self.color)
                     ring_color.setAlpha(220)
-                painter.setPen(QPen(ring_color, 1.4))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
+                if self.brush_cursor != "crosshair":
+                    # A soft halo keeps the ring visible on any artwork,
+                    # whatever the brush color.
+                    painter.setPen(QPen(QColor(*theme.rgba_tuple(theme.P.shadow, 90)), 3))
+                    painter.drawEllipse(cursor_view, d / 2, d / 2)
+                painter.setPen(QPen(ring_color, 1.4))
                 if self.brush_cursor == "crosshair":
                     arm = self._CROSSHAIR / 2
                     painter.setPen(QPen(QColor(0, 0, 0, 150), 3))
@@ -4936,9 +5886,7 @@ class Overlay(QWidget):
     def _set_brush_cursor(self, style):
         if style in C.BRUSH_CURSORS:
             self.brush_cursor = style
-            if hasattr(self, "cursor_buttons"):
-                for name, b in self.cursor_buttons.items():
-                    b.setChecked(name == style)
+            self._sync_brush_popup()
             self._save_settings()
             self.update()
 
@@ -5115,20 +6063,18 @@ class Overlay(QWidget):
             lines.append("Pen arriving as a mouse: enable Windows Ink for this app in the tablet driver.")
         r = QRectF(self._diag_rect())
         painter.save()
+        pal = theme.P
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(20, 20, 23, 230))
-        painter.drawRoundedRect(r, 8, 8)
+        painter.setBrush(QColor(*theme.rgba_tuple(pal.tooltip_bg, 235)))
+        painter.drawRoundedRect(r, theme.M.radius_panel, theme.M.radius_panel)
         f = QFont("Consolas")
         f.setStyleHint(QFont.StyleHint.Monospace)
         f.setPixelSize(12)
         painter.setFont(f)
-        painter.setPen(QColor(C.TEXT))
         y = r.top() + 20
         for i, line in enumerate(lines):
-            if i == 0:
-                painter.setPen(QColor(C.TEXT_DIM))
+            painter.setPen(QColor(pal.ink_subtle if i == 0 else pal.tooltip_ink))
             painter.drawText(QPointF(r.left() + 12, y), line)
-            painter.setPen(QColor(C.TEXT))
             y += 21
         painter.restore()
 
@@ -5145,9 +6091,28 @@ class Overlay(QWidget):
         painter.setPen(dash)
         painter.drawRect(outline)
         if selecting:
+            pal = theme.P
+            r = QRectF(rect)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 28))
-            painter.drawRect(QRectF(rect))
+            painter.setBrush(QColor(*theme.rgba_tuple(pal.surface, 28)))
+            painter.drawRect(r)
+            # Amber corner marks, the active color of the visual system.
+            if r.width() >= 8 and r.height() >= 8:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                arm = min(14.0, r.width() / 2, r.height() / 2)
+                corners = ((r.topLeft(), 1, 1), (r.topRight(), -1, 1), (r.bottomLeft(), 1, -1),
+                           (r.bottomRight(), -1, -1))
+                for width, color in ((4, QColor(*theme.rgba_tuple(pal.shadow, 120))), (2, QColor(pal.active))):
+                    pen = QPen(color, width)
+                    pen.setCapStyle(Qt.PenCapStyle.SquareCap)
+                    painter.setPen(pen)
+                    for c, dx, dy in corners:
+                        painter.drawPolyline([QPointF(c.x() + dx * arm, c.y()), c, QPointF(c.x(), c.y() + dy * arm)])
+                # The size being captured, under the corner (inside it at the
+                # bottom of the monitor).
+                text = f"{round(r.width())} × {round(r.height())}"
+                y = r.bottom() + 10 if r.bottom() + 40 < self.height() else r.bottom() - 34
+                self._paint_pill(painter, QPointF(r.right() - 4, y), text, right=True)
         painter.restore()
 
     # -- screenshot -----------------------------------------------------------

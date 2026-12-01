@@ -6,6 +6,7 @@ from tests import qt_env  # must come before other PySide6 imports
 
 from PySide6.QtCore import QRect, QSize  # noqa: E402
 
+from PySide6.QtGui import QColor  # noqa: E402
 from crit_overlay import icons  # noqa: E402
 from tests.test_capture import CaptureCase  # noqa: E402
 
@@ -13,10 +14,14 @@ APP = qt_env.app
 
 
 def corner_dot(button):
-    """Whether the button's icon has the accent dot in its top-right."""
-    img = button.icon().pixmap(QSize(20, 20), 2.0).toImage()
-    c = img.pixelColor(img.width() - 6, 6)
-    return c.alpha() > 200 and c.blue() > 200 and c.red() < 120
+    """Whether the HUD chip shows its feature as on. Guides and View mode
+    are canvas display settings: on is the neutral inset (as Margin and
+    Backdrop), and the active color never appears."""
+    from crit_overlay import theme
+    img = button.grab().toImage()
+    pixels = [img.pixelColor(x, y) for x in range(0, img.width(), 2) for y in range(0, img.height(), 2)]
+    assert QColor(theme.P.active) not in pixels, "no active-color tile behind the icon"
+    return button.isChecked() and QColor(theme.P.surface_inset) in pixels
 
 
 class PanelStateTests(CaptureCase):
@@ -50,28 +55,29 @@ class PanelStateTests(CaptureCase):
         self.assertFalse(panel.mirror_h.isChecked())
         self.assertFalse(corner_dot(hud.analysis_btn))
 
-    def test_guides_combine_with_checks_and_contextual_settings(self):
+    def test_one_guide_at_a_time_with_contextual_settings(self):
         o, hud = self.o, self.hud
         hud.guides_btn.click()
         panel = hud.guides_panel
         self.addCleanup(panel.popup.close)
         self.assertTrue(panel.grid_sub.isHidden() and panel.spiral_sub.isHidden())
+        self.assertFalse(panel.export_row.isEnabled(), "export applies only while a guide is shown")
         panel.rows["grid"].click()
-        panel.rows["spiral"].click()
-        self.assertEqual(o.guides.kinds, {"grid", "spiral"})
-        self.assertTrue(panel.rows["grid"].isChecked() and panel.rows["spiral"].isChecked(), "they combine")
         self.assertFalse(panel.grid_sub.isHidden(), "grid size under Grid")
+        self.assertTrue(panel.export_row.isEnabled())
+        panel.rows["spiral"].click()
+        self.assertEqual(o.guides.kinds, {"spiral"}, "the new guide replaces the old one")
+        self.assertTrue(panel.rows["spiral"].isChecked() and not panel.rows["grid"].isChecked())
+        self.assertTrue(panel.grid_sub.isHidden())
         self.assertFalse(panel.spiral_sub.isHidden(), "the turn under Golden spiral")
         self.assertTrue(corner_dot(hud.guides_btn))
-        panel.rows["grid"].click()
-        self.assertTrue(panel.grid_sub.isHidden())
         panel.visible_row.click()
         self.assertFalse(o.guides.shown())
         self.assertFalse(corner_dot(hud.guides_btn), "hidden guides: no dot")
-        self.assertEqual(o.guides.kinds, {"spiral"}, "hiding keeps which are on")
+        self.assertEqual(o.guides.kinds, {"spiral"}, "hiding keeps which one is on")
         panel.visible_row.click()
-        panel.clear_row.click()
-        self.assertEqual(o.guides.kinds, set())
+        panel.rows["spiral"].click()
+        self.assertEqual(o.guides.kinds, set(), "picking the guide that is on turns it off")
 
     def test_indicator_icons_differ_by_state(self):
         on = icons.indicator_icon("check", True).pixmap(QSize(16, 16), 2.0).toImage()

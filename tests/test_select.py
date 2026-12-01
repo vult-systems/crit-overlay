@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QKeyEvent  # noqa: E402
 from crit_overlay import brush  # noqa: E402
 from crit_overlay import overlay as overlay_mod  # noqa: E402
 from crit_overlay import selection as sel_mod  # noqa: E402
+from crit_overlay import theme  # noqa: E402
 from crit_overlay.models import History, Stroke, TextStyle  # noqa: E402
 from tests.test_capture import CaptureCase  # noqa: E402
 
@@ -61,6 +62,10 @@ class SelectCase(CaptureCase):
         o._set_color(QColor(255, 0, 0))
         o._set_opacity(100)
         o._set_size(6)
+        # Solid shapes as wide as the first engine drew a size 6, so the
+        # pixel checks land on the outline.
+        o._set_line_style("solid", "shape")
+        o._set_outline(7.2, "shape")
 
     def drag(self, a, b, steps=4):
         self.mouse("press", *a)
@@ -242,7 +247,7 @@ class SelectTests(SelectCase):
         text = self.make_text("abc")
         c = brush.text_rect(text).center()
         self.click(c.x(), c.y())
-        o.font_combo.setCurrentText("IBM Plex Mono")
+        o._set_text_family("IBM Plex Mono")
         o._set_text_align("right")
         o._set_text_size(64)
         sel = o.selection
@@ -337,13 +342,18 @@ class SelectTests(SelectCase):
         self.click(x, r.center().y())
         self.assertEqual(ed.selected_text(), "alpha", "double-click selects a word")
 
-    def test_freehand_is_not_selectable(self):
+    def test_a_drawing_selects_and_moves_without_handles(self):
         o = self.o
         o._set_mode("brush")
         o._set_smoothing(0)
         self.draw_line((200, 700), (400, 700))
+        drawing = o.history.strokes[-1]
         o._set_mode("select")
         self.click(300, 700)
+        self.assertIs(o.selection, drawing)
+        self.assertEqual(sel_mod.handles(drawing), {}, "it moves; it doesn't resize or rotate")
+        self.assertEqual(o._props_context(), "select_freehand")
+        self.click(300, 760)                      # beside it: nothing
         self.assertIsNone(o.selection)
 
     def test_selection_never_in_export_or_screenshot(self):
@@ -363,8 +373,9 @@ class SelectTests(SelectCase):
         o._capturing = True
         hidden = self.painted(handle.x() - 2, handle.y() - 2)
         o._capturing = False
-        self.assertEqual(shown[:3], (255, 255, 255), "handle on screen")
-        self.assertNotEqual(hidden[:3], (255, 255, 255), "no handle while capturing")
+        fill = theme.rgba_tuple(theme.P.surface, 255)[:3]  # handles are the panel surface
+        self.assertEqual(shown[:3], fill, "handle on screen")
+        self.assertNotEqual(hidden[:3], fill, "no handle while capturing")
 
     def test_moved_shape_follows_capture_pan(self):
         o = self.o
@@ -436,12 +447,20 @@ class RefineTests(SelectCase):
         self.assertEqual(edited.text, "abcd")
         self.assertEqual(o.history.strokes.index(edited), len(o.history.strokes) - 2)
 
-    def erase_across_top_edge(self, x=300):
+    def legacy_erase(self, a, b):
+        """An eraser stroke as earlier versions drew it, cutting annotations
+        partly. The eraser now removes annotations whole; the partial cut
+        can still come from a moved drawing's absorbed erasers, and this
+        keeps those mechanics covered."""
         o = self.o
         o._set_mode("eraser")
         o._set_size(20)
         o._set_smoothing(0)
-        self.draw_line((x, 170), (x, 230))
+        with mock.patch.object(sel_mod, "is_annotation", lambda st: False):
+            self.draw_line(a, b)
+
+    def erase_across_top_edge(self, x=300):
+        self.legacy_erase((x, 170), (x, 230))
 
     def test_erased_gap_moves_with_shape(self):
         o = self.o
@@ -468,10 +487,7 @@ class RefineTests(SelectCase):
         b = o.capture.to_view(QPointF(300, 200))
         self.drag((a.x(), a.y()), (b.x(), b.y()))
         gap = o.capture.to_view(QPointF(200, 100))
-        o._set_mode("eraser")
-        o._set_size(20)
-        o._set_smoothing(0)
-        self.draw_line((gap.x(), gap.y() - 20), (gap.x(), gap.y() + 20))
+        self.legacy_erase((gap.x(), gap.y() - 20), (gap.x(), gap.y() + 20))
         o._set_mode("select")
         self.click(a.x() + 20, a.y())
         self.drag((b.x(), b.y()), (b.x() + (b.x() - a.x()), b.y()))  # double the width

@@ -46,7 +46,11 @@ REQUIRED = [
     "_internal/crit_overlay/mypaint/LICENSE-libmypaint.txt",
     "_internal/crit_overlay/mypaint/LICENSE-json-c.txt",
     "_internal/crit_overlay/mypaint/brushes/LICENSE-mypaint-brushes.txt",
-    "_internal/crit_overlay/lucide/LICENSE.txt",
+    "_internal/crit_overlay/phosphor/LICENSE.txt",
+    "_internal/crit_overlay/branding/crit-overlay-logo.svg",
+    "_internal/crit_overlay/fonts/Inter/OFL.txt",
+    "_internal/crit_overlay/fonts/IBMPlexSansCondensed/OFL.txt",
+    "_internal/crit_overlay/fonts/IBMPlexSerif/OFL.txt",
 ]
 
 MUST_NOT_SHIP = [

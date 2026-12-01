@@ -93,9 +93,15 @@ class PenLifecycleTests(CaptureCase):
 
     def test_strokes_carry_no_state_between_them(self):
         o = self.o
-        first = self.pen_stroke(0.5, y=300)
-        o.undo()
-        second = self.pen_stroke(0.5, y=300)
+        # A steady clock: libmypaint's dynamics follow each event's time
+        # step, so two strokes timed by the wall clock may differ (the first
+        # in a fresh process is slower) without any state carrying over.
+        clock = iter(range(1, 100000))
+        with mock.patch("crit_overlay.overlay.time.monotonic", lambda: next(clock) / 128):   # exact in binary
+            first = self.pen_stroke(0.5, y=300)
+            o.undo()
+            second = self.pen_stroke(0.5, y=300)
+        self.assertEqual(first.dtimes, second.dtimes)
         dpr = o._canvas_dpr()
         self.assertEqual(brushes.freehand_layer(first, dpr, cache=False)[0].toImage(),
                          brushes.freehand_layer(second, dpr, cache=False)[0].toImage())

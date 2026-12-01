@@ -11,7 +11,7 @@ import math
 import weakref
 from collections import OrderedDict, namedtuple
 
-from PySide6.QtCore import QRectF
+from PySide6.QtCore import QPointF, QRectF
 
 from . import mypaint_engine
 
@@ -155,9 +155,38 @@ def freehand_layer(stroke, dpr, cache=True):
         if hit is not None:
             return hit
     layer = mypaint_engine.stroke_layer(stroke, dpr)
+    if layer is not None and stroke.erasures and not stroke.eraser:
+        layer = _erased(layer, stroke.erasures, dpr)
     if layer is not None and cache:
         layer_cache.put(stroke, dpr, layer)
     return layer
+
+
+def _erased(layer, erasures, dpr):
+    """A moved drawing's layer with the erasers it carries (selection.absorb)
+    cut out where they are now, as an annotation's are."""
+    from PySide6.QtGui import QPainter
+    pixmap, origin = layer
+    out = pixmap.copy()
+    out.setDevicePixelRatio(pixmap.devicePixelRatio())
+    p = QPainter(out)
+    try:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.translate(-QPointF(origin))
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+        for eraser, transform in erasures:
+            found = freehand_layer(eraser, dpr)
+            if found is None:
+                continue
+            p.save()
+            p.setTransform(transform, True)
+            p.setOpacity(max(0.01, min(1.0, eraser.opacity)))
+            p.drawPixmap(found[1], found[0])
+            p.restore()
+    finally:
+        p.end()
+    return out, origin
 
 
 def freehand_bounds(stroke):

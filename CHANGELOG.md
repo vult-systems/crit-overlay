@@ -1,5 +1,114 @@
 # Changelog
 
+## v2.1.0 (pre-release)
+
+The Technical Instrument interface, for public testing. A redesigned
+toolbar, critique panels and Canvas HUD; critique tools in the properties
+row with dotted geometry by default; shape fills; multi-selection and
+movable drawings; an eraser that removes annotations whole; and a
+typography panel with a curated set of fonts. Published as a pre-release:
+v2.0.0 stays the latest stable release while the pen and mixed-DPI
+hardware checks are outstanding (#33, and the known limitations in
+[COMPATIBILITY.md](docs/COMPATIBILITY.md#known-limitations)).
+
+**Changed**
+
+- The Technical Instrument interface: CritOverlay's dot-matrix icons
+  throughout the toolbar, Canvas HUD, pickers, More menu and Preferences,
+  dotted from 150% scaling at every icon size; a standalone capsule drag
+  handle; the critique panel and the View mode previews redrawn as
+  technical illustrations.
+- The critique panel is the one place for critique settings (markers,
+  spotlights, callouts), selected annotations included. The properties row
+  shows a critique chip that opens it, plus opacity, rotation and color;
+  its old critique controls are gone.
+- The View mode previews are one dot-matrix plate of the same scene:
+  Original in its own colors, Grayscale as a halftone, Value groups as
+  bands.
+- Brush tiles and the brush chip show a designed specimen per brush,
+  still painted by the brush engine.
+- Geometry is dotted by default: rectangles, ellipses, lines, arrows,
+  callout outlines and connectors, spotlight edges, numbered markers and
+  composition guides start as 1.5 px dots. A line's width is now what is
+  drawn, so dotted lines have exactly that dot size, on screen and in the
+  export. Annotations already on the canvas keep their look.
+- Shapes have their own line width (1.5 px to start), apart from the brush
+  size.
+- The properties row shows the three critique tools in place of the
+  critique chip. Picking one opens its panel, the active one again closes
+  or reopens it, and starting an annotation closes it. The panel no longer
+  repeats the three tools.
+- One editing rule for shapes and critique tools: a setting changes the
+  next annotation, the one just made with the still-active tool and the
+  next, or only the selected one.
+- Each critique tool keeps its own outline width and line style.
+- Marker settings (appearance, shape, size, number color, color, opacity)
+  set up the next marker and leave the one just placed alone; select a
+  marker to edit it.
+- The marker Next control covers 1 to 99 and steps one number per drag
+  step or scroll; higher numbers, up to 999, by typing.
+- Callout connectors are the outer tangents of the source and view (their
+  outer corners for rect callouts), on the canvas and in the critique
+  panel's illustration alike.
+- Text: Enter accepts, Shift+Enter breaks a line (Ctrl+Enter still
+  accepts). Clicking an existing text with the Text tool edits it.
+- The eraser removes annotations it touches whole (rectangles, ellipses,
+  lines, arrows, text, callouts, spotlights, markers) and still erases
+  drawings partly; one eraser stroke is one undo step.
+- The Text tool's properties row: a font chip opening the typography
+  panel in place of the font and weight lists, and rotation as a dot
+  track (for every rotatable selection).
+- The curated annotation fonts are IBM Plex Sans, IBM Plex Sans Condensed,
+  IBM Plex Mono, IBM Plex Serif and Kalam. Barlow Condensed, Architects
+  Daughter and Permanent Marker are still bundled, under More fonts, so
+  existing text and saved choices keep their look.
+- The toolbar and Canvas HUD identifiers read CO / 001 and CO / 002.
+- Brush options shows the stabilizer and the brush cursor directly.
+  Preferences keeps only app-wide settings (appearance, input diagnostic,
+  startup, reset); the pressure response, stabilizer and brush cursor are
+  in Brush options.
+
+**Added**
+
+- An Outline width for detail callouts and spotlight edges, separate from
+  their size.
+- Quick controls in the properties row: Zoom, Outline and Color for
+  callouts; Dim, Outline and Color for spotlights; Size, Next, Opacity and
+  Color for markers.
+- Numbered markers come as a dotted outline (the default), a solid outline
+  or filled, for circles and squares, with an outline width.
+- Spotlight edges have a line style (Solid, Dotted, Dashed).
+- Optional fills for rectangles and ellipses, with their own color and
+  opacity, and fill-only shapes (outline off), from a Fill panel opened by
+  the fill swatch in the properties row.
+- The composition guides' width takes half-pixel steps.
+- Multi-selection: Shift+click, marquee and Shift+marquee; move, delete,
+  copy, paste and duplicate together; shared properties (line style,
+  width, opacity, color, fill) edit every selected item, with mixed
+  values shown as such. Each operation is one undo step.
+- Freehand drawings can be selected and moved, alone or with others. The
+  brush engine repaints them where they land, keeping texture, pressure
+  and erased parts.
+- The typography panel (click the Text tool again, or the font chip): a
+  live specimen on cap-height and baseline guides, the curated families
+  set in their own faces, More fonts (the other bundled families and the
+  installed system fonts, filterable), real styles, size, opacity,
+  alignment, rotation and color.
+- IBM Plex Sans Condensed and IBM Plex Serif are bundled (SIL OFL 1.1).
+
+**Fixed**
+
+- The Margin chip's on tile sits under its icon.
+- Changing the line style right after drawing a callout changed only the
+  next callout; it now changes that one too.
+
+**Settings**
+
+- The geometric defaults are saved: line styles and outline widths of
+  shapes, callouts and spotlights, the markers' outline width and
+  appearance. Files from earlier versions start from dotted 1.5 px lines;
+  Reset to factory defaults restores them.
+
 ## v2.0.0
 
 A new production baseline: editable annotations, the libmypaint brush
@@ -8,7 +117,7 @@ release candidates, which never became stable; everything they added
 (centered capture, tray, global hotkey, one monitor at a time) is included.
 v2.0.0 was published with its hardware checks still outstanding, by the
 owner's decision; they're tracked in #33, with the known limitations in
-[COMPATIBILITY.md](docs/COMPATIBILITY.md#known-limitations-v200).
+[COMPATIBILITY.md](docs/COMPATIBILITY.md#known-limitations).
 
 **Added**
 

@@ -43,6 +43,13 @@ class CritiqueCase(CaptureCase):
             self.mouse("move", va.x() + (vb.x() - va.x()) * i / steps, va.y() + (vb.y() - va.y()) * i / steps)
         self.mouse("release", vb.x(), vb.y())
 
+    def panel(self):
+        """The critique panel, opened from the properties row's tool."""
+        o = self.o
+        o._show_critique_panel(o.critique_tool_btns[o.critique_tool()])
+        self.addCleanup(o._critique_popup.close)
+        return o._critique_popup
+
     def shown(self, x, y):
         self.o.toast_label.hide()
         v = self.view(x, y)
@@ -53,6 +60,7 @@ class MarkerTests(CritiqueCase):
     def test_markers_number_themselves_and_restart(self):
         o = self.o
         o._set_mode("marker")
+        o._set_marker_look("filled")
         for x in (100, 200, 300):
             self.click_doc(x, 100)
         self.assertEqual([s.text for s in o.history], ["1", "2", "3"])
@@ -63,6 +71,36 @@ class MarkerTests(CritiqueCase):
         o.undo()
         self.assertEqual(len(o.history), 3)
 
+    def test_next_number_follows_undo_and_redo(self):
+        o = self.o
+        o._set_mode("marker")
+        self.click_doc(100, 100)
+        self.click_doc(200, 100)
+        self.assertEqual((o.marker_next, self.panel().marker_next.value()), (3, 3))
+        o._set_mode("rect")
+        self.drag_doc((50, 250), (150, 300))
+        o.undo()                                   # an unrelated step
+        self.assertEqual(o.marker_next, 3, "undoing a shape leaves the numbering alone")
+        o.undo()
+        self.assertEqual((o.marker_next, len(o.history)), (2, 1), "undoing marker 2 gives its number back")
+        o.undo()
+        self.assertEqual(o.marker_next, 1)
+        o.redo()
+        self.assertEqual(o.marker_next, 2)
+        o.redo()
+        self.assertEqual(o.marker_next, 3)
+        o.redo()                                   # the rectangle again
+        self.assertEqual(o.marker_next, 3)
+        # A chosen starting number: undo returns to it, not to 1.
+        o._set_mode("marker")
+        o._set_marker_next(10)
+        self.click_doc(300, 100)
+        self.assertEqual((o.history.strokes[-1].text, o.marker_next), ("10", 11))
+        o.undo()
+        self.assertEqual(o.marker_next, 10)
+        o._set_mode("marker")
+        self.assertEqual(self.panel().marker_next.value(), 10, "the Next field shows it")
+
     def test_select_edit_number_style_size_and_duplicate(self):
         o = self.o
         o._set_mode("marker")
@@ -71,11 +109,17 @@ class MarkerTests(CritiqueCase):
         self.click_doc(150, 150)
         self.assertEqual(o.selection.shape, "marker")
         self.assertEqual(o._props_context(), "select_marker")
-        o.marker_number.setValue(7)
+        pop = self.panel()
+        self.assertEqual(pop.tool(), "marker", "the panel edits the selected marker")
+        self.assertEqual((pop.marker_next.caption, pop.marker_next.value()), ("No.", 1))
+        pop.marker_next.setValue(7)
         self.assertEqual(o.selection.text, "7")
-        o._set_marker_style("square")
+        pop.marker_style["square"].click()
         self.assertEqual(o.selection.variant, "square")
-        o.marker_size_field.setValue(56)
+        self.assertTrue(pop.marker_style["square"].isChecked())
+        pop.marker_text["dark"].click()
+        self.assertEqual(o.selection.extra["text"], "dark")
+        pop.marker_size.setValue(56)
         r = brush.local_rect(o.selection)
         self.assertAlmostEqual(r.width(), 56 / o._view_scale(), delta=0.01)
         self.assertAlmostEqual(r.center().x(), 150, delta=0.5, msg="resizes about its center")
@@ -119,7 +163,7 @@ class SpotlightTests(CritiqueCase):
         self.assertLess(self.shown(100, 100)[1], 120, "the first one is gone")
         o.undo()
         self.assertIs(o.history.strokes[-1], first, "one undo step brings it back")
-        o.spot_count_btns[True].click()
+        self.panel().spot_multi[True].click()
         self.drag_doc((300, 100), (400, 200))
         self.assertEqual(len([st for st in o.history if st.shape == "spotlight"]), 2)
 
@@ -139,17 +183,22 @@ class SpotlightTests(CritiqueCase):
         o._set_spot(dim=0.4, edge=False)
         self.drag_doc((50, 50), (150, 150))
         before = self.shown(300, 100)[1]
-        o.spot_dim_field.setValue(80)
+        pop = self.panel()
+        pop.spot_dim.setValue(80)
         self.assertLess(self.shown(300, 100)[1], before - 40, "Dim repaints every spotlight at once")
         o._set_spot(shape="rect")
         self.assertEqual(o.history.strokes[-1].variant, "rect", "the one just drawn changes")
         self.assertEqual(self.shown(55, 55)[:3], GRAB_COLOR.getRgb()[:3], "its corner is lit now")
-        o.spot_edge_btn.click()
+        pop.sync()
+        pop.spot_edge.click()
         self.assertTrue(o.history.strokes[-1].extra["edge"])
         o._set_mode("select")
         self.click_doc(100, 100)
-        o._set_spot(shape="ellipse")
-        self.assertEqual(o.selection.variant, "ellipse", "and a selected one")
+        pop.sync()
+        self.assertEqual(pop.tool(), "spotlight")
+        self.assertTrue(pop.spot_shape["rect"].isChecked(), "the panel shows the selected one")
+        pop.spot_shape["ellipse"].click()
+        self.assertEqual(o.selection.variant, "ellipse", "and edits it")
 
     def test_move_resize_rotate_and_undo(self):
         o = self.o
@@ -331,18 +380,49 @@ class CalloutSizingTests(CritiqueCase):
         o = self.o
         co = self.make((100, 150), (140, 190))
         dest = QRectF(co.extra["dest"])
-        o.callout_mag_field.setValue(400)  # the callout just made
+        pop = self.panel()
+        self.assertTrue(pop.callout_size.isEnabled(), "View size: the callout just made")
+        pop.callout_zoom.setValue(400)
         co = o.history.strokes[-1]
         self.assertEqual(co.extra["dest"], dest, "Zoom keeps the view")
         self.assertAlmostEqual(brush.callout_zoom(co), 4.0, places=6)
-        o.callout_size_field.setValue(200)
+        pop.callout_size.setValue(200)
         co = o.history.strokes[-1]
         self.assertAlmostEqual(max(co.extra["dest"].width(), co.extra["dest"].height()), 200 / o._view_scale(), delta=0.01)
         self.assertAlmostEqual(brush.callout_zoom(co), 4.0, places=6, msg="Size keeps the zoom")
         self.assertEqual(co.extra["dest"].center(), dest.center())
         steps = len(o.history.undo_stack)
-        o.callout_size_field.setValue(210)
+        pop.callout_size.setValue(210)
         self.assertEqual(len(o.history.undo_stack), steps, "scrubbing is one undo step")
+
+    def test_outline_width_is_its_own_setting(self):
+        o = self.o
+        co = self.make((100, 150), (140, 190))
+        self.assertAlmostEqual(co.size * o._view_scale(), 1.5, places=6)
+        self.assertEqual((co.extra["outline"], co.extra["line"]), (True, "dotted"), "dotted, 1.5 px dots")
+        dest = QRectF(co.extra["dest"])
+        o._on_critique_button()   # the tool again: the critique panel
+        pop = o._critique_popup
+        self.addCleanup(pop.close)
+        steps = len(o.history.undo_stack)
+        pop.callout_outline.setValue(6.0)
+        pop.callout_outline.setValue(6.5)
+        co = o.history.strokes[-1]
+        self.assertAlmostEqual(co.size * o._view_scale(), 6.5, places=6, msg="the callout just made")
+        self.assertEqual(co.extra["dest"], dest, "the outline is not the view's size")
+        self.assertEqual(len(o.history.undo_stack), steps + 1, "a scrub is one undo step")
+        self.assertAlmostEqual(o.outlines["callout"], 6.5, msg="and the next callout's")
+        o.undo()
+        self.assertAlmostEqual(o.history.strokes[-1].size * o._view_scale(), 1.5, places=6)
+        # Each tool keeps its own width: the next spotlight's is its own.
+        o._set_mode("spotlight")
+        self.drag_doc((300, 100), (380, 160))
+        sp = o.history.strokes[-1]
+        self.assertEqual(sp.shape, "spotlight")
+        self.assertAlmostEqual(sp.size * o._view_scale(), 1.5, places=6)
+        pop.sync()
+        pop.spot_outline.setValue(3.0)
+        self.assertAlmostEqual(o.history.strokes[-1].size * o._view_scale(), 3.0, places=6)
 
     def test_placed_in_an_asymmetric_margin(self):
         o = self.o
@@ -359,19 +439,40 @@ class ToolTests(CritiqueCase):
     def test_k_cycles_and_toolbar_group(self):
         o = self.o
         acts = {a.shortcut().toString(): a for a in o.actions()}
+        self.assertIn("Detail callout (K)", o.critique_btn.toolTip(), "callout represents the group at first")
         acts["K"].trigger()
-        self.assertEqual(o.mode, "marker")
+        self.assertEqual(o.mode, "callout")
         acts["K"].trigger()
         self.assertEqual(o.mode, "spotlight")
         acts["K"].trigger()
-        self.assertEqual(o.mode, "callout")
+        self.assertEqual(o.mode, "marker")
+        self.assertIn("Numbered marker (K)", o.critique_btn.toolTip())
         self.assertTrue(o.critique_btn.isChecked())
-        o.critique_btn.click()  # again: the picker
+        o.critique_btn.click()  # again: the panel
         self.addCleanup(lambda: o._critique_popup and o._critique_popup.close())
         self.assertTrue(o._critique_popup.isVisible())
-        o._critique_popup.buttons["marker"].click()
-        self.assertEqual(o.mode, "marker")
+        self.assertFalse(hasattr(o._critique_popup, "buttons"), "the panel has no tool row of its own")
         self.assertEqual(o.cursor().shape(), Qt.CursorShape.CrossCursor)
+
+    def test_one_tooltip_per_control(self):
+        """Toolbar and HUD controls show the overlay's own tip only: Qt's
+        native tip is swallowed, and a press (which opens a picker where
+        the tip would be) cancels it."""
+        from PySide6.QtCore import QEvent, QPoint
+        from PySide6.QtGui import QEnterEvent, QHelpEvent, QMouseEvent
+        o = self.o
+        for widget in (o.critique_btn, o.shape_btn, o.canvas_strip.toggle, o.canvas_strip.guides_btn):
+            with self.subTest(widget=widget.toolTip()[:30]):
+                self.assertTrue(o.eventFilter(widget, QHelpEvent(QEvent.Type.ToolTip, QPoint(4, 4),
+                                                                 widget.mapToGlobal(QPoint(4, 4)))),
+                                "no native tooltip as well")
+        b = o.critique_btn
+        o.eventFilter(b, QEnterEvent(QPointF(4, 4), QPointF(4, 4), QPointF(b.mapToGlobal(QPoint(4, 4)))))
+        self.assertTrue(o._hover_tip_timer.isActive())
+        o.eventFilter(b, QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(4, 4), QPointF(4, 4),
+                                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                                     Qt.KeyboardModifier.NoModifier))
+        self.assertFalse(o._hover_tip_timer.isActive() or o.hover_tip.isVisible(), "a press cancels the tip")
 
     def test_spotlight_and_callout_need_a_capture(self):
         o = self.o

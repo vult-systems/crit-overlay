@@ -25,7 +25,7 @@ class TextCase(CaptureCase):
     def type(self, text):
         for ch in text:
             if ch == "\n":
-                self.press_key(Qt.Key.Key_Return)
+                self.press_key(Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)   # a line break
             else:
                 self.o.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, 0, Qt.KeyboardModifier.NoModifier, ch))
 
@@ -52,6 +52,34 @@ class TextTests(TextCase):
             real = sorted(QFontDatabase.weight(family, st) for st in QFontDatabase.styles(family))
             self.assertEqual(tuple(real), text_fonts.WEIGHTS[family], family)
         self.assertEqual(text_fonts.DEFAULT_FAMILY, "IBM Plex Sans")
+
+    def test_enter_accepts_shift_enter_breaks_escape_cancels(self):
+        o = self.o
+        self.mouse("press", 300, 300)
+        self.mouse("release", 300, 300)
+        self.type("one\ntwo")
+        self.assertEqual(o._text_edit.text, "one\ntwo", "Shift+Enter breaks the line")
+        self.press_key(Qt.Key.Key_Return)
+        self.assertIsNone(o._text_edit, "Enter accepts")
+        self.assertEqual(o.history.strokes[-1].text, "one\ntwo")
+        # The Text tool on existing text edits it; Esc cancels the edit.
+        t = o.history.strokes[-1]
+        r = brush.text_rect(t)
+        v = o._to_view(r.center())
+        self.mouse("press", v.x(), v.y())
+        self.mouse("release", v.x(), v.y())
+        self.assertIsNotNone(o._text_edit)
+        self.assertEqual(len(o.history), 1, "no second text on top")
+        self.type("!")
+        self.press_key(Qt.Key.Key_Escape)
+        self.assertIsNone(o._text_edit)
+        self.assertEqual(o.history.strokes[-1].text, "one\ntwo", "Esc cancels the edit")
+        # Canvas shortcuts type while editing.
+        self.mouse("press", v.x(), v.y())
+        self.mouse("release", v.x(), v.y())
+        self.assertTrue(self.shortcut_override(Qt.Key.Key_B, "b"))
+        self.assertTrue(self.shortcut_override(Qt.Key.Key_Delete))
+        self.press_key(Qt.Key.Key_Escape)
 
     def test_type_multiline_and_commit_with_ctrl_enter(self):
         o = self.o
@@ -128,12 +156,15 @@ class TextTests(TextCase):
         self.mouse("press", 300, 300)
         self.type("x")
         o._set_text_weight(600)
-        o.font_combo.setCurrentText("Kalam")
+        o._show_text_popup(o.font_chip)
+        pop = o._text_popup
+        self.addCleanup(pop.close)
+        pop.rows["Kalam"].click()
         self.assertEqual(o.text_weight, 700, "SemiBold becomes Kalam's nearest real weight")
-        self.assertEqual([o.weight_combo.itemText(i) for i in range(o.weight_combo.count())], ["Regular", "Bold"])
-        o.font_combo.setCurrentText("Permanent Marker")
-        self.assertFalse(o.weight_combo.isEnabled(), "one weight: nothing to pick")
-        o.font_combo.setCurrentText("Kalam")
+        self.assertEqual([b.text() for b in pop.style_btns.values()], ["Regular", "Bold"])
+        o._set_text_family("Permanent Marker")      # bundled, under More fonts
+        self.assertFalse(any(b.isEnabled() for b in pop.style_btns.values()), "one weight: nothing to pick")
+        pop.rows["Kalam"].click()
         o._set_text_align("center")
         o._set_text_size(50)
         te = o._text_edit
@@ -205,6 +236,88 @@ class TextTests(TextCase):
         reds = [shot.pixelColor(int(m + x * d), row) for x in range(int(rect.left()), int(rect.right()))]
         self.assertTrue(any(p.red() > 200 and p.green() < 80 for p in reds), "text in the export")
         self.assertEqual(shot.pixelColor(m + 10, m + 10).getRgb()[:3], GRAB_COLOR.getRgb()[:3])
+
+
+class TypographyTests(TextCase):
+    def panel(self):
+        o = self.o
+        o._on_text_button()          # the Text tool again: the panel
+        pop = o._text_popup
+        self.addCleanup(pop.close)
+        self.assertTrue(pop.isVisible())
+        return pop
+
+    def test_curated_families_and_the_rest_under_more_fonts(self):
+        pop = self.panel()
+        self.assertEqual(list(pop.rows), ["IBM Plex Sans", "IBM Plex Sans Condensed", "IBM Plex Mono",
+                                          "IBM Plex Serif", "Kalam"])
+        self.assertTrue(pop.rows["IBM Plex Sans"].isChecked(), "the default")
+        pop.more.header.click()
+        listed = [pop.more_list.item(i).text() for i in range(pop.more_list.count())]
+        for retired in ("Barlow Condensed", "Architects Daughter", "Permanent Marker"):
+            self.assertIn(retired, listed, "still bundled, under More fonts")
+        self.assertEqual(len(listed), 3 + len(text_fonts.system_families()), "and the installed system fonts")
+        pop.filter.setText("barlow")
+        self.assertEqual([pop.more_list.item(i).text() for i in range(pop.more_list.count())], ["Barlow Condensed"])
+
+    def test_panel_controls_are_the_real_settings(self):
+        o = self.o
+        pop = self.panel()
+        pop.rows["IBM Plex Serif"].click()
+        self.assertEqual(o.text_family, "IBM Plex Serif")
+        self.assertIn("Plex Serif", o.font_chip.text(), "the row's chip follows")
+        self.assertEqual([b.text() for b in pop.style_btns.values()], ["Regular", "Medium", "Semi", "Bold"],
+                         "short style names that never truncate")
+        pop.style_btns[600].click()
+        self.assertEqual(o.text_weight, 600)
+        pop.size_field.setValue(48)
+        self.assertEqual((o.text_size, o.text_size_label.value()), (48, 48))
+        pop.opacity_field.setValue(70)
+        self.assertAlmostEqual(o.opacity, 0.7)
+        pop.align_btns["center"].click()
+        self.assertEqual(o.text_align, "center")
+        self.assertTrue(o.align_btns["center"].isChecked(), "the row's alignment follows")
+        self.assertFalse(pop.rotation.isVisible(), "rotation is for a selected text")
+        o._set_text_size(30)
+        self.assertEqual(pop.size_field.value(), 30, "the panel follows the row")
+        pop.specimen.grab()
+
+    def test_a_system_font_with_its_own_weights(self):
+        o = self.o
+        system = text_fonts.system_families()
+        if not system:
+            self.skipTest("no system fonts on this platform")
+        family = system[0]
+        o._set_text_family(family)
+        self.assertEqual(o.text_family, family)
+        self.assertIn(o.text_weight, text_fonts.weights(family))
+        self.assertEqual(text_fonts.family(family), family, "a saved system font stays")
+
+    def test_selected_text_rotates_from_the_panel(self):
+        o = self.o
+        self.mouse("press", 300, 300)
+        self.mouse("release", 300, 300)
+        self.type("Rotate")
+        self.press_key(Qt.Key.Key_Return)
+        t = o.history.strokes[-1]
+        o._set_mode("select")
+        o._set_selection(t)
+        o._show_text_popup(o.font_chip)
+        pop = o._text_popup
+        self.addCleanup(pop.close)
+        self.assertTrue(pop.rotation.isVisible())
+        pop.rotation.setValue(30)
+        self.assertEqual(round(o.selection.rotation), 30)
+        self.assertEqual(o.angle_field.value(), 30, "the row's rotation track follows")
+
+    def test_retired_families_keep_existing_text_and_saved_choices(self):
+        o = self.o
+        for family in ("Barlow Condensed", "Architects Daughter", "Permanent Marker"):
+            self.assertEqual(text_fonts.family(family), family)
+        cfg = AppConfig(o._config.path)
+        cfg.save(color="#ffffff", size=3, opacity=1, smoothing=0, backdrop_opacity=0.5,
+                 text_family="Architects Daughter")
+        self.assertEqual(AppConfig(o._config.path).load()["text_family"], "Architects Daughter")
 
 
 if __name__ == "__main__":

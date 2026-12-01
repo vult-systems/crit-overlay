@@ -18,7 +18,7 @@ Download the latest zip from [Releases](https://github.com/vult-systems/crit-ove
 
 **Capture.** A captured area becomes a still image centered on the monitor. Zoom and pan around it, add a margin for written notes (any color, each side sized on its own) and a backdrop for busy pages. Exports keep the image's own resolution.
 
-**Draw and annotate.** Pressure- and tilt-sensitive brushes from the libmypaint engine (Studio Pen, Pencil, Ink, Marker, Soft Brush, hard and soft erasers), rectangles, ellipses, lines, arrows and text in six fonts. The Select tool moves, resizes, rotates and restyles anything that isn't a freehand stroke. Full undo and redo.
+**Draw and annotate.** Pressure- and tilt-sensitive brushes from the libmypaint engine (Studio Pen, Pencil, Ink, Marker, Soft Brush, hard and soft erasers), rectangles, ellipses, lines, arrows and text in a curated set of IBM Plex faces and a handwritten one, plus any installed font. The Select tool moves, resizes, rotates and restyles annotations, moves drawings, and edits several at once. The eraser removes annotations whole and erases drawings partly. Full undo and redo.
 
 **Critique.** Numbered markers, spotlights that dim the rest of the image, and magnified detail callouts. Composition guides (grid, thirds, golden ratio and spiral, center lines, diagonals) and non-destructive image analysis (grayscale, value groups, saturation, squint, exposure, contrast, mirror) stay on screen unless you include them in the export.
 
@@ -56,4 +56,4 @@ Every shortcut, the toolbar and Canvas HUD, monitors, capture and margin details
 
 MIT. See [LICENSE](LICENSE).
 
-Built with [Qt for Python](https://doc.qt.io/qtforpython/) (PySide6, LGPLv3) and packaged with [PyInstaller](https://pyinstaller.org/). Bundles [libmypaint](https://github.com/mypaint/libmypaint) (ISC), [json-c](https://github.com/json-c/json-c) (MIT), [mypaint-brushes](https://github.com/mypaint/mypaint-brushes) (CC0), [Lucide](https://lucide.dev) icons (ISC), the IBM Plex Sans, IBM Plex Mono, Barlow Condensed, Kalam and Architects Daughter fonts (SIL Open Font License 1.1) and Permanent Marker (Apache 2.0). Each license ships alongside it.
+Built with [Qt for Python](https://doc.qt.io/qtforpython/) (PySide6, LGPLv3) and packaged with [PyInstaller](https://pyinstaller.org/). Bundles [libmypaint](https://github.com/mypaint/libmypaint) (ISC), [json-c](https://github.com/json-c/json-c) (MIT), [mypaint-brushes](https://github.com/mypaint/mypaint-brushes) (CC0), [Phosphor](https://phosphoricons.com) icons (MIT), the Inter, IBM Plex Sans, IBM Plex Sans Condensed, IBM Plex Mono, IBM Plex Serif, Barlow Condensed, Kalam and Architects Daughter fonts (SIL Open Font License 1.1) and Permanent Marker (Apache 2.0). Each license ships alongside it.

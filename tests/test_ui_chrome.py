@@ -43,7 +43,8 @@ class ChromeTests(CaptureCase):
         cases = {
             "brush": {"preset", "size", "opacity", "color"},
             "eraser": {"eraser_style", "size", "opacity"},
-            "rect": {"shape_type", "size", "opacity", "color"},
+            "rect": {"shape_type", "line_style", "outline", "opacity", "color", "fill"},
+            "line": {"shape_type", "line_style", "outline", "opacity", "color"},
             "text": {"text", "text_size", "opacity", "color"},
             "select": {"hint"},
         }
@@ -52,7 +53,8 @@ class ChromeTests(CaptureCase):
             with self.subTest(mode=mode):
                 self.assertEqual(self.shown_sections(), sections)
         o._set_mode("rect")
-        self.assertEqual(o.size_value_label.caption, "Width")
+        self.assertEqual(o.outline_field.caption, "Width")
+        self.assertEqual(o.outline_field.value(), 1.5, "1.5 px by default, apart from the brush size")
         self.assertTrue(o.shape_type_btns["rect"].isChecked())
 
     def test_selection_shows_its_own_properties(self):
@@ -68,10 +70,10 @@ class ChromeTests(CaptureCase):
         self.mouse("press", 300, 200)
         self.mouse("release", 300, 200)
         self.assertIsNotNone(o.selection)
-        self.assertEqual(self.shown_sections(), {"size", "rotation", "opacity", "color"})
-        self.assertEqual(o.size_value_label.value(), 10, "the shape's width, not the brush size")
+        self.assertEqual(self.shown_sections(), {"line_style", "outline", "rotation", "opacity", "color", "fill"})
+        self.assertEqual(o.outline_field.value(), 10, "the shape's width, not the brush size")
         self.assertEqual(o.opacity_value_label.value(), 60)
-        o.size_value_label.setValue(16)
+        o.outline_field.setValue(16)
         self.assertAlmostEqual(o.selection.size, 16, places=2)
 
     def drag(self, a, b, steps=4):
@@ -135,7 +137,7 @@ class ChromeTests(CaptureCase):
         for w in (o.pass_btn, o.hide_ui_btn, o.region_btn,
                   o.exit_btn, o.folder_btn, o.prefs_btn):
             self.assertIs(w.window(), m)
-        for w in (o.smoothing_slider, o.autostart_btn, *o.pressure_buttons.values()):
+        for w in (o.autostart_btn, *o.appearance_buttons.values(), o.diag_btn, o.factory_reset_btn):
             self.assertIs(w.window(), o.prefs_popup, "preferences live in their own popup")
         self.assertTrue(o.autostart_btn.isHidden(), "until app.py wires autostart")
         got = []
@@ -144,8 +146,6 @@ class ChromeTests(CaptureCase):
         self.assertFalse(o.autostart_btn.isHidden())
         o.autostart_btn.click()
         self.assertEqual(got, [True])
-        o.pressure_buttons["firm"].click()
-        self.assertEqual(o.pressure_curve, "firm")
         # The backdrop lives in the Canvas HUD now, even on the full monitor.
         hud = o.canvas_strip
         self.assertFalse(hud.backdrop_row.isHidden())
@@ -167,12 +167,15 @@ class ChromeTests(CaptureCase):
         o.panel.hide()  # as the F9 path does
         self.assertTrue(o.props_bar.isHidden(), "the context bar goes with the toolbar")
 
-    def test_lucide_icons_render(self):
-        for name in icons.LUCIDE:
+    def test_phosphor_icons_render(self):
+        for name in icons.PHOSPHOR:
             with self.subTest(name=name):
                 pm = icons.build_icon(name).pixmap(20, 20)
                 img = pm.toImage()
-                self.assertTrue(any(img.pixelColor(x, y).alpha() > 0 for x in range(20) for y in range(20)))
+                # The whole pixmap: it comes back at the device scale (45 px
+                # on PySide6 6.7 at 150%, 30 px on 6.8).
+                self.assertTrue(any(img.pixelColor(x, y).alpha() > 0
+                                    for x in range(img.width()) for y in range(img.height())))
 
     def test_tab_key_reaches_the_shortcut_not_text_editing(self):
         o = self.o

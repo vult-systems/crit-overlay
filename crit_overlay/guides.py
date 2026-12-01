@@ -13,25 +13,33 @@ import math
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QPainterPath, QPen, QTransform
 
+from . import palettes, strokes
+
 PHI = (1 + math.sqrt(5)) / 2
 KINDS = ("grid", "thirds", "golden", "spiral", "center", "diagonals")
 LABELS = {"grid": "Grid", "thirds": "Rule of thirds", "golden": "Golden ratio", "spiral": "Golden spiral",
           "center": "Center lines", "diagonals": "Diagonals"}
 
 
+# Amber 400, the drawing default too: one warm critique color.
+DEFAULT_COLOR = palettes.get("amber", 400).lower()
+
+
 class GuideSettings:
     __slots__ = ("kinds", "visible", "color", "opacity", "thickness", "divisions", "spiral_turn",
-                 "include_in_export")
+                 "include_in_export", "style", "spacing")
 
     def __init__(self):
-        self.kinds = set()          # which guides are on
+        self.kinds = set()          # the guide that is on (one at most), or empty
         self.visible = True         # G hides and shows them all
-        self.color = "#4dd0e1"
+        self.color = DEFAULT_COLOR
         self.opacity = 0.8
-        self.thickness = 1.0        # screen px (image px in an export)
+        self.thickness = strokes.DEFAULT_WIDTH   # screen px (image px in an export); a dot's diameter
         self.divisions = 4          # grid cells per side
         self.spiral_turn = 0        # 0-3: which corner the spiral winds into
-        self.include_in_export = False
+        self.include_in_export = True  # applies only while a guide is shown
+        self.style = "dotted"       # strokes.STYLES: dotted by default, solid on request
+        self.spacing = strokes.DEFAULT_SPACING   # dotted: dot spacing in dot diameters
 
     def shown(self):
         return self.visible and bool(self.kinds)
@@ -41,7 +49,7 @@ class GuideSettings:
         c.setAlphaF(max(0.05, min(1.0, self.opacity)))
         pen = QPen(c, width)
         pen.setCosmetic(cosmetic)
-        return pen
+        return strokes.apply(pen, self.style if self.style in ("solid", "dotted") else "solid", self.spacing)
 
 
 def _lines(path, rect, fractions, vertical=True, horizontal=True):
