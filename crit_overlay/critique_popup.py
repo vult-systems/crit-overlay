@@ -1,9 +1,11 @@
 """A one-row popup for picking the critique tool (detail callout,
 spotlight, numbered marker: models.CRITIQUE's order), opened from the
-toolbar's critique button. Same pattern as ShapePopup."""
+toolbar's critique button. Same pattern as ShapePopup, with a diagram of
+what the current tool will do, drawn from its settings."""
 
 from . import theme
 from .shape_popup import tool_row
+from .instrument import CritiqueDiagram
 from .ui_widgets import PanelFrame, place_popup
 
 CRITIQUE_NAMES = {"callout": "Detail callout", "spotlight": "Spotlight", "marker": "Numbered marker"}
@@ -20,6 +22,10 @@ class CritiquePopup(PanelFrame):
         self._overlay = overlay
         theme.style(self, theme.toolbar_style)
         self.buttons = tool_row(self, "Critique", "critique", CRITIQUE_LABELS, lambda label: f"{label} (K cycles)")
+        # What the current tool will do, from its settings (instrument.CritiqueDiagram).
+        self.diagram = CritiqueDiagram(self, overlay)
+        self.layout().addSpacing(4)
+        self.layout().addWidget(self.diagram)
 
     def _pick(self, tool):
         self._overlay._set_mode(tool)
@@ -28,5 +34,6 @@ class CritiquePopup(PanelFrame):
     def show_below(self, widget):
         for tool, btn in self.buttons.items():
             btn.setChecked(tool == self._overlay.mode)
+        self.diagram.update()
         self.adjustSize()
         place_popup(self, widget)

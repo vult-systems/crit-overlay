@@ -1,7 +1,8 @@
 """The Canvas HUD's image analysis panel.
 
-One view mode at a time (radio dots): original, grayscale, value groups,
-with the group count right under Value groups and only there.
+One view mode at a time, picked from thumbnails of the capture in each
+mode (original, grayscale, value groups), with the group count under them
+while Value groups is on.
 Adjustments (squint, exposure, contrast) apply in every mode and have their
 own section and reset. Mirroring flips the whole view; its check boxes say
 whether it is on. Hold to see the original, Include in export, and Reset
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from . import analysis
 from . import theme
 from . import icons
+from .instrument import ModeThumb
 from .ui_widgets import MenuRow, PanelHeader, ScrubField, place_popup, popup_frame
 
 PANEL_WIDTH = 250
@@ -71,14 +73,20 @@ class AnalysisPanel:
         self.steps = _int_field("Groups", 2, 10, lambda val: f"{int(val)}", 1, "How many value bands", pop,
                                 width=SUB_WIDTH)
         self.steps.valueChanged.connect(lambda val: o.set_analysis(steps=int(val)))
+        # Each mode as a thumbnail of the capture in that mode, made by the
+        # real analysis code (instrument.ModeThumb).
+        thumbs = QHBoxLayout()
+        thumbs.setSpacing(6)
         for mode in analysis.MODES:
-            row = MenuRow(pop, None, analysis.MODE_LABELS[mode], "Shift+G" if mode == "grayscale" else "")
-            row.clicked.connect(lambda checked=False, m=mode: o.set_analysis(mode=m))
-            v.addWidget(row)
-            self.mode_rows[mode] = row
-            if mode == "values":
-                self.steps_sub = _row(pop, v, self.steps, indent=26)
+            thumb = ModeThumb(pop, o, mode, analysis.MODE_LABELS[mode], lambda m=mode: o.set_analysis(mode=m))
+            thumbs.addWidget(thumb)
+            self.mode_rows[mode] = thumb
+        thumbs.addStretch(1)
+        v.addLayout(thumbs)
+        self.mode_rows["original"].setToolTip("The capture as it is")
+        self.mode_rows["grayscale"].setToolTip("Grayscale (Shift+G): values without hue")
         self.mode_rows["values"].setToolTip("Flat value bands, for a notan or value study")
+        self.steps_sub = _row(pop, v, self.steps, indent=4)
 
         _heading(pop, v, "ADJUSTMENTS · ALL MODES")
         self.blur = _int_field("Squint", 0, 60, lambda val: f"{int(val)}px", 2, "Blur, as if squinting", pop)
@@ -122,7 +130,8 @@ class AnalysisPanel:
     def sync(self):
         a = self._overlay.analysis
         for mode, row in self.mode_rows.items():
-            row.set_indicator("radio", mode == a.mode)
+            row.setChecked(mode == a.mode)
+            row.update()   # the value groups thumbnail follows the group count
         self.steps_sub.setVisible(a.mode == "values")
         for f, value in ((self.steps, a.steps), (self.blur, a.blur), (self.exposure, round(a.exposure * 100)),
                          (self.contrast, a.contrast)):

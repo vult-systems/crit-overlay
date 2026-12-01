@@ -37,6 +37,7 @@ from . import theme
 from .color_popup import swatch_icon
 from .analysis_panel import AnalysisPanel
 from .guides_panel import GuidesPanel
+from .instrument import MarginDiagram
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, MenuRow, PanelHeader, percent_field, place_popup,
                          popup_frame, px_field, vsep)
 
@@ -211,16 +212,24 @@ class CanvasStrip(ChromeFrame):
 
     # -- the margin caret's panel: exact widths, link and Reset ---------------------
 
+    # Margin presets (linked widths, document px). Off turns the margin off
+    # and keeps its widths; Custom keeps whatever widths are set, each side
+    # on its own.
+    PRESETS = (("off", "Off", None), ("s", "S", 60), ("m", "M", 120), ("l", "L", 200), ("custom", "Custom", None))
+
     def _build_dims_panel(self):
         o = self._overlay
         pop = self.dims_popup = popup_frame()
         theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
         v = QVBoxLayout(pop)
-        v.setContentsMargins(8, 8, 8, 8)
-        v.setSpacing(4)
+        v.setContentsMargins(14, 12, 14, 14)
+        v.setSpacing(8)
         v.addWidget(PanelHeader(pop, "Margin", "margin", icons.build_icon("margin_band", size=16)))
+        # The margin as a diagram you drag (instrument.MarginDiagram).
+        self.diagram = MarginDiagram(pop, o)
+        v.addWidget(self.diagram)
         head = QHBoxLayout()
-        head.setContentsMargins(0, 2, 0, 0)
+        head.setContentsMargins(0, 0, 0, 0)
         cap = QLabel("WIDTH", pop)
         cap.setObjectName("MenuHeading")
         head.addWidget(cap)
@@ -230,11 +239,13 @@ class CanvasStrip(ChromeFrame):
         self.link_btn.setCheckable(True)
         self.link_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.link_btn.setIconSize(QSize(16, 16))
+        self.link_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.link_btn.toggled.connect(o.set_margin_linked)
         head.addWidget(self.link_btn)
         v.addLayout(head)
+        # Exact widths: drag, scroll, or click to type.
         self.size_field = px_field("All sides", C.MARGIN_MIN_SIZE, C.MARGIN_MAX_SIZE,
-                                   "Margin width, all sides: drag, scroll or click", pop, width=184)
+                                   "Margin width, all sides: drag, scroll or click to type", pop, width=232)
         self.size_field.valueChanged.connect(o.set_margin_size)
         v.addWidget(self.size_field)
         self.sides_box = QWidget(pop)
@@ -247,17 +258,81 @@ class CanvasStrip(ChromeFrame):
             row.setSpacing(4)
             for side in pair:
                 f = px_field(_SIDE_CAPTION[side], C.MARGIN_SIDE_MIN, C.MARGIN_MAX_SIZE,
-                             f"{_SIDE_CAPTION[side]} margin: drag, scroll or click", self.sides_box, width=90)
+                             f"{_SIDE_CAPTION[side]} margin: drag, scroll or click to type", self.sides_box, width=114)
                 f.valueChanged.connect(lambda value, s=side: o.set_margin_side(s, value))
                 row.addWidget(f)
                 self.side_fields[side] = f
             grid.addLayout(row)
         v.addWidget(self.sides_box)
+        presets = QHBoxLayout()
+        presets.setSpacing(3)
+        self.preset_btns = {}
+        for key, label, width in self.PRESETS:
+            b = QToolButton(pop)
+            b.setObjectName("Seg")
+            b.setText(label)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip({"off": "No margin (its widths are kept)", "custom": "Your own widths, each side on its own"}
+                         .get(key, f"{label}: {width}px on every side"))
+            b.clicked.connect(lambda checked=False, k=key: self._pick_preset(k))
+            # Content-aware: each button at least as wide as its text needs,
+            # so Custom keeps its padding; the short ones share the rest.
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(label) + 24)
+            presets.addWidget(b, 0 if key == "custom" else 1)
+            self.preset_btns[key] = b
+        v.addLayout(presets)
+        v.addWidget(HatchRule(pop, 6))
+        color_row = QHBoxLayout()
+        color_row.setSpacing(8)
+        cap = QLabel("COLOR", pop)
+        cap.setObjectName("SliderCaption")
+        color_row.addWidget(cap)
+        self.dims_color_btn = ChipButton(pop, "", None, 16, object_name="HudChip")
+        self.dims_color_btn.setFixedWidth(52)
+        self.dims_color_btn.setToolTip("Margin color: any color, HEX, recent, favorites")
+        self.dims_color_btn.clicked.connect(lambda: o._show_margin_color_popup(self.dims_color_btn))
+        color_row.addWidget(self.dims_color_btn)
+        self.dims_color_value = QLabel("", pop)
+        self.dims_color_value.setObjectName("SliderValue")
+        color_row.addWidget(self.dims_color_value, 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        v.addLayout(color_row)
+        self.dims_opacity = percent_field("Opacity", 10, 100, "Margin opacity on screen (saved solid)", pop,
+                                          track=True, width=232)
+        self.dims_opacity.flat = True
+        self.dims_opacity.valueChanged.connect(lambda val: o.set_margin_opacity(val / 100.0))
+        v.addWidget(self.dims_opacity)
         self.reset_btn = MenuRow(pop, None, "Reset margin")
         self.reset_btn.setToolTip(f"Linked {C.DEFAULT_MARGIN_SIZE}px, the default color (Paper 50), opaque. "
                                   "On/off stays as it is")
         self.reset_btn.clicked.connect(lambda: (o.reset_margin(), self.sync_dims()))
         v.addWidget(self.reset_btn)
+        pop.setFixedWidth(268)
+
+    def _preset_now(self):
+        o = self._overlay
+        if not o.margin_enabled:
+            return "off"
+        if o.margin_linked:
+            for key, _label, width in self.PRESETS:
+                if width == o.margin_width:
+                    return key
+        return "custom"
+
+    def _pick_preset(self, key):
+        o = self._overlay
+        width = dict((k, w) for k, _l, w in self.PRESETS)[key]
+        if key == "off":
+            o.set_margin_enabled(False)
+        elif key == "custom":
+            if o.margin_linked:
+                o.set_margin_linked(False)
+            o.set_margin_enabled(True)
+        else:
+            if not o.margin_linked:
+                o.set_margin_linked(True)
+            o.set_margin_size(width)
+        self.sync_dims()
 
     def _show_dims(self):
         self.sync_dims()
@@ -270,6 +345,17 @@ class CanvasStrip(ChromeFrame):
             f.blockSignals(True)
         self.size_field.setVisible(o.margin_linked)
         self.sides_box.setVisible(not o.margin_linked)
+        self.link_btn.blockSignals(True)
+        self.link_btn.setChecked(o.margin_linked)
+        self.link_btn.setText(" Linked" if o.margin_linked else " Each side")
+        self.link_btn.blockSignals(False)
+        now = self._preset_now()
+        for key, b in self.preset_btns.items():
+            b.setChecked(key == now)
+        self.dims_color_btn.setIcon(swatch_icon(o.margin_color, 16))
+        self.dims_color_value.setText(o.margin_color.upper())
+        self.dims_opacity.setValue(int(round(o.margin_opacity * 100)), emit=False)
+        self.diagram.update()
         self.size_field.setValue(max(o.margins), emit=False)
         for side, value in zip(C.MARGIN_SIDES, o.margins):
             self.side_fields[side].setValue(value, emit=False)
@@ -323,6 +409,19 @@ class CanvasStrip(ChromeFrame):
         self._overlay._set_hud_hover(False)
         super().leaveEvent(event)
 
+    def sync_meta(self):
+        """Technical capture information, in mono, beside the HUD's ID: the
+        image's real pixel size and the current zoom. Cheap; called on zoom."""
+        o = self._overlay
+        if o.capture is not None:
+            size = o.capture.image.size()
+            self.meta.setText(f"{size.width()} × {size.height()} PX   {round(o.capture.scale * 100)}%   "
+                              f"{theme.panel_id('hud')}")
+            self.meta.setToolTip("Capture: image size in pixels and the current zoom")
+        else:
+            self.meta.setText(theme.panel_id("hud"))
+            self.meta.setToolTip("")
+
     def sync(self):
         """Show the overlay's current canvas settings (they also change by
         handle, hotkey, Reset and loaded settings)."""
@@ -357,6 +456,7 @@ class CanvasStrip(ChromeFrame):
         for w in widgets:
             w.blockSignals(False)
         has_capture = o.capture is not None
+        self.sync_meta()
         self.view_row.setVisible(has_capture)
         self.sep2.setVisible(has_capture)
         a = o.analysis

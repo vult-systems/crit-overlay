@@ -3490,6 +3490,8 @@ class Overlay(QWidget):
                 scale, offset = r_scale, r_offset
         self.capture.scale = scale
         self.capture.offset = offset
+        if getattr(self, "canvas_strip", None) is not None:
+            self.canvas_strip.sync_meta()
         if getattr(self, "canvas_strip", None) is not None and not self.canvas_strip.isHidden():
             self._place_canvas_strip()
         self.update()
@@ -3805,6 +3807,7 @@ class Overlay(QWidget):
             return
         cap.scale = scale
         cap.offset = offset
+        self.canvas_strip.sync_meta()
         self._toast(f"{self.zoom_percent():.0f}%", 700)
         if not self.canvas_strip.isHidden():
             self._place_canvas_strip()

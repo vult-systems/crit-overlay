@@ -6,7 +6,7 @@ import unittest
 
 from tests import qt_env  # noqa: F401  must come before other PySide6 imports
 
-from PySide6.QtCore import QEvent, QPointF, QSize, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPointF, QRect, QSize, Qt  # noqa: E402
 from PySide6.QtGui import QIcon, QMouseEvent  # noqa: E402
 
 from crit_overlay import constants as C  # noqa: E402
@@ -82,6 +82,69 @@ class InstrumentTests(CaptureCase):
         on_colors = {on.pixelColor(x, y).name() for x in range(22) for y in range(22) if on.pixelColor(x, y).alpha()}
         self.assertEqual(on_colors, {theme.P.active_ink.lower()})
         self.assertIsNotNone(glyphs.rows("clear"), "toolbar names map to the family")
+
+    def test_margin_presets_and_diagram_drag(self):
+        o = self.o
+        self.capture(QRect(300, 300, 600, 400))
+        hud = o.canvas_strip
+        hud._show_dims()
+        self.addCleanup(hud.dims_popup.close)
+        hud.preset_btns["s"].click()
+        self.assertEqual((o.margin_enabled, o.margin_linked, o.margin_width), (True, True, 60))
+        self.assertTrue(hud.preset_btns["s"].isChecked())
+        hud.preset_btns["custom"].click()
+        self.assertEqual((o.margin_enabled, o.margin_linked), (True, False))
+        self.assertEqual(o.margin_width, 60, "the linked width is kept")
+        hud.preset_btns["off"].click()
+        self.assertFalse(o.margin_enabled)
+        self.assertTrue(hud.preset_btns["off"].isChecked())
+        d = hud.diagram
+        d.resize(240, d.height())
+        img = d._img()
+        bh, _bv = d._bmax()
+        d.drag_to("left", QPointF(img.left() - bh * 0.5, img.center().y()))
+        self.assertAlmostEqual(o.margins[3], round(C.MARGIN_MAX_SIZE * 0.25), delta=2,
+                               msg="the band's square-root scale: half the room is a quarter of the range")
+        o.set_margin_linked(True)
+        d.drag_to("top", QPointF(img.center().x(), img.top() - bh * 0.1))
+        self.assertEqual(len(set(o.margins)), 1, "linked: every side moves together")
+
+    def test_view_mode_thumbnails_show_the_real_effect(self):
+        o = self.o
+        self.capture(QRect(300, 300, 600, 400))
+        o.canvas_strip.analysis_panel.show_at(o.canvas_strip.analysis_btn)
+        panel = o.canvas_strip.analysis_panel
+        self.addCleanup(panel.popup.close)
+        gray = panel.mode_rows["grayscale"]._image(40, 24)
+        px = [gray.pixelColor(x, y) for x in range(0, 40, 5) for y in range(0, 24, 5)]
+        self.assertTrue(all(abs(c.red() - c.green()) <= 1 and abs(c.green() - c.blue()) <= 1 for c in px),
+                        "grayscale is grayscale (not a halftone, not tinted)")
+        panel.mode_rows["values"].click()
+        self.assertEqual(o.analysis.mode, "values")
+        self.assertTrue(panel.mode_rows["values"].isChecked())
+
+    def test_critique_diagram_follows_the_numbering(self):
+        from crit_overlay.instrument import CritiqueDiagram
+        o = self.o
+        self.capture(QRect(300, 300, 600, 400))
+        d = CritiqueDiagram(None, o, "marker")
+        d.resize(240, 104)
+        o._set_mode("marker")
+        o._set_marker_next(4)
+        img = d.grab().toImage()
+        self.assertFalse(img.isNull())
+        o._begin_critique(QPointF(50, 50))
+        self.assertEqual(o.marker_next, 5)
+        o.undo()
+        self.assertEqual(o.marker_next, 4, "the diagram reads the live numbering, undo included")
+
+    def test_hud_shows_real_capture_metadata(self):
+        o = self.o
+        self.capture(QRect(300, 300, 600, 400))
+        size = o.capture.image.size()
+        self.assertIn(f"{size.width()} × {size.height()} PX", o.canvas_strip.meta.text())
+        o.zoom_at(QPointF(500, 500), 2.0)
+        self.assertIn(f"{round(o.capture.scale * 100)}%", o.canvas_strip.meta.text(), "follows the zoom")
 
     def test_dot_slider_keeps_continuous_values(self):
         s = DotSlider()

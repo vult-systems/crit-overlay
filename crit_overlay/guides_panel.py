@@ -1,19 +1,21 @@
 """The Canvas HUD's composition guides panel.
 
-One guide at a time (radio dots): picking another replaces it, picking
-the one that is on turns it off. Its own setting sits right under it and
+One guide at a time, picked from thumbnails of the real guide geometry
+under a larger preview of it over the capture: picking another replaces
+it, picking the one that is on turns it off. Its own setting sits right under it and
 only while it is on (grid size under Grid, the turn under Golden spiral).
 Color, width and opacity are a section below. Show guides (G) hides the
 guide without forgetting which one it is. Include in export is on by
 default and applies only while a guide is shown."""
 
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import theme
 from . import guides
 from . import icons
 from .analysis_panel import CAPTION_WIDTH, PANEL_WIDTH, SUB_WIDTH, TRACK_WIDTH, VALUE_WIDTH, _int_field
 from .color_popup import swatch_icon
+from .instrument import GuidePreview, GuideThumb
 from .ui_widgets import MenuRow, PanelHeader, percent_field, place_popup, popup_frame
 
 
@@ -28,7 +30,7 @@ def _sub(pop, v, *widgets):
     """A row indented under the option it belongs to."""
     w = QWidget(pop)
     h = QHBoxLayout(w)
-    h.setContentsMargins(26, 0, 0, 2)
+    h.setContentsMargins(4, 2, 0, 2)
     h.setSpacing(4)
     for x in widgets:
         h.addWidget(x)
@@ -46,11 +48,11 @@ class GuidesPanel:
         v.setContentsMargins(8, 8, 8, 8)
         v.setSpacing(1)
         v.addWidget(PanelHeader(pop, "Composition guides", "guides", icons.build_icon("guides", size=16)))
-        v.addSpacing(4)
-        self.visible_row = MenuRow(pop, None, "Show guides", "G")
-        self.visible_row.setToolTip("Hide or show every guide at once, keeping which ones are on")
-        self.visible_row.clicked.connect(lambda: o.set_guides(visible=not o.guides.visible))
-        v.addWidget(self.visible_row)
+        v.addSpacing(6)
+        # The chosen guide over the capture, as it will draw (instrument.GuidePreview).
+        self.preview = GuidePreview(pop, o)
+        v.addWidget(self.preview)
+        v.addSpacing(8)
         self.rows = {}
         self.divisions = _int_field("Cells", 2, 16, lambda val: f"{int(val)} x {int(val)}", 1,
                                     "Grid: cells across and down", pop, width=SUB_WIDTH)
@@ -58,16 +60,26 @@ class GuidesPanel:
         self.turn_row = MenuRow(pop, icons.build_icon("rotate"), "Turn spiral")
         self.turn_row.setToolTip("Wind the golden spiral into the next corner")
         self.turn_row.clicked.connect(lambda: o.set_guides(spiral_turn=(o.guides.spiral_turn + 1) % 4))
-        for kind in guides.KINDS:
-            row = MenuRow(pop, None, guides.LABELS[kind])
-            row.setToolTip(f"{guides.LABELS[kind]} (click again to turn it off)")
-            row.clicked.connect(lambda checked=False, k=kind: o.set_guide(k, k not in o.guides.kinds))
-            v.addWidget(row)
-            self.rows[kind] = row
-            if kind == "grid":
-                self.grid_sub = _sub(pop, v, self.divisions)
-            elif kind == "spiral":
-                self.spiral_sub = _sub(pop, v, self.turn_row)
+        self.turn_row.setMinimumWidth(150)
+        # One guide at a time: thumbnails of the real guide geometry.
+        thumbs = QGridLayout()
+        thumbs.setHorizontalSpacing(6)
+        thumbs.setVerticalSpacing(4)
+        short = {"thirds": "Thirds", "golden": "Golden ratio", "spiral": "Spiral", "center": "Center",
+                 "diagonals": "Diagonals"}
+        for i, kind in enumerate(guides.KINDS):
+            thumb = GuideThumb(pop, kind, short.get(kind, guides.LABELS[kind]),
+                               lambda k=kind: o.set_guide(k, k not in o.guides.kinds))
+            thumbs.addWidget(thumb, i // 3, i % 3)
+            self.rows[kind] = thumb
+        v.addLayout(thumbs)
+        # The chosen guide's own setting, right under the thumbnails.
+        self.grid_sub = _sub(pop, v, self.divisions)
+        self.spiral_sub = _sub(pop, v, self.turn_row)
+        self.visible_row = MenuRow(pop, None, "Show guides", "G")
+        self.visible_row.setToolTip("Hide or show the guide, keeping which one is chosen")
+        self.visible_row.clicked.connect(lambda: o.set_guides(visible=not o.guides.visible))
+        v.addWidget(self.visible_row)
 
         _heading(pop, v, "APPEARANCE")
         self.color_row = MenuRow(pop, None, "Color")
@@ -96,8 +108,9 @@ class GuidesPanel:
         g = self._overlay.guides
         self.visible_row.set_indicator("check", g.visible)
         for kind, row in self.rows.items():
-            row.set_indicator("radio", kind in g.kinds)
+            row.setChecked(kind in g.kinds)
             row.setEnabled(g.visible)
+        self.preview.update()
         self.grid_sub.setVisible("grid" in g.kinds)
         self.spiral_sub.setVisible("spiral" in g.kinds)
         self.divisions.setValue(g.divisions, emit=False)
