@@ -24,33 +24,7 @@ def tone(family, t):
     return F[family].tone(t)
 
 
-def mix(a, b, t):
-    """`t` of the way from color a to color b."""
-    ca, cb = _rgb(a), _rgb(b)
-    return "#%02X%02X%02X" % tuple(round(x + (y - x) * t) for x, y in zip(ca, cb))
-
-
-def _rgb(h):
-    h = h.lstrip("#")
-    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
-
-
-def luminance(h):
-    def lin(c):
-        c /= 255
-        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-    r, g, b = (lin(c) for c in _rgb(h))
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
-def contrast(a, b):
-    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
-    return (la + 0.05) / (lb + 0.05)
-
-
-def on(color, dark, light):
-    """The better-reading of `dark` and `light` on `color`."""
-    return dark if contrast(color, dark) >= contrast(color, light) else light
+mix, luminance, contrast, on = palettes.mix, palettes.luminance, palettes.contrast, palettes.on
 
 
 def _step(t, d):
@@ -63,7 +37,7 @@ def light(name, surface, ink, accent, accent_tone):
     i = lambda t: tone(ink, t)  # noqa: E731
     a = tone(accent, accent_tone)
     return replace(
-        theme.LIGHT, name=name,
+        theme.CLASSIC_LIGHT, name=name,
         surface=s(50), surface_alt=s(100), surface_inset=s(200),
         border=s(200), border_strong=s(300), hatch=s(300),
         ink=i(900), ink_muted=i(700), ink_subtle=i(500), ink_disabled=i(300),
@@ -77,7 +51,7 @@ def dark(name, surface, ink, accent, accent_tone):
     i = lambda t: tone(ink, t)  # noqa: E731
     a = tone(accent, accent_tone)
     return replace(
-        theme.DARK, name=name,
+        theme.CLASSIC_DARK, name=name,
         surface=s(900), surface_alt=mix(s(900), s(800), 0.3), surface_inset=mix(s(900), "#000000", 0.3),
         border=mix(s(900), s(800), 0.6), border_strong=mix(s(800), s(700), 0.5), hatch=mix(s(800), s(700), 0.4),
         ink=i(100), ink_muted=i(400), ink_subtle=i(500), ink_disabled=mix(s(800), s(700), 0.6),
@@ -86,10 +60,13 @@ def dark(name, surface, ink, accent, accent_tone):
         tooltip_bg=mix(s(900), s(800), 0.75), tooltip_ink=i(50))
 
 
-# (key, title, note, palette). The approved themes come first as baselines.
+# (key, title, note, palette). The production themes (Study D since it was
+# approved) and the first redesign's themes come first as baselines.
 STUDIES = (
-    ("light", "Approved light", "Current production theme", theme.LIGHT),
-    ("dark", "Approved dark", "Current production theme", theme.DARK),
+    ("light", "Production light", "D  Graphite / Stone / Sage", theme.LIGHT),
+    ("dark", "Production dark", "D  Graphite / Stone / Sage", theme.DARK),
+    ("classic-light", "Previous light", "First redesign, amber", theme.CLASSIC_LIGHT),
+    ("classic-dark", "Previous dark", "First redesign, amber", theme.CLASSIC_DARK),
     ("a-light", "A  Paper / Graphite / Amber", "Warm neutral, restrained amber",
      light("a-light", "PAPER", "GRAPHITE", "AMBER", 300)),
     ("a-dark", "A  Paper / Graphite / Amber", "Dark interpretation", dark("a-dark", "GRAPHITE", "PAPER", "AMBER", 400)),
@@ -99,9 +76,6 @@ STUDIES = (
     ("c-light", "C  Paper / Slate / Indigo", "Cool, professional",
      light("c-light", "PAPER", "SLATE", "INDIGO", 600)),
     ("c-dark", "C  Paper / Slate / Indigo", "Dark interpretation", dark("c-dark", "SLATE", "SLATE", "INDIGO", 400)),
-    ("d-dark", "D  Graphite / Stone / Sage", "Deep neutral, muted green",
-     dark("d-dark", "GRAPHITE", "STONE", "SAGE", 400)),
-    ("d-light", "D  Graphite / Stone / Sage", "Light interpretation", light("d-light", "STONE", "GRAPHITE", "SAGE", 500)),
     ("e-dark", "E  Slate / Paper / Sky", "Graphite-blue, subtle sky",
      dark("e-dark", "SLATE", "PAPER", "SKY", 400)),
     ("e-light", "E  Slate / Paper / Sky", "Light interpretation", light("e-light", "SLATE", "SLATE", "SKY", 500)),

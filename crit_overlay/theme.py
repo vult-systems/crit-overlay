@@ -3,10 +3,12 @@ the few decorative elements the chrome paints (hatch rules, the panel body
 with its drag tab, the halftone mark).
 
 Every color in the interface is a semantic token from a Palette; widgets
-never hard-code one. The light palette is the approved art direction
-(assets/design): warm off-white surfaces, monochrome ink, muted amber for
-what is active. A dark palette uses the same tokens, so it is a different
-Palette, not a second implementation; metrics and type are shared.
+never hard-code one. The palettes are Study D from the curated colors
+(palettes.py): Stone surfaces, Graphite ink and Sage for what is active,
+in light and dark, over the art direction in assets/design. Both use the
+same tokens, so dark is a different Palette, not a second implementation;
+metrics and type are shared. ("Amber" in comments elsewhere means the
+active color, which the first redesign drew in amber.)
 
 Style sheets and painters read the current palette (`P`), chosen from the
 Appearance preference (use_appearance). Painters read it when they paint
@@ -16,6 +18,8 @@ with `bind`/`style`, so `refresh_widgets` switches the running interface.
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+
+from . import palettes as _pal
 
 # Stdlib only at import time: constants.py (and so the stdlib-only
 # launcher) reads the style sheets from here. Painters import Qt lazily.
@@ -41,10 +45,10 @@ class Palette:
     ink_muted: str        # secondary text: descriptor, values
     ink_subtle: str       # captions, chevrons
     ink_disabled: str
-    active: str           # amber: the current tool, features that are on
+    active: str           # the current tool, features that are on (Sage)
     active_hover: str
-    active_ink: str       # icons and text on amber
-    accent: str           # brand red (default annotation color)
+    active_ink: str       # icons and text on the active color
+    accent: str           # red for alerts (the pass-through badge edge)
     track: str            # slider rail
     focus: str            # keyboard focus ring
     shadow: str           # panel shadow (alpha carries the strength)
@@ -70,8 +74,10 @@ def rgba(hex_color, alpha):
     return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
 
 
-LIGHT = Palette(
-    name="light",
+# The first redesign's palettes: warm off-white or graphite with amber.
+# Superseded by Study D below; kept as reference baselines (UI Lab).
+CLASSIC_LIGHT = Palette(
+    name="classic-light",
     surface="#f6f3f2",
     surface_alt="#efecea",
     surface_inset="#e7e3e1",
@@ -110,9 +116,9 @@ LIGHT = Palette(
 # - Tooltips and canvas readouts stay dark pills (as in the light theme),
 #   lifted above the panels with a lighter graphite.
 # - Shadows are stronger: on dark surfaces a light-theme shadow vanishes.
-DARK = replace(
-    LIGHT,
-    name="dark",
+CLASSIC_DARK = replace(
+    CLASSIC_LIGHT,
+    name="classic-dark",
     surface="#1e1e1f",
     surface_alt="#28282a",
     surface_inset="#151516",
@@ -131,6 +137,70 @@ DARK = replace(
     focus="#f0c060",
     tooltip_bg="#38383b",
     tooltip_ink="#f1f0ed",
+    hover_a=20,
+    pressed_a=34,
+    shadow_scale=2.6,
+)
+
+# Production: Study D, Graphite / Stone / Sage, from the curated palettes
+# (palettes.py). Light is Stone paper with Graphite ink; dark is Graphite
+# with Stone ink. Sage marks what is active and carries Graphite ink (the
+# better contrast on both sage tones). Where the ramps step too far
+# between dark tones, the in-between surfaces are mixes of the two.
+def _t(family, tone):
+    return _pal.get(family, tone).lower()   # QColor.name() spelling
+
+
+def _mix(a, b, t):
+    return _pal.mix(a, b, t).lower()
+
+
+LIGHT = Palette(
+    name="light",
+    surface=_t("stone", 50),
+    surface_alt=_t("stone", 100),
+    surface_inset=_t("stone", 200),
+    border=_t("stone", 200),
+    border_strong=_t("stone", 300),
+    hatch=_t("stone", 300),
+    ink=_t("graphite", 900),
+    ink_muted=_t("graphite", 700),
+    ink_subtle=_t("graphite", 500),
+    ink_disabled=_t("graphite", 300),
+    active=_t("sage", 500),
+    active_hover=_t("sage", 400),
+    active_ink=_t("graphite", 900),
+    accent=_t("crimson", 600),
+    track=_t("stone", 500),
+    focus=_t("sage", 600),
+    shadow="#000000",
+    tooltip_bg=_t("graphite", 900),
+    tooltip_ink=_t("stone", 50),
+    hover_a=14,
+    pressed_a=24,
+)
+
+DARK = replace(
+    LIGHT,
+    name="dark",
+    surface=_t("graphite", 900),
+    surface_alt=_mix(_t("graphite", 900), _t("graphite", 800), 0.3),
+    surface_inset=_mix(_t("graphite", 900), "#000000", 0.3),
+    border=_mix(_t("graphite", 900), _t("graphite", 800), 0.6),
+    border_strong=_mix(_t("graphite", 800), _t("graphite", 700), 0.5),
+    hatch=_mix(_t("graphite", 800), _t("graphite", 700), 0.4),
+    ink=_t("stone", 100),
+    ink_muted=_t("stone", 400),
+    ink_subtle=_t("stone", 500),
+    ink_disabled=_mix(_t("graphite", 800), _t("graphite", 700), 0.6),
+    active=_t("sage", 400),
+    active_hover=_t("sage", 300),
+    active_ink=_t("graphite", 900),
+    accent=_t("crimson", 400),
+    track=_t("graphite", 700),
+    focus=_t("sage", 400),
+    tooltip_bg=_mix(_t("graphite", 900), _t("graphite", 800), 0.75),
+    tooltip_ink=_t("stone", 50),
     hover_a=20,
     pressed_a=34,
     shadow_scale=2.6,

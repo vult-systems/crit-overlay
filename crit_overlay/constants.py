@@ -10,7 +10,13 @@ ORG_NAME = "CritOverlay"
 APP_VERSION = "2.0.0"
 APP_DESCRIPTOR = "Visual Critique Toolkit"  # the product line under the name
 
-ACCENT = "#ff4b4b"
+from . import palettes as _pal
+
+# Factory default colors, from the curated palettes (palettes.py). Saved
+# preferences keep whatever the user chose.
+# Drawing (brush, shapes, lines, arrows, text, markers, callouts): Crimson
+# 500, a clear critique red that holds up on dark and mid-tone artwork.
+ACCENT = _pal.get("crimson", 500).lower()   # QColor.name() spelling
 
 # Annotation presets live in palettes.py (the curated families).
 
@@ -42,7 +48,7 @@ MARGIN_SIDES = ("top", "right", "bottom", "left")
 DEFAULT_MARGIN_ENABLED = False
 DEFAULT_MARGIN_SIZE = 120
 DEFAULT_MARGIN_LINKED = True
-DEFAULT_MARGIN_COLOR = "#ffffff"  # any #RRGGBB
+DEFAULT_MARGIN_COLOR = _pal.get("paper", 50).lower()  # Paper 50, the canvas tone; any #RRGGBB
 DEFAULT_MARGIN_OPACITY = 1.0
 
 # Text tool (on-screen pixel size, like the brush).

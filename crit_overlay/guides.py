@@ -13,10 +13,17 @@ import math
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QPainterPath, QPen, QTransform
 
+from . import palettes
+
 PHI = (1 + math.sqrt(5)) / 2
 KINDS = ("grid", "thirds", "golden", "spiral", "center", "diagonals")
 LABELS = {"grid": "Grid", "thirds": "Rule of thirds", "golden": "Golden ratio", "spiral": "Golden spiral",
           "center": "Center lines", "diagonals": "Diagonals"}
+
+
+# Sky 300: a light, cool line that reads over most artwork without
+# competing with red critique marks.
+DEFAULT_COLOR = palettes.get("sky", 300).lower()
 
 
 class GuideSettings:
@@ -26,7 +33,7 @@ class GuideSettings:
     def __init__(self):
         self.kinds = set()          # which guides are on
         self.visible = True         # G hides and shows them all
-        self.color = "#4dd0e1"
+        self.color = DEFAULT_COLOR
         self.opacity = 0.8
         self.thickness = 1.0        # screen px (image px in an export)
         self.divisions = 4          # grid cells per side

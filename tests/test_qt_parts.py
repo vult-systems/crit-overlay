@@ -83,6 +83,18 @@ class ConfigTests(unittest.TestCase):
         self.path.write_text("[ui]\nappearance=purple\n", encoding="utf-8")
         self.assertEqual(AppConfig(self.path).load()["appearance"], "light", "unknown value")
 
+    def test_factory_colors_come_from_the_palettes_and_saved_ones_stay(self):
+        from crit_overlay import guides, palettes
+        self.assertEqual(C.DEFAULT_COLOR, palettes.get("crimson", 500).lower())
+        self.assertEqual(C.DEFAULT_MARGIN_COLOR, palettes.get("paper", 50).lower())
+        self.assertEqual(guides.GuideSettings().color, palettes.get("sky", 300).lower())
+        fresh = AppConfig(self.path).load()
+        self.assertEqual((fresh["color"], fresh["margin_color"]), (C.DEFAULT_COLOR, C.DEFAULT_MARGIN_COLOR))
+        # A user's own colors (here the old defaults) are kept as saved.
+        self.path.write_text("[brush]\ncolor=#ff4b4b\n[margin]\ncolor=#ffffff\n", encoding="utf-8")
+        loaded = AppConfig(self.path).load()
+        self.assertEqual((loaded["color"], loaded["margin_color"]), ("#ff4b4b", "#ffffff"))
+
     def test_compat_section_survives_a_save(self):
         self.path.write_text("[compat]\ninput=mouse\n", encoding="utf-8")
         AppConfig(self.path).save(color="#ffffff", size=3, opacity=1, smoothing=0, backdrop=None, backdrop_opacity=0.5)

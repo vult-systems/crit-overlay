@@ -73,6 +73,36 @@ def find(hex_color):
     return None
 
 
+def mix(a, b, t):
+    """`t` of the way from color a to color b, for steps finer than a ramp's."""
+    ca, cb = _rgb(a), _rgb(b)
+    return "#%02X%02X%02X" % tuple(round(x + (y - x) * t) for x, y in zip(ca, cb))
+
+
+def _rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def luminance(h):
+    """WCAG relative luminance of a HEX color."""
+    def lin(c):
+        c /= 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (lin(c) for c in _rgb(h))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a, b):
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def on(color, dark, light):
+    """The better-reading of `dark` and `light` on `color`."""
+    return dark if contrast(color, dark) >= contrast(color, light) else light
+
+
 # The picker's presets: each family's signature, then pure white and black.
 SIGNATURES = tuple((f, f.signature) for f in FAMILIES)
 BASICS = (("White", "#FFFFFF"), ("Black", "#000000"))

@@ -10,6 +10,7 @@ from PySide6.QtCore import QPointF, QRect  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 
 from crit_overlay import analysis  # noqa: E402
+from crit_overlay import constants as C  # noqa: E402
 from tests.test_capture import GRAB_COLOR, CaptureCase  # noqa: E402
 
 APP = qt_env.app
@@ -118,7 +119,8 @@ class AnalysisViewTests(CaptureCase):
         o.set_margin_side("right", 0)
         o.set_analysis(flip_h=True, include_in_export=True)
         shot = o.capture_export().toImage()
-        self.assertEqual(shot.pixelColor(shot.width() - 5, 50).getRgb()[:3], (255, 255, 255), "margin mirrored")
+        self.assertEqual(shot.pixelColor(shot.width() - 5, 50).getRgb(), QColor(C.DEFAULT_MARGIN_COLOR).getRgb(),
+                         "margin mirrored")
 
     def test_shortcuts(self):
         o = self.o

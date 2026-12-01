@@ -246,7 +246,8 @@ class OverlayRegionTests(OverlayCase):
         self.assertEqual(self.painted(360, 600)[:3], (255, 0, 0))
         o._set_mode("eraser")
         self.stroke((350, 600), dx=1, n=30)
-        self.assertEqual(self.painted(360, 600), (255, 255, 255, 255), "erasing shows the margin, not the desktop")
+        self.assertEqual(self.painted(360, 600), QColor(C.DEFAULT_MARGIN_COLOR).getRgb(),
+                         "erasing shows the margin, not the desktop")
 
     def test_pass_through_hides_fills_keeps_strokes(self):
         o = self.o
@@ -486,14 +487,14 @@ class MarginVisibilityTests(OverlayCase):
         surround = self.painted(540, 600)
         margin = self.painted(590, 600)  # 70 px left of the image, inside the 100 px margin
         self.assertGreater(margin[0], surround[0] + 80, "margin visible over the surround")
-        self.assertEqual(margin[0], margin[1])
+        self.assertLess(abs(margin[0] - margin[1]), 8, "the margin's paper tone, not the image")
         self.assertEqual(self.painted(700, 600)[:3], (10, 200, 10), "image")
 
         shot = o.capture_export().toImage()
         m = round(100 * dpr)
         self.assertEqual((shot.width(), shot.height()), (round(600 * dpr) + 2 * m, round(400 * dpr) + 2 * m))
-        self.assertEqual(shot.pixelColor(m // 2, shot.height() // 2).getRgb(), (255, 255, 255, 255),
-                         "margin in the screenshot, opaque")
+        self.assertEqual(shot.pixelColor(m // 2, shot.height() // 2).getRgb(),
+                         QColor(C.DEFAULT_MARGIN_COLOR).getRgb(), "margin in the screenshot, opaque")
         self.assertEqual(shot.pixelColor(m + 10, m + 10).getRgb()[:3], (10, 200, 10), "image in the screenshot")
 
     def test_margin_is_solid_at_fractional_scale(self):
