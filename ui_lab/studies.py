@@ -82,6 +82,34 @@ STUDIES = (
 )
 BY_KEY = {k: (title, note, p) for k, title, note, p in STUDIES}
 
+# The study being previewed (its key), or None for the approved theme. Set by
+# the Palette studies page; kept across a lab reload (--study).
+current = None
+
+
+def variants(palette=None, key=None):
+    """(light, dark): the two variants of the palette family in use, for
+    pages that show both side by side. `palette` (theme.P by default, role
+    overrides included) takes its own slot; the other slot is its family's
+    other variant, with the same accent if the accent was overridden."""
+    palette = palette or theme.P
+    key = current if key is None else key
+    if key in (None, "light", "dark"):
+        pair = ("light", "dark")
+    else:
+        family = key.rsplit("-", 1)[0]
+        pair = (f"{family}-light", f"{family}-dark")
+    if pair[0] not in BY_KEY or pair[1] not in BY_KEY:
+        pair = ("light", "dark")
+    light, dark = BY_KEY[pair[0]][2], BY_KEY[pair[1]][2]
+    slot = 1 if luminance(palette.surface) < 0.2 else 0
+    base = (light, dark)[slot]
+    other = (dark, light)[slot]
+    if palette.active.lower() != base.active.lower():
+        other = override(other, "active", palette.active)
+    return (palette, other) if slot == 0 else (other, palette)
+
+
 # Roles the lab lets you override, and what follows each.
 ROLES = ("surface", "ink", "border", "active")
 

@@ -4,6 +4,12 @@ taken further in CritOverlay. Original interpretations, drawn with QPainter
 from the theme's tokens, so each study renders on a Light and a Dark plate
 side by side whatever the lab's appearance. Nothing here is used by the app.
 
+The plates show the light and dark variants of the palette in use (the
+approved theme, a palette study and its overrides: studies.variants) and are
+cached as pixmaps (layout.Plate), so scrolling never redraws a study. Shape
+work that doesn't depend on the palette (stipple coverage, halftone
+sampling) is computed once and shared by every palette.
+
 Motifs, and the function each could carry:
 - dot-matrix glyphs on a faint grid: tool icons that feel native to the
   halftone mark; stippling Phosphor icons automatically;
@@ -19,6 +25,7 @@ Motifs, and the function each could carry:
 
 import math
 import random
+from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap,
@@ -29,7 +36,7 @@ from crit_overlay import guides as guides_mod
 from crit_overlay import icons, theme
 from crit_overlay.ui_widgets import ChipButton
 
-from .layout import FlowLayout, card, specimen
+from .layout import FlowLayout, Plate, card, specimen
 from .sandbox import sample_image
 
 MONO = "IBM Plex Mono"
@@ -108,13 +115,14 @@ def draw_matrix(p, rect, rows, ink, grid=None, fill=0.78):
                 p.drawEllipse(centre, cell * 0.16, cell * 0.16)
 
 
-def matrix_icon(name, size=22, grid=False):
-    """A dot-matrix glyph as a theme icon (ink, the active ink when
-    checked), crisp at any scale: what a production icon would be."""
+def matrix_icon(name, size=22, grid=False, on="active_ink"):
+    """A dot-matrix glyph as a theme icon (ink, `on` when checked: the
+    active ink on an accent tile, the ink on a neutral inset), crisp at any
+    scale: what a production icon would be."""
     def build():
         icon = QIcon()
         for dpr in (1.0, 2.0, 3.0):
-            for color, state in ((theme.P.ink, QIcon.State.Off), (theme.P.active_ink, QIcon.State.On)):
+            for color, state in ((theme.P.ink, QIcon.State.Off), (theme.color(on), QIcon.State.On)):
                 pm = QPixmap(round(size * dpr), round(size * dpr))
                 pm.setDevicePixelRatio(dpr)
                 pm.fill(Qt.GlobalColor.transparent)
@@ -128,23 +136,36 @@ def matrix_icon(name, size=22, grid=False):
     return icons.themed(build)
 
 
+@lru_cache(maxsize=256)
+def _coverage(name, cells, weight):
+    """How much of each cell a Phosphor icon covers, 0-1, row by row. Shape
+    only (no color), so it is sampled once and serves every palette."""
+    src = icons.build_icon(name, "#000000", size=96, weight=weight).pixmap(QSize(96, 96), 1.0).toImage()
+    step = src.width() / cells
+    last = src.width() - 1
+    out = []
+    for r in range(cells):
+        for c in range(cells):
+            total = 0.0
+            for sy in range(3):
+                for sx in range(3):
+                    x = min(last, int((c + (sx + 0.5) / 3) * step))
+                    y = min(last, int((r + (sy + 0.5) / 3) * step))
+                    total += src.pixelColor(x, y).alphaF()
+            out.append(total / 9)
+    return tuple(out)
+
+
 def stipple(p, rect, name, cells, ink, grid=None, weight="bold"):
     """Any Phosphor icon as dots: rendered large, sampled per cell, each
     dot sized by how much of its cell the icon covers."""
-    src = icons.build_icon(name, "#000000", size=96, weight=weight).pixmap(QSize(96, 96), 1.0).toImage()
+    cover_of = _coverage(name, cells, weight)
     n = cells
     cell = min(rect.width(), rect.height()) / n
-    step = src.width() / n
     p.setPen(Qt.PenStyle.NoPen)
     for r in range(n):
         for c in range(n):
-            total = 0
-            for sy in range(3):
-                for sx in range(3):
-                    x = int((c + (sx + 0.5) / 3) * step)
-                    y = int((r + (sy + 0.5) / 3) * step)
-                    total += src.pixelColor(min(x, src.width() - 1), min(y, src.height() - 1)).alphaF()
-            cover = total / 9
+            cover = cover_of[r * n + c]
             centre = QPointF(rect.left() + (c + 0.5) * cell, rect.top() + (r + 0.5) * cell)
             if cover > 0.08:
                 p.setBrush(QColor(ink))
@@ -155,36 +176,40 @@ def stipple(p, rect, name, cells, ink, grid=None, weight="bold"):
                 p.drawEllipse(centre, cell * 0.13, cell * 0.13)
 
 
-_HALFTONE_SRC = None
+@lru_cache(maxsize=64)
+def _tones(cols, w, h):
+    """The sample image's lightness at each halftone cell: ((x, y,
+    lightness), ...) relative to the rect. Sampled once per grid, for every
+    palette."""
+    image = sample_image(320, 200).convertToFormat(QImage.Format.Format_Grayscale8)
+    cell = w / cols
+    rows = int(h / cell)
+    out = []
+    for r in range(rows):
+        for c in range(cols):
+            x, y = (c + 0.5) * cell, (r + 0.5) * cell
+            ix = min(image.width() - 1, int(x / w * image.width()))
+            iy = min(image.height() - 1, int(y / h * image.height()))
+            out.append((x, y, QColor(image.pixel(ix, iy)).lightnessF()))
+    return cell, tuple(out)
 
 
-def halftone(p, rect, cols, ink, image=None, gamma=1.0, angle=0.0):
+def halftone(p, rect, cols, ink, gamma=1.0):
     """Tone as dot size: darker areas, larger dots (ink on the surface)."""
-    global _HALFTONE_SRC
-    if image is None:
-        if _HALFTONE_SRC is None:
-            _HALFTONE_SRC = sample_image(320, 200).convertToFormat(QImage.Format.Format_Grayscale8)
-        image = _HALFTONE_SRC
-    cell = rect.width() / cols
-    rows = int(rect.height() / cell)
+    cell, tones = _tones(cols, round(rect.width(), 1), round(rect.height(), 1))
+    # Ink dots carry the ink's side of the tones: dark areas on a light
+    # plate, light areas on a dark one, so the picture reads the same way
+    # round in both appearances.
+    light_ink = QColor(ink).lightnessF() > 0.5
     p.save()
     p.setClipRect(rect)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor(ink))
-    for r in range(rows):
-        for c in range(cols):
-            x = (c + 0.5) * cell
-            y = (r + 0.5) * cell
-            ix = min(image.width() - 1, int(x / rect.width() * image.width()))
-            iy = min(image.height() - 1, int(y / rect.height() * image.height()))
-            light = QColor(image.pixel(ix, iy)).lightnessF()
-            # Ink dots carry the ink's side of the tones: dark areas on a
-            # light plate, light areas on a dark one, so the picture reads
-            # the same way round in both appearances.
-            amount = light if QColor(ink).lightnessF() > 0.5 else 1.0 - light
-            rad = cell * 0.55 * (amount ** gamma)
-            if rad > 0.25:
-                p.drawEllipse(QPointF(rect.left() + x, rect.top() + y), rad, rad)
+    for x, y, light in tones:
+        amount = light if light_ink else 1.0 - light
+        rad = cell * 0.55 * (amount ** gamma)
+        if rad > 0.25:
+            p.drawEllipse(QPointF(rect.left() + x, rect.top() + y), rad, rad)
     p.restore()
 
 
@@ -283,7 +308,7 @@ def study_matrix_glyphs(p, r, pal):
         caption(p, x, yy + 56, name.upper(), pal)
     # active state on the accent, as a tool button would show it
     yy = y + 196
-    caption(p, x0, yy, "ACTIVE (SAGE TILE)  ·  ON THE CANVAS COLOR", pal)
+    caption(p, x0, yy, "ACTIVE (ACCENT TILE)  ·  INK FOR THE ACCENT", pal)
     for i, name in enumerate(("brush", "spotlight", "callout", "marker")):
         tile = QRectF(x0 + i * 40, yy + 10, 32, 32)
         p.setPen(Qt.PenStyle.NoPen)
@@ -626,26 +651,6 @@ STUDIES = (
 )
 
 
-class Plate(QWidget):
-    """A study painted on one palette's surface (Light or Dark)."""
-
-    def __init__(self, parent, paint, palette, w, h):
-        super().__init__(parent)
-        self._paint, self._pal = paint, palette
-        self.setFixedSize(w, h)
-
-    def paintEvent(self, e):
-        pal = self._pal
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(pal.border), 1))
-        p.setBrush(QColor(pal.surface))
-        p.drawRoundedRect(r, 10, 10)
-        self._paint(p, r, pal)
-        p.end()
-
-
 def applied(page):
     """The ideas on production widgets, in the lab's live appearance: real
     tool buttons and HUD chips with dot-matrix icons beside Phosphor."""
@@ -684,7 +689,8 @@ def applied(page):
     for text, name, on, style in (("COMPOSITION GUIDES", "guides", False, "inset"),
                                   ("COMPOSITION GUIDES", "guides", True, "inset"),
                                   ("VIEW MODE", "analysis", True, "inset"), ("MARGIN", "margin", True, "tile")):
-        chip = ChipButton(chips, text, matrix_icon(name, 18), 18, object_name="HudChip", on_style=style)
+        chip = ChipButton(chips, text, matrix_icon(name, 18, on="active_ink" if style == "tile" else "ink"), 18,
+                          object_name="HudChip", on_style=style)
         chip.setCheckable(True)
         chip.setChecked(on)
         flow.addWidget(specimen(chips, f"{text.lower()}, {'on' if on else 'off'}", chip))
@@ -703,8 +709,8 @@ def build(page):
         v.addWidget(note)
         host = QWidget(frame)
         flow = FlowLayout(host, 14)
-        for pal, name in ((theme.LIGHT, "Light"), (theme.DARK, "Dark")):
-            flow.addWidget(specimen(host, name, Plate(host, paint, pal, w, h)))
+        for variant, name in (("light", "Light"), ("dark", "Dark")):
+            flow.addWidget(specimen(host, name, Plate(host, paint, variant, w, h)))
         v.addWidget(host)
         page.body.addWidget(frame)
 

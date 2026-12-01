@@ -23,7 +23,7 @@ from crit_overlay.ui_widgets import (ChipButton, Collapsible, FontCombo, HatchRu
                                      MenuRow, PanelHeader, ToolbarGrip, angle_field, percent_field, px_field,
                                      size_field)
 
-from .layout import FlowLayout, LabCombo, card, row, specimen
+from .layout import FlowLayout, LabCombo, Plate, card, row, specimen
 from . import margin_studies, micrographics, studies
 from .sandbox import MODES, embed, fresh, sample_image
 
@@ -129,32 +129,44 @@ def seg_group(parent, labels, on_pick, current=None, state=None):
 
 # -- foundations ------------------------------------------------------------------------
 
+def paint_tokens(p, r, pal):
+    """Every color role of `pal` as a chip with its name and HEX."""
+    roles = [f.name for f in fields(pal) if isinstance(getattr(pal, f.name), str)
+             and getattr(pal, f.name).startswith("#")]
+    title = QFont(theme.FONT_FAMILY)
+    title.setPixelSize(12)
+    title.setWeight(QFont.Weight.DemiBold)
+    small = QFont(theme.FONT_FAMILY)
+    small.setPixelSize(10)
+    p.setFont(title)
+    p.setPen(QColor(pal.ink))
+    p.drawText(QPointF(r.left() + 14, r.top() + 22), f"{pal.name} palette")
+    for i, role in enumerate(roles):
+        x = r.left() + 14 + (i % 6) * 112
+        y = r.top() + 38 + (i // 6) * 78
+        chip = QRectF(x, y, 96, 36)
+        p.setPen(QPen(QColor(pal.border), 1))
+        p.setBrush(QColor(getattr(pal, role)))
+        p.drawRoundedRect(chip, 4, 4)
+        p.setFont(small)
+        p.setPen(QColor(pal.ink))
+        p.drawText(QPointF(x, y + 50), role)
+        p.setPen(QColor(pal.ink_muted))
+        p.drawText(QPointF(x, y + 64), getattr(pal, role).upper())
+    p.setPen(QColor(pal.ink_muted))
+    p.drawText(QPointF(r.left() + 14, r.bottom() - 12),
+               f"hover_a {pal.hover_a}   pressed_a {pal.pressed_a}   shadow_scale {pal.shadow_scale}")
+
+
 class TokensPage(Page):
     title, group = "Color tokens", "Foundations"
-    blurb = "Every color role in theme.Palette. The light palette is live; the dark one is defined but not wired up."
+    blurb = ("Every color role in theme.Palette, for the light and dark variants of the palette in use: the "
+             "approved theme, or the palette study and overrides chosen on Palette studies.")
 
     def build(self):
-        for palette in (theme.LIGHT, theme.DARK):
-            frame, v = card(self, f"{palette.name} palette")
-            grid = QGridLayout()
-            grid.setHorizontalSpacing(14)
-            grid.setVerticalSpacing(12)
-            i = 0
-            for f in fields(palette):
-                value = getattr(palette, f.name)
-                if not isinstance(value, str) or not value.startswith("#"):
-                    continue
-                pm = QPixmap(96, 40)
-                pm.fill(QColor(value))
-                chip = QLabel(frame)
-                chip.setPixmap(pm)
-                theme.bind(chip, lambda w: w.setStyleSheet(f"border: 1px solid {theme.P.border}; border-radius: 4px;"))
-                cell = specimen(frame, f"{f.name}\n{value.upper()}", chip)
-                grid.addWidget(cell, i // 6, i % 6)
-                i += 1
-            v.addLayout(grid)
-            v.addWidget(QLabel(f"hover_a {palette.hover_a}   pressed_a {palette.pressed_a}", frame))
-            self.body.addWidget(frame)
+        host, f = self.flow(16)
+        for variant in ("light", "dark"):
+            f.addWidget(Plate(host, paint_tokens, variant, 690, 380))
 
 
 class TypePage(Page):
@@ -658,7 +670,6 @@ class PaletteStudiesPage(Page):
     blurb = ("The ten curated palettes, and interface colorways built from them, applied live to the real "
              "components below (and on every other page). Lab only: nothing is saved, and Reset returns to the "
              "approved theme. Annotation colors never follow the theme.")
-    current = None   # the applied study's key, kept across a lab reload (--study)
 
     def build(self):
         frame, v = card(self, "Interface studies")
@@ -746,8 +757,8 @@ class PaletteStudiesPage(Page):
         credit.setObjectName("LabCaption")
         v.addWidget(credit)
         self.body.addWidget(frame)
-        if PaletteStudiesPage.current:
-            self.apply(PaletteStudiesPage.current)
+        if studies.current:
+            self.apply(studies.current)
 
     def shown(self):
         self.sandbox.claim(self.o.panel, self.top, 0, Qt.AlignmentFlag.AlignLeft)
@@ -758,12 +769,12 @@ class PaletteStudiesPage(Page):
     def refresh(self):
         super().refresh()
         for k, c in self.cards.items():
-            if c.selected != (k == PaletteStudiesPage.current):
+            if c.selected != (k == studies.current):
                 c.selected = not c.selected
                 c.update()
 
     def _base(self):
-        key = PaletteStudiesPage.current
+        key = studies.current
         return studies.BY_KEY[key][2] if key else theme.PALETTES[theme.resolve(self.o.appearance)]
 
     def _clear_overrides(self):
@@ -773,14 +784,15 @@ class PaletteStudiesPage(Page):
             fam.blockSignals(False)
 
     def _show(self, palette):
-        theme.set_palette(palette)
-        theme.refresh_widgets()
+        if palette != theme.P:   # the same palette again: nothing to restyle
+            theme.set_palette(palette)
+            theme.refresh_widgets()
         for k, c in self.cards.items():
-            c.selected = k == PaletteStudiesPage.current
+            c.selected = k == studies.current
             c.update()
 
     def apply(self, key):
-        PaletteStudiesPage.current = key
+        studies.current = key
         self._clear_overrides()
         self._show(self._base())
         self.status.setText(f"Previewing {studies.BY_KEY[key][0]} ({key})")
@@ -798,7 +810,7 @@ class PaletteStudiesPage(Page):
         self.status.setText("Overrides: " + ", ".join(changed) if changed else "")
 
     def reset(self):
-        PaletteStudiesPage.current = None
+        studies.current = None
         self._clear_overrides()
         theme.use_appearance(self.o.appearance)
         self._show(theme.P)

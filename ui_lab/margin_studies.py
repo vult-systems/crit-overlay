@@ -110,11 +110,12 @@ class EdgeEditor(QWidget):
         for side, value in zip(C.MARGIN_SIDES, o.margins):
             self.fields[side].setValue(value, emit=False)
         self.link.setChecked(o.margin_linked)
-        self.link.setIcon(icons.build_icon("link" if o.margin_linked else "unlink", size=18, weight="bold",
-                                           active_color="ink"))
-        self.link.setText("")
-        self.link.setToolTip("Linked: every side the same (click to set each side)" if o.margin_linked else
-                             "Each side on its own (click to link them)")
+        if getattr(self, "_shown_linked", None) != o.margin_linked:   # only when it changes, not every refresh
+            self._shown_linked = o.margin_linked
+            self.link.setIcon(icons.build_icon("link" if o.margin_linked else "unlink", size=18, weight="bold",
+                                               active_color="ink"))
+            self.link.setToolTip("Linked: every side the same (click to set each side)" if o.margin_linked else
+                                 "Each side on its own (click to link them)")
 
 
 def _seg(parent, labels, on_pick):

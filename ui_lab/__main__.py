@@ -25,13 +25,13 @@ def main(argv=None):
     font = QFont(theme.FONT_FAMILY)
     font.setPixelSize(theme.T.body_px)
     app.setFont(font)
-    from .pages import PaletteStudiesPage
+    from . import studies
     from .studies import BY_KEY
     from .window import BACKGROUNDS, LabWindow
-    PaletteStudiesPage.current = args.study if args.study in BY_KEY else None
+    studies.current = args.study if args.study in BY_KEY else None
     window = LabWindow(args.page, args.background if args.background in BACKGROUNDS else "Mockup", args.auto,
                        args.width, args.appearance)
-    if PaletteStudiesPage.current:   # the page applies it when built; the other pages need it now
+    if studies.current:   # the page applies it when built; the other pages need it now
         theme.set_palette(BY_KEY[args.study][2])
         theme.refresh_widgets()
     try:
