@@ -236,9 +236,11 @@ class PolishTests(CaptureCase):
         self.assertIs(o.capture_btn.parent().window(), o)
         o._show_prefs()
         self.assertTrue(o.prefs_popup.isVisible())
-        o.pressure_buttons["soft"].click()
-        self.assertEqual(o.pressure_curve, "soft")
-        self.assertTrue(o.pressure_buttons["soft"].isChecked())
+        o.appearance_buttons["dark"].click()
+        self.assertEqual(o.appearance, "dark")
+        self.assertTrue(o.appearance_buttons["dark"].isChecked())
+        self.assertFalse(hasattr(o, "pressure_buttons"),
+                         "brush feel (pressure, stabilizer, cursor) is only in Brush options")
         o.prefs_popup.close()
         self.assertTrue(o.monitor_btn.toolTip())
 

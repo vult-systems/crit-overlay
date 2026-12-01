@@ -57,7 +57,7 @@ from .color_popup import ColorPopup
 from .config import AppConfig
 from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
 from .critique_popup import CRITIQUE_NAMES, CritiquePopup
-from .instrument import HistoryStrip, PressureGraph
+from .instrument import HistoryStrip
 from .native_windows import set_click_through
 from .pass_through_badge import PassThroughBadge
 from .canvas_strip import CanvasStrip
@@ -1735,12 +1735,14 @@ class Overlay(QWidget):
         return menu
 
     def _build_prefs(self):
-        """Persistent preferences: how the pen feels and how the app starts."""
+        """Persistent preferences for the whole app: appearance, diagnostics,
+        startup and reset. How the brush feels (pressure response,
+        stabilizer, brush cursor) is in Brush options, beside the brushes."""
         pop, v = self._menu_popup()
         v.setContentsMargins(12, 10, 12, 12)
         v.setSpacing(6)
         v.addWidget(PanelHeader(pop, "Preferences", "prefs", icons.build_icon("settings", size=16),
-                                "Pen, cursor and startup", level="full"))
+                                "App-wide settings", level="full"))
         v.addSpacing(2)
         self._menu_heading(pop, v, "APPEARANCE", first=True)
         r = QHBoxLayout()
@@ -1757,58 +1759,6 @@ class Overlay(QWidget):
             r.addWidget(b)
             self.appearance_buttons[name] = b
         r.addStretch(1)
-        v.addLayout(r)
-        self._menu_heading(pop, v, "PRESSURE RESPONSE")
-        r = QHBoxLayout()
-        r.setSpacing(2)
-        self.pressure_buttons = {}
-        for name, tip in (("soft", "Full strength with a light touch"), ("normal", "Linear"),
-                          ("firm", "Needs more force for full strength")):
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(name.capitalize())
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(f"Pen pressure response: {tip}")
-            b.clicked.connect(lambda checked=False, n=name: (self._set_pressure_curve(n), self._sync_prefs()))
-            r.addWidget(b)
-            self.pressure_buttons[name] = b
-        r.addStretch(1)
-        v.addLayout(r)
-        # Every curve on one graph, the chosen one emphasized (instrument.PressureGraph).
-        self.pressure_graph = PressureGraph(pop, lambda: self.pressure_curve,
-                                            lambda n: (self._set_pressure_curve(n), self._sync_prefs()))
-        v.addWidget(self.pressure_graph)
-        self._menu_heading(pop, v, "BRUSH CURSOR")
-        r = QHBoxLayout()
-        r.setSpacing(2)
-        self.cursor_buttons = {}
-        for name, tip in (("outline", "A circle the size of the brush"), ("crosshair", "A small crosshair"),
-                          ("hidden", "No brush cursor")):
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(name.capitalize())
-            b.setCheckable(True)
-            b.setChecked(name == self.brush_cursor)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(tip)
-            b.clicked.connect(lambda checked=False, n=name: self._set_brush_cursor(n))
-            r.addWidget(b)
-            self.cursor_buttons[name] = b
-        r.addStretch(1)
-        v.addLayout(r)
-        self._menu_heading(pop, v, "STABILIZER")
-        r = QHBoxLayout()
-        self.smoothing_slider = DotSlider(Qt.Orientation.Horizontal, pop)
-        self.smoothing_slider.setRange(0, 90)
-        self.smoothing_slider.setValue(int(self.smoothing * 100))
-        self.smoothing_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.smoothing_slider.setToolTip("Steadier lines that trail the pen (all brushes)")
-        self.smoothing_slider.valueChanged.connect(self._on_smoothing_slider_changed)
-        r.addWidget(self.smoothing_slider, 1)
-        self.smoothing_value_label = QLabel(f"{int(self.smoothing * 100)}%", pop)
-        self.smoothing_value_label.setObjectName("SliderValue")
-        r.addWidget(self.smoothing_value_label)
         v.addLayout(r)
         self._menu_heading(pop, v, "DIAGNOSTICS")
         self.diag_btn = MenuRow(pop, None, "Show input diagnostic", "Ctrl+Shift+I")
@@ -1873,11 +1823,6 @@ class Overlay(QWidget):
         self.reset_to_factory_defaults()
 
     def _sync_prefs(self):
-        for name, b in self.pressure_buttons.items():
-            b.setChecked(name == self.pressure_curve)
-        self.pressure_graph.update()
-        for name, b in self.cursor_buttons.items():
-            b.setChecked(name == self.brush_cursor)
         for name, b in self.appearance_buttons.items():
             b.setChecked(name == self.appearance)
 
@@ -3181,14 +3126,14 @@ class Overlay(QWidget):
     def _set_smoothing(self, percent):
         percent = max(0, min(90, int(round(percent))))
         self.smoothing = percent / 100.0
-        self.smoothing_slider.blockSignals(True)
-        self.smoothing_slider.setValue(percent)
-        self.smoothing_slider.blockSignals(False)
-        self.smoothing_value_label.setText(f"{percent}%")
+        self._sync_brush_popup()
         self._save_settings()
 
-    def _on_smoothing_slider_changed(self, v):
-        self._set_smoothing(v)
+    def _sync_brush_popup(self):
+        """Brush options, while open, follows changes made elsewhere."""
+        pop = getattr(self, "_brush_popup", None)
+        if pop is not None and pop.isVisible():
+            pop.sync()
 
     def _set_color(self, color, remember=True):
         self.color = QColor(color)
@@ -5330,9 +5275,7 @@ class Overlay(QWidget):
     def _set_brush_cursor(self, style):
         if style in C.BRUSH_CURSORS:
             self.brush_cursor = style
-            if hasattr(self, "cursor_buttons"):
-                for name, b in self.cursor_buttons.items():
-                    b.setChecked(name == style)
+            self._sync_brush_popup()
             self._save_settings()
             self.update()
 

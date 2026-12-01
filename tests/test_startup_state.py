@@ -98,7 +98,7 @@ class StartupTests(CaptureCase):
         self.assertEqual(o.color.name(), "#123456", "nothing changes until confirmed")
         o.factory_reset_ok.click()
         self.assertEqual(snapshot(o), fresh)
-        self.assertTrue(o.cursor_buttons["outline"].isChecked())
+        self.assertEqual(o.brush_cursor, "outline")
         self.assertEqual(snapshot(self.new_overlay()), fresh, "and it was saved")
         with open(path, encoding="utf-8") as f:
             self.assertIn("input=mouse", f.read(), "hardware workarounds stay")

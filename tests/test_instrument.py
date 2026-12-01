@@ -106,16 +106,18 @@ class InstrumentTests(CaptureCase):
 
     def test_pressure_graph_picks_the_curve_clicked(self):
         o = self.o
-        o._show_prefs()
-        self.addCleanup(o.prefs_popup.close)
-        g = o.pressure_graph
+        o._set_mode("brush")
+        o._show_brush_popup(o.preset_btn)
+        pop = o._brush_popup
+        self.addCleanup(pop.close)
+        g = pop.pressure_graph
         box = g._box()
         t = 0.5
         for name in ("firm", "soft", "normal"):
             y = box.bottom() - (t ** C.PRESSURE_CURVES[name]) * box.height()
             click(g, box.left() + t * box.width(), y)
             self.assertEqual(o.pressure_curve, name)
-            self.assertTrue(o.pressure_buttons[name].isChecked())
+            self.assertTrue(pop.curve_btns[name].isChecked())
 
     def test_family_glyphs_render_crisp_in_the_palette(self):
         icon = icons.build_icon("brush", active_color="active_ink")
@@ -231,7 +233,7 @@ class InstrumentTests(CaptureCase):
         o.zoom_at(QPointF(500, 500), 2.0)
         self.assertIn(f"{round(o.capture.scale * 100)}%", o.canvas_strip.meta.text(), "follows the zoom")
 
-    def test_brush_options_share_one_state_with_the_toolbar_and_preferences(self):
+    def test_brush_options_share_one_state_with_the_toolbar(self):
         o = self.o
         o._set_mode("brush")
         o._show_brush_popup(o.preset_btn)
@@ -247,14 +249,15 @@ class InstrumentTests(CaptureCase):
         box = pop.pressure_graph._box()
         click(pop.pressure_graph, box.left() + box.width() * 0.5, box.bottom() - 0.5 ** 0.6 * box.height())
         self.assertEqual(o.pressure_curve, "soft", "the graph picks the curve clicked")
+        self.assertTrue(pop.smoothing.isVisible() and pop.cursor_btns["crosshair"].isVisible(),
+                        "stabilizer and cursor in view, not folded away")
         pop.smoothing.setValue(40)
         self.assertAlmostEqual(o.smoothing, 0.4)
-        self.assertEqual(o.smoothing_slider.value(), 40, "Preferences' stabilizer follows")
+        o._set_smoothing(25)
+        self.assertEqual(pop.smoothing.value(), 25, "the open panel follows changes made elsewhere")
         pop.cursor_btns["crosshair"].click()
         self.assertEqual(o.brush_cursor, "crosshair")
-        o._show_prefs()
-        self.addCleanup(o.prefs_popup.close)
-        self.assertTrue(o.pressure_buttons["soft"].isChecked() and o.cursor_buttons["crosshair"].isChecked())
+        self.assertTrue(pop.cursor_btns["crosshair"].isChecked())
         self.assertTrue(all(not b.icon().isNull() for b in pop.buttons.values()), "real stroke samples")
 
     def test_critique_panel_controls_are_the_real_settings(self):

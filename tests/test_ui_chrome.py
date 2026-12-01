@@ -135,7 +135,7 @@ class ChromeTests(CaptureCase):
         for w in (o.pass_btn, o.hide_ui_btn, o.region_btn,
                   o.exit_btn, o.folder_btn, o.prefs_btn):
             self.assertIs(w.window(), m)
-        for w in (o.smoothing_slider, o.autostart_btn, *o.pressure_buttons.values()):
+        for w in (o.autostart_btn, *o.appearance_buttons.values(), o.diag_btn, o.factory_reset_btn):
             self.assertIs(w.window(), o.prefs_popup, "preferences live in their own popup")
         self.assertTrue(o.autostart_btn.isHidden(), "until app.py wires autostart")
         got = []
@@ -144,8 +144,6 @@ class ChromeTests(CaptureCase):
         self.assertFalse(o.autostart_btn.isHidden())
         o.autostart_btn.click()
         self.assertEqual(got, [True])
-        o.pressure_buttons["firm"].click()
-        self.assertEqual(o.pressure_curve, "firm")
         # The backdrop lives in the Canvas HUD now, even on the full monitor.
         hud = o.canvas_strip
         self.assertFalse(hud.backdrop_row.isHidden())

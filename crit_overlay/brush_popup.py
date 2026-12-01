@@ -4,14 +4,15 @@ Eraser button while that tool is active (or the brush chip in the toolbar).
 Brush options gathers what changes the drawing: the five brushes, each
 shown by a stroke libmypaint actually painted (brush_preview, cached); size
 and opacity; the selected brush's pressure controls; the pressure response
-(every curve on one graph, instrument.PressureGraph); and, folded away,
-the stabilizer and the brush cursor. Every control calls the overlay's own
-setters, so the toolbar, this panel and Preferences show one state.
+(every curve on one graph, instrument.PressureGraph); the stabilizer and
+the brush cursor. Everything about how the brush feels is here, in view
+(Preferences keeps only app-wide settings). Every control calls the
+overlay's own setters, so the toolbar and this panel show one state.
 """
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolButton, QVBoxLayout
 
 from . import theme
 from . import brush_preview
@@ -19,8 +20,7 @@ from . import brushes
 from . import icons
 from . import constants as C
 from .instrument import PressureGraph
-from .ui_widgets import (Collapsible, DotSlider, PanelFrame, PanelHeader, percent_field, place_popup,
-                         size_field)
+from .ui_widgets import PanelFrame, PanelHeader, percent_field, place_popup, size_field
 
 
 def label_for(key):
@@ -85,6 +85,31 @@ class BrushPopup(PanelFrame):
             prow.addWidget(b)
         prow.addStretch(1)
         left.addLayout(prow)
+        # The stabilizer (all brushes) as a track like size and opacity.
+        self.smoothing = percent_field("Stabilizer", 0, 90, "Steadier lines that trail the pen (all brushes)",
+                                       self, track=True, width=250)
+        self.smoothing.flat = True
+        self.smoothing.valueChanged.connect(lambda v: o._set_smoothing(v))
+        left.addWidget(self.smoothing)
+        # One label column and readout edge for the three tracks (D's rhythm).
+        for f in (self.size_field, self.opacity_field, self.smoothing):
+            f.caption_width, f.value_width = 84, 40
+        crow = QHBoxLayout()
+        crow.setSpacing(2)
+        cap = QLabel("CURSOR", self)
+        cap.setObjectName("SliderCaption")
+        crow.addWidget(cap)
+        crow.addSpacing(6)
+        self.cursor_btns = {}
+        for name, label, tip in (("outline", "Outline", "A circle the size of the brush"),
+                                 ("crosshair", "Cross", "A small crosshair"), ("hidden", "Hidden", "No brush cursor")):
+            b = _button(self, label, f"Brush cursor: {tip.lower()}",
+                        lambda checked=False, n=name: (o._set_brush_cursor(n), self.sync()))
+            b.setObjectName("Seg")
+            crow.addWidget(b)
+            self.cursor_btns[name] = b
+        crow.addStretch(1)
+        left.addLayout(crow)
         left.addStretch(1)
         body.addLayout(left)
 
@@ -109,46 +134,6 @@ class BrushPopup(PanelFrame):
         right.addLayout(curves)
         body.addLayout(right)
         outer.addLayout(body)
-
-        # Folded away: the stabilizer and the brush cursor.
-        more = QWidget(self)
-        mv = QVBoxLayout(more)
-        mv.setContentsMargins(0, 0, 0, 0)
-        mv.setSpacing(6)
-        srow = QHBoxLayout()
-        cap = QLabel("STABILIZER", more)
-        cap.setObjectName("SliderCaption")
-        cap.setFixedWidth(84)
-        srow.addWidget(cap)
-        self.smoothing = DotSlider(Qt.Orientation.Horizontal, more)
-        self.smoothing.setRange(0, 90)
-        self.smoothing.setFixedWidth(220)
-        self.smoothing.setToolTip("Steadier lines that trail the pen (all brushes)")
-        self.smoothing.valueChanged.connect(lambda v: (o._set_smoothing(v), self.smoothing_value.setText(f"{v}%")))
-        srow.addWidget(self.smoothing)
-        self.smoothing_value = QLabel("", more)
-        self.smoothing_value.setObjectName("SliderValue")
-        srow.addWidget(self.smoothing_value)
-        srow.addStretch(1)
-        mv.addLayout(srow)
-        crow = QHBoxLayout()
-        crow.setSpacing(2)
-        cap = QLabel("CURSOR", more)
-        cap.setObjectName("SliderCaption")
-        cap.setFixedWidth(84)
-        crow.addWidget(cap)
-        self.cursor_btns = {}
-        for name, tip in (("outline", "A circle the size of the brush"), ("crosshair", "A small crosshair"),
-                          ("hidden", "No brush cursor")):
-            b = _button(self, name.capitalize(), tip, lambda checked=False, n=name: (o._set_brush_cursor(n),
-                                                                                    self.sync()))
-            b.setObjectName("Seg")
-            crow.addWidget(b)
-            self.cursor_btns[name] = b
-        crow.addStretch(1)
-        mv.addLayout(crow)
-        self.more = Collapsible("STABILIZER AND CURSOR", more, False, self)
-        outer.addWidget(self.more)
 
     def _tile(self, key, label, w, h, dpr):
         btn = QToolButton(self)
@@ -201,10 +186,7 @@ class BrushPopup(PanelFrame):
         for name, b in self.curve_btns.items():
             b.setChecked(name == ov.pressure_curve)
         self.pressure_graph.update()
-        self.smoothing.blockSignals(True)
-        self.smoothing.setValue(round(ov.smoothing * 100))
-        self.smoothing.blockSignals(False)
-        self.smoothing_value.setText(f"{round(ov.smoothing * 100)}%")
+        self.smoothing.setValue(round(ov.smoothing * 100), emit=False)
         for name, b in self.cursor_btns.items():
             b.setChecked(name == ov.brush_cursor)
         self.adjustSize()
