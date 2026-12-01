@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Added**
+
+- The usage guide opens with a labelled diagram of the toolbar and a
+  one-page map of the keys worth learning first, each in light and dark,
+  linked from the README.
+
+**Build**
+
+- `python -m ui_lab.docs_graphics` re-renders both graphics from their
+  source page (`docs/images/src/`) and the real toolbar, measuring where
+  each control sits so the callouts follow toolbar changes.
+
 ## v2.1.0 (pre-release)
 
 The Technical Instrument interface, for public testing. A redesigned

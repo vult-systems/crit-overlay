@@ -1,0 +1,137 @@
+<!doctype html>
+<!--
+  Source of docs/images/toolbar-anatomy-*.png and docs/images/keys-first-*.png.
+  Rendered by `python -m ui_lab.docs_graphics`, which also produces the toolbar
+  images and toolbar-geometry.js beside this file from the real app.
+  Open directly to preview: ?section=toolbar|keys&theme=light|dark
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crit Overlay documentation graphics</title>
+<style>
+@font-face{font-family:Inter;font-weight:400;src:url("../../../crit_overlay/fonts/Inter/Inter-Regular.ttf")}
+@font-face{font-family:Inter;font-weight:500;src:url("../../../crit_overlay/fonts/Inter/Inter-Medium.ttf")}
+@font-face{font-family:Inter;font-weight:600;src:url("../../../crit_overlay/fonts/Inter/Inter-SemiBold.ttf")}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;src:url("../../../crit_overlay/fonts/IBMPlexMono/IBMPlexMono-Regular.ttf")}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;src:url("../../../crit_overlay/fonts/IBMPlexMono/IBMPlexMono-Medium.ttf")}
+/* Tokens: the app's Stone, Graphite and Sage palettes (crit_overlay/theme.py). */
+:root{--bg:#fbf6ed;--inset:#dad6cd;--ink:#1f1e1c;--muted:#535250;--subtle:#878683;--rule:#c1bdb5;--sage:#6e8a6a}
+:root[data-theme=dark]{--bg:#1f1e1c;--inset:#171614;--ink:#efebe2;--muted:#a5a199;--subtle:#89867e;--rule:#3f3e3b;--sage:#90aa8d}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Segoe UI",sans-serif;margin:0;padding:28px 32px}
+.wrap{max-width:1240px;margin:0 auto}
+.mono{font-family:"IBM Plex Mono",Consolas,monospace}
+section[hidden]{display:none}
+.sec{display:flex;align-items:baseline;gap:14px;margin:0 0 22px}
+.sec h2{font-size:26px;line-height:1.15;letter-spacing:-.01em;margin:0;font-weight:600}
+.sec .num{color:var(--subtle);font-size:13px}
+.dots{flex:1;border-bottom:2px dotted var(--rule);transform:translateY(-5px)}
+/* Reading the toolbar: callouts above for the primary row, below for the properties row. */
+.anat{background:var(--inset);border-radius:10px;padding:14px clamp(12px,3vw,32px) 12px}
+.anat img{display:block;width:100%;height:auto}
+.scale{position:relative}
+.scale.top{height:84px}
+.scale.bottom{height:50px}
+.tick{position:absolute;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;font-size:12px;color:var(--muted);white-space:nowrap;z-index:1}
+.tick .k{color:var(--subtle);font-size:11px;font-family:"IBM Plex Mono",Consolas,monospace}
+.tick::before,.tick::after{width:0;border-left:2px dotted var(--subtle)}
+.scale.top .tick{bottom:calc(-1*var(--into,0px))}
+.scale.top .tick::after{content:"";height:calc(var(--h,14px) + var(--into,0px));margin-top:4px}
+.scale.bottom .tick{top:calc(-1*var(--up,0px))}
+.scale.bottom .tick::before{content:"";height:calc(var(--h,14px) + var(--up,0px));margin-bottom:4px}
+.scale.bottom .note{position:absolute;right:0;top:16px;line-height:18px;font-size:12px;color:var(--subtle)}
+/* Keys worth learning first. */
+kbd{font:500 12.5px/1 "IBM Plex Mono",Consolas,monospace;background:var(--bg);border:1px solid var(--rule);border-bottom-width:2px;border-radius:5px;padding:5px 7px;white-space:nowrap;color:var(--ink)}
+.map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px}
+.map section{border-top:1px solid var(--rule);padding-top:12px}
+.map h3{font-size:13px;color:var(--subtle);font-weight:500;margin:0 0 10px;font-family:"IBM Plex Mono",Consolas,monospace}
+.map dl{margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:9px 14px;align-items:baseline;font-size:15px}
+.map dd{margin:0;color:var(--muted)}
+.map dt{display:flex;gap:4px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<section id="toolbar">
+  <div class="sec"><h2>Reading the toolbar</h2><span class="dots"></span><span class="num mono">FG / 004</span></div>
+  <div class="anat" id="anat">
+    <div class="scale top" id="scale"></div>
+    <img id="toolbar-img" alt="">
+    <div class="scale bottom" id="scale2"><span class="note mono">Follows the current tool</span></div>
+  </div>
+</section>
+
+<section id="keys">
+  <div class="sec"><h2>Keys worth learning first</h2><span class="dots"></span><span class="num mono">FG / 005</span></div>
+  <div class="map">
+    <section><h3>CAPTURE</h3><dl>
+      <dt><kbd>R</kbd></dt><dd>Capture an area</dd>
+      <dt><kbd>Shift+R</kbd></dt><dd>Whole monitor</dd>
+      <dt><kbd>F9</kbd></dt><dd>Save and open</dd>
+      <dt><kbd>Ctrl+Alt+D</kbd></dt><dd>Show or hide, from any app</dd>
+      <dt><kbd>F7</kbd></dt><dd>Next monitor</dd>
+    </dl></section>
+    <section><h3>DRAW</h3><dl>
+      <dt><kbd>V</kbd></dt><dd>Select and edit</dd>
+      <dt><kbd>B</kbd><kbd>E</kbd></dt><dd>Brush, eraser</dd>
+      <dt><kbd>U</kbd></dt><dd>Shapes (press again to cycle)</dd>
+      <dt><kbd>T</kbd><kbd>K</kbd></dt><dd>Text, critique tools</dd>
+      <dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Size down, up</dd>
+    </dl></section>
+    <section><h3>VIEW</h3><dl>
+      <dt><kbd>M</kbd></dt><dd>Margin</dd>
+      <dt><kbd>G</kbd></dt><dd>Composition guides</dd>
+      <dt><kbd>Shift+G</kbd></dt><dd>Grayscale</dd>
+      <dt><kbd>Space</kbd></dt><dd>Hold and drag to pan</dd>
+      <dt><kbd>Ctrl+0</kbd></dt><dd>Fit to screen</dd>
+    </dl></section>
+    <section><h3>RECOVER</h3><dl>
+      <dt><kbd>Ctrl+Z</kbd></dt><dd>Undo (Ctrl+Shift+Z redoes)</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Back out one step, then hide. Never discards</dd>
+      <dt><kbd>F8</kbd></dt><dd>Pass-through to the app below</dd>
+      <dt><kbd>Tab</kbd></dt><dd>Hide the toolbar</dd>
+      <dt><kbd>Shift+Delete</kbd></dt><dd>Clear all (undoable)</dd>
+    </dl></section>
+  </div>
+</section>
+
+</div>
+<script src="toolbar-geometry.js"></script>
+<script>
+{
+  const q = new URLSearchParams(location.search);
+  const theme = q.get("theme") === "dark" ? "dark" : "light";
+  const only = q.get("section");
+  document.documentElement.dataset.theme = theme;
+  for (const id of ["toolbar", "keys"]) document.getElementById(id).hidden = !!only && only !== id;
+
+  // Labels and keys (checked against Overlay._install_shortcuts); positions
+  // are measured from the real toolbar by ui_lab/docs_graphics.py.
+  const G = window.TOOLBAR_GEOMETRY;
+  const primary = [["select","Select","V"],["brush","Brush","B"],["eraser","Eraser","E"],["shapes","Shapes","U"],
+    ["text","Text","T"],["critique","Critique","K"],["undo","Undo","Ctrl+Z"],["redo","Redo",""],["history","History","drag"],
+    ["clear","Clear all","Shift+Delete"],["area","Area","R"],["monitor","Monitor","Shift+R"],["save","Save","F9"],["more","More",""]];
+  const context = [["brush_chip","Brush","click to choose"],["size","Size","[ ]"],["opacity","Opacity","Alt+right-drag"],["color","Color",""]];
+  const tick = ([id, name, key], h) =>
+    `<span class="tick" style="left:${G.x[id]}%;--h:${h}px"><span>${name}</span>${key ? `<span class="k">${key}</span>` : ""}</span>`;
+  document.getElementById("scale").innerHTML = primary.map((p, i) => tick(p, i % 2 ? 44 : 12)).join("");
+  document.getElementById("scale2").insertAdjacentHTML("afterbegin", context.map(p => tick(p, 12)).join(""));
+
+  // Leaders run into the image: down to just above the primary row, up to
+  // just below the properties row.
+  const img = document.getElementById("toolbar-img");
+  const anat = document.getElementById("anat");
+  const fit = () => {
+    const h = img.clientHeight;
+    anat.style.setProperty("--into", Math.max(0, h * G.primary_top - 3) + "px");
+    anat.style.setProperty("--up", Math.max(0, h * (1 - G.context_bottom) - 3) + "px");
+  };
+  img.addEventListener("load", fit);
+  new ResizeObserver(fit).observe(img);
+  img.src = `toolbar-${theme}.png`;
+}
+</script>
+</body>
+</html>

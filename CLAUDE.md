@@ -13,6 +13,7 @@ python -W error -m compileall -q -f crit_overlay packaging tests ui_lab
 python packaging/check_docs.py                              # Markdown links and anchors
 python -m crit_overlay --selftest                           # real run from source; exit 0 = pass
 python -m ui_lab                                            # UI Lab: live gallery of the real widgets (dev only, not shipped)
+python -m ui_lab.docs_graphics                              # re-render the usage guide's toolbar diagram and key map (needs Edge or Chrome)
 packaging\build.bat                                         # locked build + verification + zip + SHA256SUMS
 ```
 
