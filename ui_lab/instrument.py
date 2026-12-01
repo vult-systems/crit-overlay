@@ -3,10 +3,9 @@ structure (the compact toolbar and HUD, Inter for the interface), B's
 micrographic language (dot-matrix icons, dot rules, dot tracks, glows), C's
 explanatory panels (diagrams drawn from the tool's settings), made compact.
 
-Icon rule: the creative tools and canvas settings, the instruments that
-make CritOverlay what it is, are a refined 11 x 11 dot-matrix family; the
-universal commands (select, undo, redo, delete, save, monitor, more) stay
-Phosphor, where instant recognition matters more than voice.
+Icons: one refined 11 x 11 dot-matrix family for the whole toolbar and
+Canvas HUD (tools, commands, canvas settings, critique tools, panel
+headers). Phosphor remains only in secondary places (the margin link).
 """
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -21,12 +20,17 @@ from . import micrographics as mg
 # Drawn for silhouette first: one-dot strokes, solid masses where the
 # shape needs weight (brush tip, analysis half, image in the margin).
 GLYPHS11 = {
-    "brush": ["........###", ".......####", "......####.", ".....####..", "....###....", "...##......",
-              "..###......", ".####......", "####.......", "###........", "##........."],
-    "eraser": [".....###...", "....#..##..", "...#..####.", "..#..######", ".#..######.", "#..######..",
-               ".#.#####...", "..####.....", "...##......", "...........", "#########.."],
-    "shapes": [".....#.....", "....#.#....", "...#...#...", "..#.....#..", ".#########.", "...........",
-               "#####..###.", "#...#.#...#", "#...#.#...#", "#...#.#...#", "#####..###."],
+    # A flat brush, upright: handle, ferrule, a gap where it crimps, the
+    # bristle block and its split tips. Chosen from five candidates
+    # (BRUSH_CANDIDATES) as the only one that reads as a brush at 22 px.
+    "brush": ["....###....", "....###....", "....###....", "....###....", "...#####...", "...........",
+              "..#######..", "..#######..", "..#######..", "..#######..", "...#.#.#..."],
+    # A block at 45 degrees: the sleeve solid, the rubber end open.
+    "eraser": [".....##....", "....####...", "...######..", "..#.######.", ".#...######", "#.....####.",
+               ".#.....##..", "..#...#....", "...#.#.....", "....#......", "..........."],
+    # Two shapes, not three: an open circle behind a solid square.
+    "shapes": ["..###......", ".#...#.....", "#.....#....", "#.....#....", "#...#######", ".#..#######",
+               "..#########", "....#######", "....#######", "....#######", "..........."],
     "text": ["###########", "#....#....#", ".....#.....", ".....#.....", ".....#.....", ".....#.....",
              ".....#.....", ".....#.....", ".....#.....", "....###....", "..........."],
     "callout": ["...#####...", "..#.....#..", ".#.......#.", ".#..###..#.", ".#..###..#.", ".#..###..#.",
@@ -45,8 +49,47 @@ GLYPHS11 = {
                 "...........", "#.........#", "#.........#", "#.........#", "####...####"],
     "backdrop": ["###########", "##.#.#.#..#", "#.#.#.#...#", "##.#.#....#", "#.#.#.....#", "##.#......#",
                  "#.#.......#", "##........#", "#.........#", "#.........#", "###########"],
+    # Commands, in the same family (they were Phosphor in the first D).
+    "select": ["#..........", "##.........", "###........", "####.......", "#####......", "######.....",
+               "#######....", "###.##.....", "##..##.....", "#....##....", ".....##...."],
+    "undo": ["...#.......", "..##.......", ".#########.", "..##......#", "...#......#", "..........#",
+             "..........#", ".........#.", "...######..", "...........", "..........."],
+    "trash": ["....###....", "###########", ".#.......#.", ".#.#.#.#.#.", ".#.#.#.#.#.", ".#.#.#.#.#.",
+              ".#.#.#.#.#.", ".#.#.#.#.#.", ".#.......#.", "..#######..", "..........."],
+    "save": [".....#.....", ".....#.....", ".....#.....", ".....#.....", "..#..#..#..", "...#.#.#...",
+             "....###....", ".....#.....", "#.........#", "#.........#", "###########"],
+    "monitor": ["###########", "#.........#", "#.........#", "#.........#", "#.........#", "#.........#",
+                "###########", ".....#.....", ".....#.....", "...#####...", "..........."],
+    "more": ["...........", "...........", "...........", "...........", "###.###.###", "###.###.###",
+             "###.###.###", "...........", "...........", "...........", "..........."],
 }
-PHOSPHOR_COMMANDS = {"select", "undo", "redo", "trash", "save", "monitor", "more", "link", "swatch"}
+GLYPHS11["redo"] = [row[::-1] for row in GLYPHS11["undo"]]
+
+# The first D's weak glyphs, kept for comparison.
+FIRST_D = {
+    "brush": ["........###", ".......####", "......####.", ".....####..", "....###....", "...##......",
+              "..###......", ".####......", "####.......", "###........", "##........."],
+    "eraser": [".....###...", "....#..##..", "...#..####.", "..#..######", ".#..######.", "#..######..",
+               ".#.#####...", "..####.....", "...##......", "...........", "#########.."],
+    "shapes": [".....#.....", "....#.#....", "...#...#...", "..#.....#..", ".#########.", "...........",
+               "#####..###.", "#...#.#...#", "#...#.#...#", "#...#.#...#", "#####..###."],
+}
+# Brush candidates, drawn and judged at 22 px (1x and 2x, on and off).
+BRUSH_CANDIDATES = (
+    ("Diagonal round", "reads as a feather or leaf", ["........###", ".......###.", "......###..", ".....###...",
+                                                      "....####...", "...#####...", "..#####....", "..####.....",
+                                                      ".###.......", ".##........", "#.........."]),
+    ("Brush and stroke", "a pen with a squiggle", [".........##", "........###", ".......###.", "......###..",
+                                                   ".....###...", "....##.....", "...........", ".##........",
+                                                   "#..#....##.", "....#..#...", ".....##...."]),
+    ("Upright round", "a drop or a bulb", [".....#.....", ".....#.....", ".....#.....", ".....#.....",
+                                           "....###....", "....###....", "...#####...", "...#####...",
+                                           "...#####...", "....###....", ".....#....."]),
+    ("Flat, crimped", "a ghost at 1x", [
+        "....###....", "....###....", "....###....", "....###....", "...#####...", "...#.#.#...",
+        "..#######..", "..#######..", "..#######..", "..#######..", "..#.#.#.#.."]),
+    ("Flat, ferrule gap", "chosen", None),
+)
 
 
 def draw_icon(p, r, name, color):
@@ -60,7 +103,7 @@ def draw_icon(p, r, name, color):
     if name == "swatch":   # the color panel's mark: a dot-matrix disc
         mg.draw_matrix(p, r, mg.GLYPHS["swatch"], color)
         return
-    pname = {"trash": "clear", "save": "snapshot", "capture": "region", "margin": "margin_band"}.get(name, name)
+    pname = {"capture": "region", "margin": "margin_band"}.get(name, name)
     icons.build_icon(pname, color, size=round(r.width())).paint(p, r.toRect())
 
 
@@ -302,3 +345,64 @@ def paint_curves(p, pal, r, current):
         p.setPen(QColor(pal.ink if on else pal.ink_muted))
         p.drawText(QRectF(box.left(), box.bottom() + 2, box.width(), 16), Qt.AlignmentFlag.AlignCenter, label)
 
+
+
+def _specimen_glyph(p, x, y, glyph, pal, label, note):
+    """One glyph: 1x and 2x renders magnified pixel for pixel, then the
+    true 22 px size inactive and on the active tile, a name and a verdict."""
+    for k, dpr in enumerate((1.0, 2.0)):
+        img = QImage(round(22 * dpr), round(22 * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+        img.setDevicePixelRatio(dpr)
+        img.fill(Qt.GlobalColor.transparent)
+        q = QPainter(img)
+        q.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        mg.draw_matrix(q, QRectF(0, 0, 22, 22), glyph, pal.ink, fill=fill_for(dpr))
+        q.end()
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        p.drawImage(QRectF(x + k * 62, y, 56, 56), img, QRectF(img.rect()))
+        p.restore()
+    mg.draw_matrix(p, QRectF(x + 128, y + 4, 22, 22), glyph, pal.ink, fill=0.86)
+    tile = QRectF(x + 124, y + 30, 30, 30)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(pal.active))
+    p.drawRoundedRect(tile, 6, 6)
+    mg.draw_matrix(p, tile.adjusted(4, 4, -4, -4), glyph, pal.active_ink, fill=0.86)
+    mg.caption(p, x, y + 76, label.upper(), pal, muted=False)
+    mg.caption(p, x, y + 90, note.upper(), pal)
+
+
+def study_refinement(p, r, pal):
+    """The brush candidates, the revised weak glyphs against the first D,
+    and the whole family at 22 px, inactive and active."""
+    x0, y0 = r.left() + 16, r.top() + 22
+    mg.caption(p, x0, y0, "BRUSH CANDIDATES  ·  1X AND 2X MAGNIFIED, THEN 22 PX OFF AND ON", pal)
+    for i, (label, note, glyph) in enumerate(BRUSH_CANDIDATES):
+        _specimen_glyph(p, x0 + i * 176, y0 + 14, glyph or GLYPHS11["brush"], pal, label, note)
+    chosen = QRectF(x0 + 4 * 176 - 6, y0 + 6, 176, 118)
+    p.setPen(QPen(QColor(pal.active), 1.5))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawRoundedRect(chosen, 6, 6)
+    y1 = y0 + 150
+    mg.caption(p, x0, y1, "REVISED  ·  FIRST D, THEN NOW", pal)
+    for i, name in enumerate(("eraser", "shapes")):
+        _specimen_glyph(p, x0 + i * 352, y1 + 14, FIRST_D[name], pal, f"{name}, first", "weak at 1x")
+        _specimen_glyph(p, x0 + i * 352 + 176, y1 + 14, GLYPHS11[name], pal, f"{name}, now",
+                        "sleeve and rubber" if name == "eraser" else "circle and square")
+    y2 = y1 + 150
+    mg.caption(p, x0, y2, "THE FAMILY AT 22 PX  ·  TOOLBAR AND HUD", pal)
+    for i, name in enumerate(GLYPHS11):
+        x = x0 + i * 46
+        on = name in ("brush", "guides")
+        if on:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(pal.active))
+            p.drawRoundedRect(QRectF(x - 4, y2 + 10, 30, 30), 6, 6)
+        mg.draw_matrix(p, QRectF(x, y2 + 14, 22, 22), GLYPHS11[name], pal.active_ink if on else pal.ink, fill=0.86)
+        p.save()
+        p.translate(x + 2, y2 + 58)
+        p.rotate(-90)
+        p.setFont(mg.mono(8))
+        p.setPen(QColor(pal.ink_subtle))
+        p.drawText(QPointF(-14, 8), name)
+        p.restore()

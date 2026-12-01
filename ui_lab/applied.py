@@ -90,6 +90,16 @@ class Style:
     radius = 10
     icon_size = 22
     hud_icon = 18
+    # Panel rhythm (px): edge padding, space after the header, between
+    # rows, under a section caption, extra space above a section, and the
+    # heights of control rows.
+    pad = 12
+    header_gap = 8
+    gap = 6
+    caption_gap = 4
+    section_top = 0
+    control_h = 20
+    seg_h = 24
 
     def __init__(self, pal):
         self.pal = pal
@@ -357,9 +367,47 @@ class Instrument(Style):
     """D / Technical Instrument: A's structure and Inter, B's micrographic
     language, C's diagrams made compact."""
     key = "D"
+    # One rhythm for every panel: 16 edge, 12 after the header, 8 between
+    # rows, 10 above a section and 6 under its caption.
+    pad = 16
+    header_gap = 12
+    gap = 8
+    caption_gap = 6
+    section_top = 10
+    control_h = 22
+    seg_h = 26
 
     def icon(self, p, r, name, color):
         ins.draw_icon(p, r, name, color)
+
+    def seg(self, p, r, options, selected):
+        """Equal-width segments that fill the row, so every group in every
+        panel shares its edges."""
+        P = self.pal
+        f = sans(11)
+        n = len(options)
+        w = (r.width() - 3 * (n - 1)) / n
+        for i, opt in enumerate(options):
+            b = QRectF(r.left() + i * (w + 3), r.top(), w, r.height())
+            on = opt == selected
+            p.setPen(QPen(QColor(P.active if on else P.border), 1))
+            p.setBrush(QColor(P.active) if on else Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(b.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+            text(p, b.left(), b.center().y() + 4, opt, f, P.active_ink if on else P.ink, Qt.AlignmentFlag.AlignCenter,
+                 w)
+
+    def toggle(self, p, r, label, on):
+        Style.toggle(self, p, r, label, on)
+
+    def labelled(self, p, r, label, draw_value):
+        """A label in the track's label column, its control after it: keeps
+        every row's labels and readouts on the same edges."""
+        f = QFont(theme.FONT_FAMILY)
+        f.setPixelSize(10)
+        f.setWeight(QFont.Weight.DemiBold)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
+        text(p, r.left(), r.center().y() + 4, label.upper(), f, self.pal.ink)
+        draw_value(QRectF(r.left() + 76, r.top(), r.width() - 76, r.height()))
 
     def value_font(self):
         return mono(11, QFont.Weight.Medium, 0.3)
@@ -404,37 +452,48 @@ class Panel:
     def __init__(self, style, w, title, sysid, icon):
         self.s, self.w = style, w
         self.ops = []
-        self.add(40 if style.key == "C" else 22, lambda p, r: style.header(p, r, title, sysid, icon), gap=8)
+        self.add(40 if style.key == "C" else 22, lambda p, r: style.header(p, r, title, sysid, icon),
+                 gap=style.header_gap)
 
-    def add(self, h, fn, gap=6):
-        self.ops.append((h, fn, gap))
+    def add(self, h, fn, gap=None):
+        self.ops.append((h, fn, self.s.gap if gap is None else gap))
         return self
 
+    def space(self, h):
+        """Extra room between sections (the style's section_top by default)."""
+        return self.add(0, lambda p, r: None, gap=h)
+
     def caption(self, s):
-        return self.add(12, lambda p, r: self.s.caption(p, r.left(), r.bottom() - 1, s), gap=4)
+        if self.s.section_top:
+            self.space(self.s.section_top)
+        return self.add(12, lambda p, r: self.s.caption(p, r.left(), r.bottom() - 1, s), gap=self.s.caption_gap)
 
     def slider(self, label, frac, value):
-        return self.add(20, lambda p, r: self.s.slider(p, r, label, frac, value))
+        return self.add(self.s.control_h, lambda p, r: self.s.slider(p, r, label, frac, value))
 
     def seg(self, options, selected):
-        return self.add(24, lambda p, r: self.s.seg(p, r, options, selected))
+        return self.add(self.s.seg_h, lambda p, r: self.s.seg(p, r, options, selected))
 
     def toggle(self, label, on):
-        return self.add(20, lambda p, r: self.s.toggle(p, r, label, on))
+        return self.add(self.s.control_h, lambda p, r: self.s.toggle(p, r, label, on))
 
     def rule(self):
-        return self.add(8, lambda p, r: self.s.rule(p, r))
+        if self.s.section_top:
+            self.space(self.s.section_top // 2)
+        return self.add(8, lambda p, r: self.s.rule(p, r), gap=self.s.gap + self.s.section_top // 2)
 
     def height(self):
-        return 12 + sum(h + g for h, _f, g in self.ops) + 6
+        body = sum(h + g for h, _f, g in self.ops) - (self.ops[-1][2] if self.ops else 0)
+        return self.s.pad + body + self.s.pad
 
     def paint(self, p, x, y):
         s = self.s
         r = QRectF(x, y, self.w, self.height())
         chrome(p, r, s.pal, s.radius, shadow=s.key != "C", hairline=s.key == "C")
-        cy = y + 12
+        cy = y + s.pad
         for h, fn, gap in self.ops:
-            fn(p, QRectF(x + 12, cy, self.w - 24, h))
+            if h:
+                fn(p, QRectF(x + s.pad, cy, self.w - 2 * s.pad, h))
             cy += h + gap
         return r
 
@@ -494,7 +553,8 @@ def brush_panel(s, w):
     pn.slider("Opacity", 0.8, "80%" if s.key == "D" else "080%")
     pn.caption("Pressure response")
     if s.key == "D":
-        pn.add(66, lambda p, r: ins.paint_curves(p, P, QRectF(r.left(), r.top(), 210, r.height()), "normal"))
+        pn.add(66, lambda p, r: ins.paint_curves(p, P, QRectF(r.left(), r.top(), r.width() + 6, r.height()),
+                                                 "normal"))
     elif s.key == "A":
         def row(p, r):
             s.seg(p, QRectF(r.left(), r.top(), 150, 24), ("Soft", "Normal", "Firm"), "Normal")
@@ -566,7 +626,8 @@ def color_panel(s, w):
         n = 6
         cw = r.width() / n
         for i, c in enumerate(cols):
-            cx = r.left() + (i % n) * cw + cw / 2
+            cx = (r.left() + 9 + (i % n) * (r.width() - 18) / (n - 1)) if s.key == "D" else \
+                r.left() + (i % n) * cw + cw / 2
             cy = r.top() + (i // n) * (22 if s.key != "C" else 30) + 10
             p.setPen(QPen(QColor(P.border_strong), 1))
             p.setBrush(QColor(c))
@@ -587,12 +648,85 @@ def color_panel(s, w):
     return pn
 
 
-def margin_panel(s, w):
+def margin_panel_d(s, w, sides=(120, 90, 120, 90), linked=False):
+    """D's margin panel: the diagram carries the widths (each inside its
+    own band, so nothing overhangs the panel), a Width row with the link
+    state, the presets, then color and opacity on the shared label column."""
     P = s.pal
     pn = Panel(s, w, "Margin", "002.1", "margin")
-    if s.key in ("C", "D"):
+    band_ink = palettes.get("graphite", 700)   # on the margin color (paper), whatever the theme
+
+    def diagram(p, r):
+        k = 0.2
+        img = QRectF(r.center().x() - 48, r.center().y() - 28, 96, 56)
+        t, rt, b, lt = (v * k for v in sides)
+        outer = img.adjusted(-lt, -t, rt, b)
+        p.setPen(QPen(QColor(P.ink), 1))
+        p.setBrush(QColor(palettes.get("paper", 50)))
+        p.drawRect(outer)
+        mg.halftone(p, img, 24, "#1F1E1C")   # the artwork: not theme ink
+        p.setPen(QPen(QColor(P.border_strong), 1, Qt.PenStyle.DotLine))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(img)
+        f = mono(9, QFont.Weight.DemiBold, 0.2)
+        for label, box in ((str(sides[0]), QRectF(img.left(), outer.top(), img.width(), t)),
+                           (str(sides[2]), QRectF(img.left(), img.bottom(), img.width(), b)),
+                           (str(sides[3]), QRectF(outer.left(), img.top(), lt, img.height())),
+                           (str(sides[1]), QRectF(img.right(), img.top(), rt, img.height()))):
+            p.setFont(f)
+            p.setPen(QColor(band_ink))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
+        # edge handles: the edges are what you drag
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(P.ink))
+        for c, horiz in ((QPointF(outer.center().x(), outer.top()), True),
+                         (QPointF(outer.center().x(), outer.bottom()), True),
+                         (QPointF(outer.left(), outer.center().y()), False),
+                         (QPointF(outer.right(), outer.center().y()), False)):
+            p.drawRoundedRect(QRectF(c.x() - (8 if horiz else 1.5), c.y() - (1.5 if horiz else 8),
+                                     16 if horiz else 3, 3 if horiz else 16), 1.5, 1.5)
+    pn.add(120, diagram)
+
+    def width_row(p, r):
+        def chip(rr):
+            label = "Linked" if linked else "Each side"
+            f = sans(11)
+            cw = advance(label, f) + 34
+            box = QRectF(rr.right() - cw, rr.top(), cw, rr.height())
+            p.setPen(QPen(QColor(P.border_strong), 1))
+            p.setBrush(QColor(P.surface_inset) if linked else Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+            icons.build_icon("link" if linked else "unlink", P.ink, size=14, weight="bold").paint(
+                p, QRectF(box.left() + 8, box.center().y() - 7, 14, 14).toRect())
+            text(p, box.left() + 26, box.center().y() + 4, label, f, P.ink)
+        s.labelled(p, r, "Width", chip)
+    pn.add(s.control_h, width_row)
+    pn.seg(("Off", "S", "M", "L", "Custom"), "Custom")
+    pn.rule()
+
+    def color_row(p, r):
+        def value(rr):
+            sw = QRectF(rr.left(), rr.center().y() - 9, 30, 18)
+            p.setPen(QPen(QColor(P.border_strong), 1))
+            p.setBrush(QColor(palettes.get("paper", 50)))
+            p.drawRoundedRect(sw, 4, 4)
+            text(p, rr.left() + 40, rr.center().y() + 4, "Paper 50", sans(11), P.ink_muted)
+            text(p, rr.right() - 70, rr.center().y() + 4, palettes.get("paper", 50), s.value_font(), P.ink_muted,
+                 Qt.AlignmentFlag.AlignRight, 70)
+        s.labelled(p, r, "Color", value)
+    pn.add(s.control_h, color_row)
+    pn.slider("Opacity", 1.0, "100%")
+    return pn
+
+
+def margin_panel(s, w):
+    if s.key == "D":
+        return margin_panel_d(s, w)
+    P = s.pal
+    pn = Panel(s, w, "Margin", "002.1", "margin")
+    if s.key == "C":
         def diagram(p, r):
-            img = QRectF(r.center().x() - 46, r.top() + (26 if s.key == "C" else 20), 92, 56)
+            img = QRectF(r.center().x() - 46, r.top() + 26, 92, 56)
             outer = img.adjusted(-24, -18, 24, 18)
             p.setPen(QPen(QColor(P.ink), 1))
             p.setBrush(QColor(palettes.get("paper", 50)))
@@ -610,9 +744,8 @@ def margin_panel(s, w):
                 text(p, x, y, lab, mono(8), P.ink)
             mg.leader(p, QPointF(outer.right() - 4, outer.bottom() - 4), QPointF(outer.right() + 8, r.bottom() - 6),
                       QPointF(outer.right() + 14, r.bottom() - 6), "UNLINKED", P)
-        pn.add(116 if s.key == "C" else 104, diagram)
-        if s.key == "C":
-            pn.caption("Drag an edge to size it")
+        pn.add(116, diagram)
+        pn.caption("Drag an edge to size it")
         pn.seg(("Off", "S", "M", "L", "Custom"), "Custom")
     else:
         pn.seg(("Off", "S", "M", "L", "Custom") if s.key == "B" else ("Off", "60", "120", "200", "Custom"),
@@ -732,8 +865,9 @@ def callout_panel(s, w, mag=2.0):
     def illustration(p, r):
         sr = 10
         br = sr * mag * {"C": 1.9, "D": 1.5}.get(s.key, 1.4)
-        sx, sy = r.left() + 30, r.bottom() - 16
-        bx, by = r.right() - br - 52, r.top() + br + 4
+        sx, sy = r.left() + (18 if s.key == "D" else 30), r.bottom() - 16
+        bx = r.center().x() + 18 if s.key == "D" else r.right() - br - 52
+        by = r.top() + br + 4
         p.setPen(QPen(QColor(P.ink_subtle), 1, Qt.PenStyle.DashLine))
         p.drawLine(QPointF(sx, sy - sr), QPointF(bx - br * 0.7, by + br * 0.7))
         p.drawLine(QPointF(sx + sr, sy), QPointF(bx + br * 0.2, by + br * 0.98))
@@ -756,7 +890,7 @@ def callout_panel(s, w, mag=2.0):
             mg.leader(p, QPointF(bx + br * 0.7, by - br * 0.7), QPointF(bx + br + 6, by - br - 2),
                       QPointF(bx + br + 12, by - br - 2), f"x{mag:.1f}", P)
     if s.key in ("A", "C", "D"):
-        pn.add({"A": 58, "C": 92, "D": 70}[s.key], illustration)
+        pn.add({"A": 58, "C": 92, "D": 72}[s.key], illustration)
     pn.seg(("Ellipse", "Rect"), "Ellipse")
     pn.slider("Zoom", (mag - 1) / 3, f"{mag:.1f}x")
     pn.toggle("Connector lines", True)
@@ -1119,8 +1253,8 @@ def paint_context(key, panel):
             text(p, mx - 13, my + 4, str(i + 1), mono(12, QFont.Weight.Bold, 0), "#1F1E1C", Qt.AlignmentFlag.AlignCenter,
                  26)
         text(p, margin.left() + 8, margin.bottom() - 10, "Check the horizon line", sans(13), MARK)
-        tb = toolbar(s, p, r.left() + 60, r.top() + 18, 820)
-        hud(s, p, r.left() + 60, margin.bottom() + 16, 820)
+        tb = toolbar(s, p, r.left() + 40, r.top() + 18, 860)   # the sheet's width: room for every group
+        hud(s, p, r.left() + 40, margin.bottom() + 16, 860)
         pn = panel(s, PANEL_W)
         pn.paint(p, r.right() - PANEL_W - 24, tb.bottom() + 24)
     paint.__qualname__ = f"applied_context_{key}_{panel.__name__}"
@@ -1415,15 +1549,16 @@ def converged(page):
     v.addWidget(Plate(frame, paint_toolbar_only("D"), None, 900, 214))
     page.body.addWidget(frame)
 
-    frame, v = card(page, "D  icons at actual size")
-    lab = QLabel("Every instrument glyph at 22 px, rendered at 1x and 2x and magnified without smoothing, beside "
-                 "B's 9 x 9 and Phosphor. The 11 x 11 grid gives a 2 px cell, the weight of Phosphor regular; "
-                 "brush, text, callout, spotlight, guides, margin and capture hold their silhouettes at 1x.", frame)
+    frame, v = card(page, "D  icon refinement at actual size")
+    lab = QLabel("One 11 x 11 family for the whole toolbar and HUD. The brush was chosen from five candidates drawn "
+                 "and judged at 22 px; eraser and shapes are redrawn; select, undo, redo, delete, save, monitor and "
+                 "more join the family. 1x renders use full cells (crisp pixels), 2x and up separate the dots.",
+                 frame)
     lab.setObjectName("LabBlurb")
     lab.setWordWrap(True)
     lab.setMaximumWidth(1060)
     v.addWidget(lab)
-    v.addWidget(Plate(frame, ins.study_icons, None, 900, 52 + len(ins.GLYPHS11) * 74 + 24))
+    v.addWidget(Plate(frame, ins.study_refinement, None, 920, 448))
     row = QWidget(frame)
     hl = QHBoxLayout(row)
     hl.setContentsMargins(0, 0, 0, 0)
