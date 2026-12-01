@@ -24,7 +24,7 @@ from crit_overlay.ui_widgets import (ChipButton, Collapsible, FontCombo, HatchRu
                                      size_field)
 
 from .layout import FlowLayout, LabCombo, card, row, specimen
-from . import margin_studies, studies
+from . import margin_studies, micrographics, studies
 from .sandbox import MODES, embed, fresh, sample_image
 
 
@@ -843,5 +843,16 @@ class MarginStudiesPage(Page):
         self.preview.update()
 
 
+class MicrographicsPage(Page):
+    title, group = "Micrographics studies", "Studies"
+    blurb = ("Art direction experiments from the micrographic references: dot-matrix and stippled icons, "
+             "halftone, dot meters, technical illustrations, spec sheets and identifiers, rules and status. "
+             "Each study is drawn on a Light and a Dark plate; the first card uses real production widgets in the "
+             "lab's appearance. Lab only: nothing here is in the app.")
+
+    def build(self):
+        micrographics.build(self)
+
+
 PAGES = (TokensPage, PaletteStudiesPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage,
-         PanelsPage, LayoutPage, MarginStudiesPage)
+         PanelsPage, LayoutPage, MarginStudiesPage, MicrographicsPage)
