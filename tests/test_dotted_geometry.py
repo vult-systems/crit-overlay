@@ -145,23 +145,34 @@ class MarkerAppearanceTests(CritiqueCase):
         m.extra["text"] = "dark"
         self.assertEqual(brush.marker_text_color(m).name(), "#111113")
 
-    def test_appearance_edits_undo_and_keep_the_numbering(self):
+    def test_marker_settings_configure_the_next_marker_only(self):
         o = self.o
         o._set_mode("marker")
         self.click_doc(100, 100)
         self.click_doc(200, 100)
         m = o.history.strokes[-1]
         steps = len(o.history.undo_stack)
-        o._set_marker_look("solid")            # the marker just made, and the next
-        self.assertEqual(brush.marker_look(o.history.strokes[-1]), "solid")
-        self.assertEqual(o.marker_look, "solid")
-        self.assertEqual(len(o.history.undo_stack), steps + 1)
-        self.assertEqual(o.marker_next, 3, "an appearance change leaves the numbering alone")
+        # Appearance, shape, size, color, opacity: the next marker, never
+        # the one just placed.
+        o._set_marker_look("solid")
+        o._set_marker_style("square")
+        o._set_marker_size(48)
+        o._set_outline(3, "marker")
+        o._set_marker_text("dark")
+        o._set_color(QColor(0, 0, 255))
+        o._set_opacity(50)
+        self.assertIs(o.history.strokes[-1], m, "the placed marker is untouched")
+        self.assertEqual((brush.marker_look(m), m.variant, m.opacity), ("dotted", "circle", 1.0))
+        self.assertEqual(len(o.history.undo_stack), steps, "no edit steps")
+        self.assertEqual(o.marker_next, 3, "the numbering goes on")
+        self.click_doc(300, 100)
+        n = o.history.strokes[-1]
+        self.assertEqual((n.text, brush.marker_look(n), n.variant, n.extra["text"]), ("3", "solid", "square", "dark"))
+        self.assertAlmostEqual(brush.local_rect(n).width() * o._view_scale(), 48, delta=0.01)
+        self.assertAlmostEqual(n.size * o._view_scale(), 3, places=6)
+        self.assertEqual((n.color.name(), n.opacity), ("#0000ff", 0.5))
         o.undo()
-        self.assertIs(o.history.strokes[-1], m)
-        self.assertEqual(o.marker_next, 3)
-        o.undo()
-        self.assertEqual(o.marker_next, 2, "undoing marker 2 still gives its number back")
+        self.assertEqual(o.marker_next, 3, "undoing marker 3 gives its number back")
         # A selected marker: only it changes.
         o._set_mode("select")
         self.click_doc(100, 100)

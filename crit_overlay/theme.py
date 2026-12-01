@@ -272,6 +272,7 @@ PANEL_IDS = {
     "critique": "001.4",
     "color": "001.5",
     "prefs": "001.6",
+    "fill": "001.7",
     "hud": "002",
     "margin": "002.1",
     "backdrop": "002.2",

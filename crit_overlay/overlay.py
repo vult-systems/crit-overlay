@@ -56,6 +56,7 @@ from .brush_popup import BrushPopup
 from .color_popup import ColorPopup
 from .config import AppConfig
 from .models import CRITIQUE, SHAPES, History, Stroke, TextStyle
+from .fill_popup import FillPopup, fill_icon
 from .critique_popup import (CRITIQUE_NAMES, OUTLINE_RANGE, CritiquePopup, dim_field, marker_size_field, next_field,
                              outline_field, zoom_field)
 from .instrument import HistoryStrip
@@ -934,15 +935,9 @@ class Overlay(QWidget):
         self.callout_shape = "ellipse"   # or "rect"
         self.callout_mag = 2.0
         self.callout_lines = True
-        self.marker_look = "dotted"      # brush.MARKER_LOOKS: dotted or solid outline, or filled
-        # Geometry is dotted by default: rectangles, ellipses, lines and
-        # arrows ("shape"), callout outlines and connectors, spotlight edges
-        # (strokes.STYLES); outlined markers by marker_look.
-        self.line_styles = {"shape": "dotted", "callout": "dotted", "spotlight": "dotted"}
-        # Outline widths (on-screen px) per family, as drawn: a dotted
-        # line's dots are this wide. Apart from an annotation's size (a
-        # callout's view, a marker's size).
-        self.outlines = dict.fromkeys(("shape", "callout", "spotlight", "marker"), strokes.DEFAULT_WIDTH)
+        # A rectangle's or ellipse's fill: off to start, its own color and
+        # opacity; outline False draws the fill alone.
+        self.shape_fill = {"on": False, "color": C.DEFAULT_COLOR, "opacity": 0.3, "outline": True}
 
     @property
     def line_style(self):
@@ -981,6 +976,13 @@ class Overlay(QWidget):
         self.margin_color = saved["margin_color"]  # #RRGGBB
         self.margin_opacity = saved["margin_opacity"]
         self._toolbar_positions = dict(saved["toolbar_positions"])
+        # Geometric defaults (config.GEOMETRY_DEFAULTS: dotted, 1.5 px): line
+        # styles of shapes, callouts and spotlight edges; outline widths
+        # (on-screen px, as drawn: a dotted line's dots are this wide) of
+        # shapes, callouts, spotlights and markers; the markers' appearance.
+        self.line_styles = dict(saved["line_styles"])
+        self.outlines = dict(saved["outlines"])
+        self.marker_look = saved["marker_look"]
 
     def _position_pass_through_badge(self):
         # A separate top-level window, so this uses global screen
@@ -1284,10 +1286,10 @@ class Overlay(QWidget):
     _PROPS = {
         "brush": ("preset", "size", "opacity", "color"),
         "eraser": ("eraser_style", "size", "opacity"),
-        "shape": ("shape_type", "line_style", "outline", "opacity", "color"),
+        "shape": ("shape_type", "line_style", "outline", "opacity", "color", "fill"),
         "text": ("text", "text_size", "opacity", "color"),
         "select_text": ("text", "text_size", "rotation", "opacity", "color"),
-        "select_shape": ("line_style", "outline", "rotation", "opacity", "color"),
+        "select_shape": ("line_style", "outline", "rotation", "opacity", "color", "fill"),
         "select_line": ("line_style", "outline", "opacity", "color"),
         # Critique tools: the three tools (each opens its panel, where every
         # setting is) and quick controls for the ones used most.
@@ -1470,6 +1472,16 @@ class Overlay(QWidget):
         self._hoverable(self.color_btn, "Color: palette, any color, HEX, recent, favorites")
         h.addWidget(self.color_btn)
 
+        w, h = section("fill")
+        # Rectangles and ellipses: the fill as a swatch (struck through when
+        # off) opening the Fill panel. The outline keeps the row's color,
+        # opacity, width and line style.
+        self.fill_btn = ChipButton(w, icon_size=16)
+        self.fill_btn.setFixedWidth(56)
+        self.fill_btn.clicked.connect(lambda: self._show_fill_popup(self.fill_btn))
+        self._hoverable(self.fill_btn, "Fill: on or off, its own color and opacity, outline on or off")
+        h.addWidget(self.fill_btn)
+
         w, h = section("hint")
         self.props_hint = QLabel("", w)
         self.props_hint.setObjectName("Hint")
@@ -1542,9 +1554,17 @@ class Overlay(QWidget):
             f.update()
         self._density = density
 
+    def _props_for(self, ctx):
+        """The sections a context shows: the fill only for rectangles and
+        ellipses."""
+        names = self._PROPS.get(ctx, ())
+        if ctx == "shape" and self.mode not in brush.FILLABLE:
+            names = tuple(n for n in names if n != "fill")
+        return names
+
     def _row_widths(self):
         """(tool row, current properties row) widths, laid out as shown."""
-        shown = [self._props_sections[n] for n in self._PROPS.get(self._props_context(), ())]
+        shown = [self._props_sections[n] for n in self._props_for(self._props_context())]
         for i, w in enumerate(shown):
             w.divider.setVisible(i > 0)
             # the first section starts flush (no divider, no gap)
@@ -1595,7 +1615,7 @@ class Overlay(QWidget):
         self._sync_line_style()
         panel_off = self.panel.isHidden() and self.panel.testAttribute(Qt.WidgetAttribute.WA_WState_ExplicitShowHide)
         ctx = self._props_context()
-        wanted = set() if panel_off else set(self._PROPS.get(ctx, ()))
+        wanted = set() if panel_off else set(self._props_for(ctx))
         for name, w in self._props_sections.items():
             w.setVisible(name in wanted)
         if wanted:
@@ -1606,6 +1626,7 @@ class Overlay(QWidget):
                 b.setChecked(shape == self.mode)
             self._sync_critique_widgets()
             self._sync_outline_field()
+            self._sync_fill()
             self._sync_angle_field(self.selection)
             self.props_hint.setText(self._HINTS.get(ctx, ""))
             self._sync_size_slider()
@@ -2147,7 +2168,7 @@ class Overlay(QWidget):
             return
         pixmap, origin = layer
         painter.save()
-        painter.setOpacity(max(0.01, min(1.0, stroke.opacity)))
+        painter.setOpacity(max(0.01, min(1.0, brush.composite_opacity(stroke))))
         painter.drawPixmap(origin, pixmap)
         painter.restore()
 
@@ -2562,6 +2583,9 @@ class Overlay(QWidget):
             toolbar_positions=self._toolbar_positions,
             brush_cursor=self.brush_cursor,
             appearance=self.appearance,
+            line_styles=self.line_styles,
+            outlines=self.outlines,
+            marker_look=self.marker_look,
         )
 
     # State setters. Every mutable tool property goes through one of these,
@@ -2705,10 +2729,12 @@ class Overlay(QWidget):
     # -- critique tools and geometry settings --------------------------------------------
     #
     # One rule for every geometric and critique setting (line style, outline
-    # width, a tool's own options): with nothing to edit it sets the next
-    # annotation; an annotation just made with the tool, while the tool is
-    # still active, takes it and so does the next; a selected annotation
-    # takes it alone. Edits are single undo steps (merged while scrubbed).
+    # width, fill, a tool's own options): with nothing to edit it sets the
+    # next annotation; an annotation just made with the tool, while the tool
+    # is still active, takes it and so does the next; a selected annotation
+    # takes it alone. Markers are placed in runs, so theirs only ever set
+    # the next one unless a marker is selected. Edits are single undo steps
+    # (merged while scrubbed).
 
     CRITIQUE_CONTEXTS = ("callout", "spotlight", "marker", "select_callout", "select_spotlight", "select_marker")
 
@@ -2775,7 +2801,8 @@ class Overlay(QWidget):
         if self.mode == "select":
             return s if s is not None and self._family(s.shape) == family else None
         t = self._last_made
-        if t is not None and t.shape == self.mode and self._family(t.shape) == family and self.history.contains(t):
+        if (family != "marker" and t is not None and t.shape == self.mode and self._family(t.shape) == family
+                and self.history.contains(t)):
             return t
         return None
 
@@ -2788,6 +2815,7 @@ class Overlay(QWidget):
         target = self._edit_target(family)
         if not self._is_selected(target):
             set_default()
+            self._save_settings()   # the geometric defaults are preferences
         if target is not None and apply is not None:
             self._modify_target(target, apply, merge_key)
         self._sync_critique_widgets()
@@ -2989,6 +3017,61 @@ class Overlay(QWidget):
             st.size = size
             st.extra["outline"] = True
         self._edit(family, lambda: self.outlines.__setitem__(family, px), apply, "outline")
+
+    def fill_state(self):
+        """The fill the Fill panel and chip show: the rectangle or ellipse
+        it edits (selected, or just made), otherwise the next one's."""
+        t = self._edit_target("shape")
+        if t is not None and t.shape in brush.FILLABLE:
+            fill = t.extra.get("fill")
+            return {"on": bool(fill), "color": fill or self.shape_fill["color"],
+                    "opacity": float(t.extra.get("fill_opacity", self.shape_fill["opacity"])),
+                    "outline": brush.has_outline(t)}
+        return dict(self.shape_fill)
+
+    def _set_fill(self, **values):
+        """Fill on or off, its color, its opacity, or the outline on or off,
+        by the rule above. A fill-only shape needs its fill: turning the
+        fill off brings the outline back, and the outline turns off only
+        with a fill."""
+        new = self.fill_state()
+        new.update(values)
+        if not new["on"]:
+            new["outline"] = True
+
+        def defaults():
+            self.shape_fill.update(new)
+
+        def apply(s):
+            if s.shape not in brush.FILLABLE:
+                return
+            for key in ("fill", "fill_opacity", "outline_on"):
+                s.extra.pop(key, None)
+            if new["on"]:
+                s.extra.update(fill=QColor(new["color"]).name(), fill_opacity=float(new["opacity"]),
+                               outline_on=bool(new["outline"]))
+        self._edit("shape", defaults, apply, "fill_opacity" if set(values) == {"opacity"} else None)
+        self._sync_fill()
+
+    def _sync_fill(self):
+        btn = getattr(self, "fill_btn", None)
+        if btn is None:
+            return
+        st = self.fill_state()
+        btn.setIcon(fill_icon(st))
+        pop = getattr(self, "_fill_popup", None)
+        if pop is not None and pop.isVisible():
+            pop.sync()
+
+    def _show_fill_popup(self, anchor):
+        if getattr(self, "_fill_popup", None) is None:
+            self._fill_popup = FillPopup(self)
+        self._fill_popup.show_below(anchor)
+
+    def _show_fill_color_popup(self, anchor):
+        if getattr(self, "_fill_color_popup", None) is None:
+            self._fill_color_popup = ColorPopup(self, target="fill")
+        self._fill_color_popup.show_below(anchor)
 
     def _set_line_style(self, style, family=None):
         """Solid, dotted or dashed, for a family (the properties row's: the
@@ -4347,6 +4430,9 @@ class Overlay(QWidget):
         self.current = Stroke(self.color, base / self._view_scale(), strength, use_eraser, shape)
         if shape is not None:
             self.current.extra = {"line": self.line_styles["shape"], "outline": True}
+            f = self.shape_fill
+            if shape in brush.FILLABLE and f["on"]:
+                self.current.extra.update(fill=f["color"], fill_opacity=f["opacity"], outline_on=f["outline"])
         self._live_layer = None
         self._live_layer_origin = None
         if shape is not None:
@@ -4957,7 +5043,7 @@ class Overlay(QWidget):
             if layer is not None:
                 pixmap, origin = layer
                 painter.save()
-                painter.setOpacity(max(0.01, min(1.0, stroke.opacity)))
+                painter.setOpacity(max(0.01, min(1.0, brush.composite_opacity(stroke))))
                 painter.drawPixmap(origin, pixmap)
                 painter.restore()
             return
@@ -5253,7 +5339,8 @@ class Overlay(QWidget):
                     # it can't reach through to the backdrop the way the
                     # eraser does. No buffer needed.
                     painter.save()
-                    painter.setOpacity(max(0.01, min(1.0, self.current.opacity)))
+                    live = brush.composite_opacity(self.current) if self.current.shape else self.current.opacity
+                    painter.setOpacity(max(0.01, min(1.0, live)))
                     self._paint_live(painter)
                     painter.restore()
 

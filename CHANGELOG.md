@@ -33,6 +33,14 @@
   next annotation, the one just made with the still-active tool and the
   next, or only the selected one.
 - Each critique tool keeps its own outline width and line style.
+- Marker settings (appearance, shape, size, number color, color, opacity)
+  set up the next marker and leave the one just placed alone; select a
+  marker to edit it.
+- The marker Next control covers 1 to 99 and steps one number per drag
+  step or scroll; higher numbers, up to 999, by typing.
+- Callout connectors are the outer tangents of the source and view (their
+  outer corners for rect callouts), on the canvas and in the critique
+  panel's illustration alike.
 - Brush options shows the stabilizer and the brush cursor directly.
   Preferences keeps only app-wide settings (appearance, input diagnostic,
   startup, reset); the pressure response, stabilizer and brush cursor are
@@ -48,6 +56,9 @@
 - Numbered markers come as a dotted outline (the default), a solid outline
   or filled, for circles and squares, with an outline width.
 - Spotlight edges have a line style (Solid, Dotted, Dashed).
+- Optional fills for rectangles and ellipses, with their own color and
+  opacity, and fill-only shapes (outline off), from a Fill panel opened by
+  the fill swatch in the properties row.
 - The composition guides' width takes half-pixel steps.
 
 **Fixed**
@@ -55,6 +66,13 @@
 - The Margin chip's on tile sits under its icon.
 - Changing the line style right after drawing a callout changed only the
   next callout; it now changes that one too.
+
+**Settings**
+
+- The geometric defaults are saved: line styles and outline widths of
+  shapes, callouts and spotlights, the markers' outline width and
+  appearance. Files from earlier versions start from dotted 1.5 px lines;
+  Reset to factory defaults restores them.
 
 ## v2.0.0
 

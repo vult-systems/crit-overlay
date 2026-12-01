@@ -17,6 +17,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from . import brush
 from . import constants as C
 from . import guides as guides_mod
 from . import strokes
@@ -766,10 +767,15 @@ class CritiqueDiagram(QWidget):
         p.end()
 
     @staticmethod
-    def _shape(rect, kind):
+    def _shape(rect, kind, rounded=True):
+        """rounded=False: a callout's rect, square-cornered like the canvas's,
+        so the connectors meet its corners."""
         path = QPainterPath()
         if kind in ("rect", "square"):
-            path.addRoundedRect(rect, 3, 3)
+            if rounded:
+                path.addRoundedRect(rect, 3, 3)
+            else:
+                path.addRect(rect)
         else:
             path.addEllipse(rect)
         return path
@@ -791,23 +797,25 @@ class CritiqueDiagram(QWidget):
         s = QPointF(r.left() + 18, r.bottom() - 16)
         b = QPointF(r.center().x() + 18, r.top() + big_r + 8)
         outline = o.outline_for("callout")
+        source, view = self._ring(s, src_r), self._ring(b, big_r)
         if st["callout_lines"]:
+            # The canvas's own connector geometry: the outer tangents of the
+            # two rings, or the edges joining the two rects' outer corners.
             pen = QPen(QColor(P.ink_subtle), 1.0, Qt.PenStyle.DashLine)
             if style != "solid":
                 strokes.apply(pen, style)
             p.setPen(pen)
-            p.drawLine(QPointF(s.x(), s.y() - src_r), QPointF(b.x() - big_r * 0.7, b.y() + big_r * 0.7))
-            p.drawLine(QPointF(s.x() + src_r, s.y()), QPointF(b.x() + big_r * 0.2, b.y() + big_r * 0.98))
-        view = self._ring(b, big_r)
+            for a, z in brush.connector_lines(kind, source, view):
+                p.drawLine(a, z)
         p.save()
-        p.setClipPath(self._shape(view.adjusted(3, 3, -3, -3), kind))
+        p.setClipPath(self._shape(view.adjusted(3, 3, -3, -3), kind, rounded=False))
         p.fillRect(view, QColor(P.surface))
         halftone(p, view, None, 3.2, P.ink)
         p.restore()
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(outline_pen(o.color, outline, style))
-        for c, radius in ((s, src_r), (b, big_r)):
-            p.drawPath(self._shape(self._ring(c, radius), kind))
+        for ring in (source, view):
+            p.drawPath(self._shape(ring, kind, rounded=False))
         leader(p, QPointF(b.x() + big_r * 0.7, b.y() - big_r * 0.7), QPointF(b.x() + big_r + 6, b.y() - big_r - 2),
                QPointF(b.x() + big_r + 12, b.y() - big_r - 2), f"x{mag:.1f}", P.ink)
 

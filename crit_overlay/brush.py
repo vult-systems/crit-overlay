@@ -427,30 +427,63 @@ def callout_bounds(stroke):
     return src.united(dest) if dest is not None else src
 
 
-def _support(kind, rect, nx, ny):
-    """The point of an ellipse or rect furthest along (nx, ny)."""
-    c = rect.center()
-    if kind in ("ellipse", "circle"):
-        rx, ry = rect.width() / 2, rect.height() / 2
-        k = math.hypot(nx * rx, ny * ry) or 1.0
-        return QPointF(c.x() + rx * rx * nx / k, c.y() + ry * ry * ny / k)
-    return QPointF(rect.right() if nx >= 0 else rect.left(), rect.bottom() if ny >= 0 else rect.top())
+def _outline_points(kind, rect, samples=360):
+    """A convex outline as points: a rect's corners, or an ellipse sampled
+    finely enough that a tangent found on it is off by under 1e-4 of its
+    radius."""
+    if kind not in ("ellipse", "circle"):
+        return [rect.topLeft(), rect.topRight(), rect.bottomRight(), rect.bottomLeft()]
+    c, rx, ry = rect.center(), rect.width() / 2, rect.height() / 2
+    return [QPointF(c.x() + rx * math.cos(t), c.y() + ry * math.sin(t))
+            for t in (2 * math.pi * i / samples for i in range(samples))]
+
+
+def _hull(points):
+    """Convex hull, counter-clockwise (monotone chain). points: (x, y, tag)."""
+    pts = sorted(set(points))
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for pt in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], pt) <= 0:
+            lower.pop()
+        lower.append(pt)
+    for pt in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], pt) <= 0:
+            upper.pop()
+        upper.append(pt)
+    return lower[:-1] + upper[:-1]
+
+
+def connector_lines(kind, src, dest):
+    """The two lines that join a magnifier's source to its view: the outer
+    common tangents of the two outlines (ellipses), or the edges joining
+    their outer corners (rects). Each line touches both outlines and
+    crosses neither. [(on src, on dest)], or [] when the two overlap.
+    Shared by the canvas and the critique panel's illustration."""
+    if src.intersects(dest):
+        return []
+    pts = [(p.x(), p.y(), 0) for p in _outline_points(kind, src)]
+    pts += [(p.x(), p.y(), 1) for p in _outline_points(kind, dest)]
+    hull = _hull(pts)
+    lines = []
+    for i, a in enumerate(hull):
+        b = hull[(i + 1) % len(hull)]
+        if a[2] != b[2]:
+            on_src, on_dest = (a, b) if a[2] == 0 else (b, a)
+            lines.append((QPointF(on_src[0], on_src[1]), QPointF(on_dest[0], on_dest[1])))
+    return lines if len(lines) == 2 else []
 
 
 def callout_lines(stroke):
-    """Two lines joining the source to the destination along their outer
-    sides, as a magnifier is usually drawn."""
-    src = callout_source_rect(stroke)
+    """The callout's connector lines (connector_lines)."""
     dest = stroke.extra.get("dest")
     if dest is None:
         return []
-    dx, dy = dest.center().x() - src.center().x(), dest.center().y() - src.center().y()
-    d = math.hypot(dx, dy)
-    if d < 1e-6 or src.intersects(dest):
-        return []
-    nx, ny = -dy / d, dx / d
-    kind = stroke.variant or "ellipse"
-    return [(_support(kind, src, sx * nx, sx * ny), _support(kind, dest, sx * nx, sx * ny)) for sx in (1, -1)]
+    return connector_lines(stroke.variant or "ellipse", callout_source_rect(stroke), dest)
 
 
 def line_style(stroke):
@@ -471,10 +504,50 @@ def stroke_pen(stroke, color, style=None, width=None):
                       line_style(stroke) if style is None else style, dot_weight(stroke))
 
 
+FILLABLE = ("rect", "ellipse")
+
+
+def fill_color(stroke):
+    """A rectangle's or ellipse's fill, its own color and opacity, or None."""
+    fill = stroke.extra.get("fill") if stroke.shape in FILLABLE else None
+    if not fill:
+        return None
+    c = QColor(fill)
+    c.setAlphaF(max(0.0, min(1.0, float(stroke.extra.get("fill_opacity", 1.0)))))
+    return c
+
+
+def has_outline(stroke):
+    """False only for a fill-only shape."""
+    return stroke.extra.get("outline_on", True) or fill_color(stroke) is None
+
+
+def composite_opacity(stroke):
+    """The opacity a shape's layer is composited at. A filled shape carries
+    its outline's and its fill's opacities in the layer itself, so the two
+    stay independent."""
+    return 1.0 if fill_color(stroke) is not None else stroke.opacity
+
+
 def paint_styled_shape(painter, stroke, color):
     """Rectangles, ellipses, lines and arrows in their line style. An arrow's
-    head stays solid, so it always reads as a head."""
+    head stays solid, so it always reads as a head. A filled rectangle or
+    ellipse: the fill, then its outline (if any) over it, each at
+    its own opacity."""
     style = line_style(stroke)
+    fill = fill_color(stroke)
+    if fill is not None:
+        path = shape_path(stroke)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.fillPath(path, fill)
+        if not has_outline(stroke):
+            return
+        color = QColor(color)
+        color.setAlphaF(max(0.01, min(1.0, stroke.opacity)))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(stroke_pen(stroke, color))
+        painter.drawPath(path)
+        return
     painter.setBrush(Qt.BrushStyle.NoBrush)
     if stroke.shape == "arrow" and style != "solid":
         (a, _), (b, _) = stroke.points[0], stroke.points[-1]

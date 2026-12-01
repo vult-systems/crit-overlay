@@ -128,9 +128,17 @@ class ScrubField(QWidget):
     resetRequested = Signal()
 
     def __init__(self, caption, lo, hi, to_pos, from_pos, fmt, parse, step, tooltip="", parent=None,
-                 positions=1000, width=88, title=None, reset_label=None, track=False, icon=None):
+                 positions=1000, width=88, title=None, reset_label=None, track=False, icon=None, limit=None,
+                 step_px=None):
         super().__init__(parent)
         self.caption = caption
+        # limit: the highest value at all, past the track's hi, reached by
+        # typing (and the wheel); the track and drags cover lo..hi.
+        self.limit = hi if limit is None else limit
+        # step_px: drags move one step per this many pixels (on the rail
+        # too), for whole-number values that need precision; None scrubs
+        # the range over PX_PER_RANGE and follows the knob on the rail.
+        self.step_px = step_px
         # An icon in place of the caption (compact style), for a quantity
         # with no short word: Rotation.
         self._caption_icon = icons.build_icon(icon, "ink_muted", size=14, weight="bold") if icon else None
@@ -144,6 +152,7 @@ class ScrubField(QWidget):
         self._fmt, self._parse, self._step = fmt, parse, step
         self._value = lo
         self._press = None
+        self._press_value = None
         self._scrubbing = False
         self._hover = False
         # Flat: no box until hovered or scrubbed (the Canvas HUD).
@@ -201,7 +210,7 @@ class ScrubField(QWidget):
         return self._fmt(self._value)
 
     def setValue(self, value, emit=True):
-        value = max(self.lo, min(self.hi, value))
+        value = max(self.lo, min(self.limit, value))
         changed = value != self._value
         self._value = value
         self.slider.blockSignals(True)
@@ -252,6 +261,8 @@ class ScrubField(QWidget):
         cap, val = self._fonts()
         fm_c, fm_v = QFontMetricsF(cap), QFontMetricsF(val)
         widest = max(fm_v.horizontalAdvance(self._fmt(v)) for v in (self.lo, self.hi, self._value))
+        if self.limit > self.hi:
+            widest = max(widest, fm_v.horizontalAdvance(self._fmt(self.limit)))
         left = 4 + max(fm_c.horizontalAdvance(self._caption_text()), self.caption_width) + 12
         right = self.width() - 4 - max(widest, self.value_width) - 14
         return left, max(left + 24, right)
@@ -265,6 +276,7 @@ class ScrubField(QWidget):
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             self._press = (e.position().x(), self._to_pos(self._value))
+            self._press_value = self._value
             self._scrubbing = False
             # On the rail: the drag follows the knob 1:1, and a click
             # without a drag jumps there. Elsewhere: the usual scrub.
@@ -282,6 +294,16 @@ class ScrubField(QWidget):
         if not self._scrubbing and abs(dx) < self.DRAG_THRESHOLD:
             return
         self._scrubbing = True
+        if self.step_px:
+            # One step per step_px from where the press started, never
+            # past the track's end by dragging.
+            fine = 3.0 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1.0
+            start = self._from_pos(pos0) if self._press_value is None else self._press_value
+            steps = int(dx / (self.step_px * fine))
+            target = self._step(start, steps)
+            self.setValue(max(self.lo, min(max(self.hi, start), target)))
+            e.accept()
+            return
         span = self.slider.maximum() - self.slider.minimum()
         if self._on_rail:
             left, right = self._rail()
@@ -330,7 +352,7 @@ class ScrubField(QWidget):
         cap_color = QColor(pal.ink if enabled else pal.ink_disabled)
         val_color = QColor(pal.ink_muted if enabled else pal.ink_disabled)
         span = max(1, self.slider.maximum() - self.slider.minimum())
-        frac = (self._to_pos(self._value) - self.slider.minimum()) / span
+        frac = max(0.0, min(1.0, (self._to_pos(self._value) - self.slider.minimum()) / span))
         if self.track:
             if active:
                 p.setPen(Qt.PenStyle.NoPen)

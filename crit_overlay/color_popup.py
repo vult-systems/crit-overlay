@@ -17,7 +17,8 @@ from . import icons, palettes, theme
 from .ui_widgets import Collapsible, HexValidator, PanelFrame, PanelHeader, place_popup
 
 # Header title and panel ID for each target.
-_HEADERS = {"brush": ("Color", "color"), "margin": ("Margin color", "margin"), "guides": ("Guide color", "guides")}
+_HEADERS = {"brush": ("Color", "color"), "margin": ("Margin color", "margin"), "guides": ("Guide color", "guides"),
+            "fill": ("Fill color", "fill")}
 
 _COLUMNS = 6
 SWATCH = 18
@@ -178,7 +179,7 @@ class HueStrip(QWidget):
 
 class ColorPopup(PanelFrame):
     """target "brush" sets the drawing color; "margin" the capture margin's
-    color (same picker, recent colors and favorites; the native dialog
+    color, "guides" the guides', "fill" a rectangle's or ellipse's fill (same picker, recent colors and favorites; the native dialog
     stays brush-only)."""
 
     def __init__(self, overlay, target="brush"):
@@ -334,6 +335,8 @@ class ColorPopup(PanelFrame):
         o = self._overlay
         if self._target == "guides":
             return QColor(o.guides.color)
+        if self._target == "fill":
+            return QColor(o.fill_state()["color"])
         return QColor(o.margin_color if self._target == "margin" else o.color)
 
     def _set(self, color, remember=True):
@@ -344,6 +347,10 @@ class ColorPopup(PanelFrame):
                 o._remember_color(QColor(color))
         elif self._target == "margin":
             o.set_margin_color(QColor(color).name())
+            if remember:
+                o._remember_color(QColor(color))
+        elif self._target == "fill":
+            o._set_fill(color=QColor(color).name(), on=True)
             if remember:
                 o._remember_color(QColor(color))
         else:

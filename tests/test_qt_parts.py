@@ -167,6 +167,10 @@ class MigrationTests(unittest.TestCase):
             "brush_cursor": "outline",
             # Redesign: older files keep the light appearance.
             "appearance": "light",
+            # Geometric defaults: new, so dotted 1.5 px.
+            "line_styles": {"shape": "dotted", "callout": "dotted", "spotlight": "dotted"},
+            "outlines": {"shape": 1.5, "callout": 1.5, "spotlight": 1.5, "marker": 1.5},
+            "marker_look": "dotted",
         })
         q = QSettings(str(self.path), QSettings.Format.IniFormat)
         self.assertEqual(int(q.value("meta/settings_version")), SETTINGS_VERSION)

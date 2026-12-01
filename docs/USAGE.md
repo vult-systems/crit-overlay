@@ -101,11 +101,20 @@ image analysis.
   dots. Solid and Dashed are in the properties row (shapes) or the critique
   panel. **Width** sets a shape's line width, apart from the brush size; a
   dotted line's dots are exactly that wide, on screen and in the export.
+  These defaults are saved; Reset to factory defaults brings back dotted
+  1.5 px lines.
+- **Fills:** rectangles and ellipses can be filled. The fill swatch at the
+  end of the properties row opens the Fill panel: Fill on or off, its own
+  color and opacity, and Outline on or off for a fill-only shape. The
+  outline keeps the row's color, opacity, width and line style. Fills are
+  off to start.
 - **One editing rule** for shapes and critique tools: with nothing to edit,
   a setting (line style, width, a tool's options) applies to the next
   annotation. Right after you draw one, while its tool is still active, it
   changes that annotation and the next ones. With an annotation selected,
-  it changes only that one. Every edit is one undo step.
+  it changes only that one. Every edit is one undo step. Markers are the
+  exception: their settings always set up the next marker, so the one you
+  just placed stays as it is until you select it.
 - **Fonts:** IBM Plex Sans (default), IBM Plex Mono, Barlow Condensed,
   Kalam, Architects Daughter and Permanent Marker, with their real weights.
 - Freehand strokes can't be selected; erase or undo them instead. One
@@ -126,6 +135,8 @@ with the panel: Zoom, Outline and Color for callouts; Dim, Outline and Color
 for spotlights; Size, Next, Opacity and Color for markers.
 
 - **Numbered markers** count up as you place them. Shift+N restarts at 1.
+  **Next** steps one number at a time when you drag or scroll it, over
+  1 to 99; click it to type a higher number (up to 999).
   Markers work anywhere. They come as a dotted outline (the default), a
   solid outline or filled, in circles or squares. Auto numbers contrast
   with a filled marker and take an outlined marker's color.

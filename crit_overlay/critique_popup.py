@@ -150,11 +150,20 @@ def zoom_field(parent, width=PANEL_WIDTH):
                       track=True)
 
 
+NEXT_TRACK = 99     # the Next track covers 1..99: a critique's numbers
+NEXT_LIMIT = 999    # higher numbers by typing (or the wheel)
+NEXT_STEP_PX = 10   # a drag moves one number per 10 px (Shift: 30)
+
+
 def next_field(parent, width=PANEL_WIDTH):
-    """The number the next marker gets (a selected marker's own number)."""
-    return ScrubField("Next", 1, 999, lambda val: int(round(val)), lambda pos: int(pos), lambda val: f"{int(val):02d}",
-                      lambda t: int(t) if t.strip().isdigit() else None, lambda val, st: int(round(val)) + st,
-                      "The number the next marker gets", parent, width=width, track=True)
+    """The number the next marker gets (a selected marker's own number).
+    The dot track covers 1 to 99 and a drag steps one number at a time;
+    click to type up to 999."""
+    return ScrubField("Next", 1, NEXT_TRACK, lambda val: int(round(val)), lambda pos: int(pos),
+                      lambda val: f"{int(val):02d}", lambda t: int(t) if t.strip().isdigit() else None,
+                      lambda val, st: int(round(val)) + st,
+                      "The number the next marker gets: drag or scroll for one at a time, click to type (up to 999)",
+                      parent, width=width, track=True, limit=NEXT_LIMIT, step_px=NEXT_STEP_PX)
 
 
 def dim_field(parent, width=PANEL_WIDTH):

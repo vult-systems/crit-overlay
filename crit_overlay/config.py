@@ -2,10 +2,12 @@
 
 What is saved: preferences (drawing color, brush, eraser, text style,
 margin size, color and opacity, backdrop strength, recent and favorite
-colors, toolbar positions, cursor, appearance). Not saved, so every start
-is the same: the active tool, whether the margin and backdrop are on,
-composition guides, view mode, critique tool settings, zoom and the
-capture itself. Factory defaults are what load() returns for an empty
+colors, toolbar positions, cursor, appearance, and the geometric defaults:
+line styles, outline widths and the markers' appearance). Not saved, so
+every start is the same: the active tool, whether the margin and backdrop
+are on, composition guides, view mode, the critique tools' other settings
+(zoom, dim, marker size and numbering), shape fills, zoom and the capture
+itself. Factory defaults are what load() returns for an empty
 file (constants.py and the modules it names); reset_preferences() goes
 back to them.
 
@@ -25,6 +27,7 @@ from PySide6.QtGui import QColor
 
 from . import constants as C
 from . import paths
+from . import strokes
 from . import theme as _theme
 
 logger = logging.getLogger(f"{C.ORG_NAME}.config")
@@ -52,7 +55,21 @@ _LEGACY_DEFAULT_MARGIN_COLOR = "#ffffff"
 
 # The groups reset_preferences() clears. [compat] (input and monitor
 # workarounds read before Qt starts) and [meta] stay.
-PREFERENCE_GROUPS = ("brush", "margin", "text", "ui")
+PREFERENCE_GROUPS = ("brush", "margin", "text", "ui", "geometry")
+
+# Geometric defaults: dotted lines at 1.5 px. Line styles for shapes
+# (rectangles, ellipses, lines, arrows), callouts and spotlight edges;
+# outline widths (on-screen px, as drawn) for those and markers; the
+# markers' appearance. New keys, so earlier files start from these.
+LINE_FAMILIES = ("shape", "callout", "spotlight")
+OUTLINE_FAMILIES = ("shape", "callout", "spotlight", "marker")
+OUTLINE_LIMITS = (0.5, 48.0)
+MARKER_LOOKS = ("dotted", "solid", "filled")
+GEOMETRY_DEFAULTS = {
+    "line_styles": dict.fromkeys(LINE_FAMILIES, "dotted"),
+    "outlines": dict.fromkeys(OUTLINE_FAMILIES, strokes.DEFAULT_WIDTH),
+    "marker_look": "dotted",
+}
 
 
 class AppConfig:
@@ -172,6 +189,16 @@ class AppConfig:
             **self._load_margin(),
             **self._load_text(),
             **self._load_brush(),
+            **self._load_geometry(),
+        }
+
+    def _load_geometry(self):
+        lo, hi = OUTLINE_LIMITS
+        return {
+            "line_styles": {f: self._pick(f"geometry/line_{f}", "dotted", strokes.STYLES) for f in LINE_FAMILIES},
+            "outlines": {f: round(_clamp(self._value(f"geometry/outline_{f}", strokes.DEFAULT_WIDTH, float), lo, hi), 2)
+                         for f in OUTLINE_FAMILIES},
+            "marker_look": self._pick("geometry/marker_look", "dotted", MARKER_LOOKS),
         }
 
     def _load_brush(self):
@@ -263,7 +290,8 @@ class AppConfig:
              text_family=None, text_size=C.DEFAULT_TEXT_SIZE, text_weight=400, text_align="left",
              eraser_size=None, brush_preset=None, brush_pressure=None, pressure_curve=None,
              eraser_style=None, eraser_opacity=None, recent_colors=None, favorite_colors=None,
-             toolbar_positions=None, brush_cursor=None, appearance=None):
+             toolbar_positions=None, brush_cursor=None, appearance=None, line_styles=None, outlines=None,
+             marker_look=None):
         self._settings.setValue("brush/color", QColor(color).name())
         self._settings.setValue("brush/size", round(float(size), 2))
         if eraser_size is not None:
@@ -288,6 +316,12 @@ class AppConfig:
             import json
             self._settings.setValue("ui/toolbar_positions",
                                     json.dumps({k: list(v) for k, v in toolbar_positions.items()}))
+        for family, style in (line_styles or {}).items():
+            self._settings.setValue(f"geometry/line_{family}", style)
+        for family, width in (outlines or {}).items():
+            self._settings.setValue(f"geometry/outline_{family}", round(float(width), 2))
+        if marker_look:
+            self._settings.setValue("geometry/marker_look", marker_look)
         for key, (size_p, opacity_p) in (brush_pressure or {}).items():
             self._settings.setValue(f"brush/{key}_pressure", f"{int(bool(size_p))},{int(bool(opacity_p))}")
         self._settings.setValue("brush/opacity", float(opacity))

@@ -64,7 +64,7 @@ def hit(stroke, pos, tolerance):
     pos = to_local(stroke, pos)
     if stroke.shape == "callout":
         return callout_part_at(stroke, pos, tolerance) is not None
-    if stroke.shape in FILLED:
+    if stroke.shape in FILLED or brush.fill_color(stroke) is not None:   # a filled shape: anywhere inside
         return _filled_hit(brush.shape_path(stroke), pos, tolerance)
     if stroke.shape == "text":
         return brush.text_rect(stroke).adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos)
