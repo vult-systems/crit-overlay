@@ -1,4 +1,13 @@
-"""Persisted brush settings, stored as INI via QSettings.
+"""Persisted preferences, stored as INI via QSettings.
+
+What is saved: preferences (drawing color, brush, eraser, text style,
+margin size, color and opacity, backdrop strength, recent and favorite
+colors, toolbar positions, cursor, appearance). Not saved, so every start
+is the same: the active tool, whether the margin and backdrop are on,
+composition guides, view mode, critique tool settings, zoom and the
+capture itself. Factory defaults are what load() returns for an empty
+file (constants.py and the modules it names); reset_preferences() goes
+back to them.
 
 IniFormat keeps this a plain text file you can open and read, instead of
 going into the Windows registry (which some lab images reset at logoff).
@@ -20,9 +29,6 @@ from . import theme as _theme
 
 logger = logging.getLogger(f"{C.ORG_NAME}.config")
 
-_BACKDROP_NONE = "none"
-_BACKDROPS = (None, "white", "black")
-
 
 def _clamp(value, lo, hi):
     return max(lo, min(hi, value))
@@ -33,7 +39,20 @@ def _clamp(value, lo, hi):
 # 3: text tool fonts with real weights (text/weight replaces text/bold).
 # 4: margin sides (margin/top, right, bottom, left, linked) replace
 #    margin/size; margin/color is #RRGGBB instead of white or black.
-SETTINGS_VERSION = 4
+# 5: curated palette defaults. A drawing or margin color still equal to the
+#    old factory default (every earlier version saved it whether or not it
+#    was chosen) becomes the new default. The linked margin width gets its
+#    own key (margin/width), so linking no longer overwrites the sides.
+#    Margin and backdrop on/off are no longer saved.
+SETTINGS_VERSION = 5
+
+# Factory defaults of earlier versions, recognized by the v5 migration.
+_LEGACY_DEFAULT_COLOR = "#ff4b4b"
+_LEGACY_DEFAULT_MARGIN_COLOR = "#ffffff"
+
+# The groups reset_preferences() clears. [compat] (input and monitor
+# workarounds read before Qt starts) and [meta] stay.
+PREFERENCE_GROUPS = ("brush", "margin", "text", "ui")
 
 
 class AppConfig:
@@ -73,6 +92,24 @@ class AppConfig:
         if isinstance(color, str) and color.strip().lower() in ("white", "black"):
             self._settings.setValue("margin/color", "#ffffff" if color.strip().lower() == "white" else "#000000")
 
+    def _migrate_palette_defaults(self):
+        """Colors that are only the old factory defaults follow the new
+        ones; anything else the user picked stays."""
+        for key, legacy in (("brush/color", _LEGACY_DEFAULT_COLOR),
+                            ("margin/color", _LEGACY_DEFAULT_MARGIN_COLOR)):
+            value = self._settings.value(key, None)
+            if isinstance(value, str) and QColor(value.strip()).name() == legacy:
+                self._settings.remove(key)
+                logger.info("Settings migration: %s=%s was the old default; now the palette default", key, value)
+        # The linked width: the sides were all set to it while linked.
+        if self._settings.value("margin/width", None) is None:
+            linked = str(self._settings.value("margin/linked", "true")).strip().lower() in ("1", "true", "yes", "on")
+            top = self._settings.value("margin/top", None)
+            if linked and top is not None:
+                self._settings.setValue("margin/width", top)
+        self._settings.remove("margin/enabled")
+        self._settings.remove("brush/backdrop")
+
     def _migrate(self):
         """Bring an older settings file up to SETTINGS_VERSION in place.
         Returns the version it started at, or None if nothing changed.
@@ -90,6 +127,7 @@ class AppConfig:
             return None
         self._migrate_text_font()
         self._migrate_margin_sides()
+        self._migrate_palette_defaults()
         screens = self._settings.value("compat/screens", None)
         if isinstance(screens, str) and screens.strip().lower() in ("auto", "all"):
             self._settings.setValue("compat/screens", "cursor")
@@ -120,10 +158,6 @@ class AppConfig:
         # Values are validated, because a hand-edited or half-written file
         # (roaming profile synced mid-write) shouldn't stop the app from
         # starting.
-        backdrop = self._value("brush/backdrop", _BACKDROP_NONE, str)
-        backdrop = None if backdrop == _BACKDROP_NONE else backdrop
-        if backdrop not in _BACKDROPS:
-            backdrop = C.DEFAULT_BACKDROP
         color = self._value("brush/color", C.DEFAULT_COLOR, str)
         if not QColor(color).isValid():
             color = C.DEFAULT_COLOR
@@ -132,7 +166,6 @@ class AppConfig:
             "size": round(_clamp(self._value("brush/size", C.DEFAULT_SIZE, float), C.MIN_SIZE, C.MAX_SIZE), 2),
             "opacity": _clamp(self._value("brush/opacity", C.DEFAULT_OPACITY, float), 0.05, 1.0),
             "smoothing": _clamp(self._value("brush/smoothing", C.DEFAULT_SMOOTHING, float), 0.0, 0.9),
-            "backdrop": backdrop,
             "backdrop_opacity": _clamp(
                 self._value("brush/backdrop_opacity", C.DEFAULT_BACKDROP_OPACITY, float), 0.1, 1.0
             ),
@@ -207,25 +240,24 @@ class AppConfig:
         }
 
     def _load_margin(self):
-        enabled = str(self._value("margin/enabled", C.DEFAULT_MARGIN_ENABLED, str)).strip().lower()
+        """The linked width and the four sides are separate: linking shows
+        the width, unlinking the sides, and neither overwrites the other."""
         linked = str(self._value("margin/linked", C.DEFAULT_MARGIN_LINKED, str)).strip().lower()
         color = QColor(str(self._value("margin/color", C.DEFAULT_MARGIN_COLOR, str)).strip())
         uniform = self._value("margin/size", C.DEFAULT_MARGIN_SIZE, int)  # files not yet migrated
-        sides = [int(_clamp(self._value(f"margin/{side}", uniform, int), C.MARGIN_SIDE_MIN, C.MARGIN_MAX_SIZE))
+        width = int(_clamp(self._value("margin/width", uniform, int), C.MARGIN_MIN_SIZE, C.MARGIN_MAX_SIZE))
+        sides = [int(_clamp(self._value(f"margin/{side}", width, int), C.MARGIN_SIDE_MIN, C.MARGIN_MAX_SIZE))
                  for side in C.MARGIN_SIDES]
-        linked = linked in ("1", "true", "yes", "on")
-        if linked:
-            sides = [max(C.MARGIN_MIN_SIZE, max(sides))] * 4
         return {
-            "margin_enabled": enabled in ("1", "true", "yes", "on"),
-            "margins": sides,
-            "margin_linked": linked,
+            "margin_width": width,
+            "margin_sides": sides,
+            "margin_linked": linked in ("1", "true", "yes", "on"),
             "margin_color": color.name() if color.isValid() else C.DEFAULT_MARGIN_COLOR,
             "margin_opacity": _clamp(self._value("margin/opacity", C.DEFAULT_MARGIN_OPACITY, float), 0.1, 1.0),
         }
 
-    def save(self, *, color, size, opacity, smoothing, backdrop, backdrop_opacity,
-             margin_enabled=C.DEFAULT_MARGIN_ENABLED, margins=(C.DEFAULT_MARGIN_SIZE,) * 4,
+    def save(self, *, color, size, opacity, smoothing, backdrop_opacity,
+             margin_width=C.DEFAULT_MARGIN_SIZE, margin_sides=(C.DEFAULT_MARGIN_SIZE,) * 4,
              margin_linked=C.DEFAULT_MARGIN_LINKED,
              margin_color=C.DEFAULT_MARGIN_COLOR, margin_opacity=C.DEFAULT_MARGIN_OPACITY,
              text_family=None, text_size=C.DEFAULT_TEXT_SIZE, text_weight=400, text_align="left",
@@ -260,10 +292,9 @@ class AppConfig:
             self._settings.setValue(f"brush/{key}_pressure", f"{int(bool(size_p))},{int(bool(opacity_p))}")
         self._settings.setValue("brush/opacity", float(opacity))
         self._settings.setValue("brush/smoothing", float(smoothing))
-        self._settings.setValue("brush/backdrop", backdrop or _BACKDROP_NONE)
         self._settings.setValue("brush/backdrop_opacity", float(backdrop_opacity))
-        self._settings.setValue("margin/enabled", "true" if margin_enabled else "false")
-        for side, value in zip(C.MARGIN_SIDES, margins):
+        self._settings.setValue("margin/width", int(margin_width))
+        for side, value in zip(C.MARGIN_SIDES, margin_sides):
             self._settings.setValue(f"margin/{side}", int(value))
         self._settings.setValue("margin/linked", "true" if margin_linked else "false")
         self._settings.setValue("margin/color", margin_color)
@@ -278,3 +309,14 @@ class AppConfig:
             # Logged once: this is called on every debounced slider change.
             self._save_failed_logged = True
             logger.warning("Couldn't save settings to %s (%s)", self.path, self._settings.status())
+
+    def reset_preferences(self):
+        """Back to the factory defaults: clears every saved preference.
+        Hardware workarounds ([compat]) stay. Returns the defaults, as
+        load() now reads them."""
+        for group in PREFERENCE_GROUPS:
+            self._settings.remove(group)
+        self._settings.setValue("meta/settings_version", SETTINGS_VERSION)
+        self._settings.sync()
+        logger.info("Preferences reset to factory defaults (%s)", self.path)
+        return self.load()

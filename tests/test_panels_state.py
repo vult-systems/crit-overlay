@@ -14,13 +14,14 @@ APP = qt_env.app
 
 
 def corner_dot(button):
-    """Whether the HUD chip shows its feature as on: the amber tile behind
-    its icon, as rendered."""
+    """Whether the HUD chip shows its feature as on. Guides and View mode
+    are canvas display settings: on is the neutral inset (as Margin and
+    Backdrop), and the active color never appears."""
     from crit_overlay import theme
-    amber = QColor(theme.P.active)
     img = button.grab().toImage()
-    h = img.height()
-    return any(img.pixelColor(x, h // 2) == amber for x in range(0, min(img.width(), h)))
+    pixels = [img.pixelColor(x, y) for x in range(0, img.width(), 2) for y in range(0, img.height(), 2)]
+    assert QColor(theme.P.active) not in pixels, "no active-color tile behind the icon"
+    return button.isChecked() and QColor(theme.P.surface_inset) in pixels
 
 
 class PanelStateTests(CaptureCase):

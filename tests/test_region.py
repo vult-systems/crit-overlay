@@ -113,26 +113,27 @@ class MarginSettingsTests(unittest.TestCase):
     def test_defaults_when_absent(self):
         loaded = AppConfig(self.path).load()
         self.assertEqual(
-            (loaded["margin_enabled"], loaded["margins"], loaded["margin_color"], loaded["margin_opacity"]),
-            (C.DEFAULT_MARGIN_ENABLED, [C.DEFAULT_MARGIN_SIZE] * 4, C.DEFAULT_MARGIN_COLOR,
+            (loaded["margin_width"], loaded["margin_sides"], loaded["margin_color"], loaded["margin_opacity"]),
+            (C.DEFAULT_MARGIN_SIZE, [C.DEFAULT_MARGIN_SIZE] * 4, C.DEFAULT_MARGIN_COLOR,
              C.DEFAULT_MARGIN_OPACITY),
         )
+        self.assertNotIn("margin_enabled", loaded, "on/off is session state")
 
     def test_round_trip(self):
-        AppConfig(self.path).save(color="#ff0000", size=10, opacity=1.0, smoothing=0.0, backdrop=None,
-                                  backdrop_opacity=0.5, margin_enabled=True, margins=(10, 64, 0, 120),
+        AppConfig(self.path).save(color="#ff0000", size=10, opacity=1.0, smoothing=0.0,
+                                  backdrop_opacity=0.5, margin_width=48, margin_sides=(10, 64, 0, 120),
                                   margin_linked=False, margin_color="#3366cc", margin_opacity=0.4)
         loaded = AppConfig(self.path).load()
-        self.assertEqual((loaded["margin_enabled"], loaded["margins"], loaded["margin_linked"],
-                          loaded["margin_color"]), (True, [10, 64, 0, 120], False, "#3366cc"))
+        self.assertEqual((loaded["margin_width"], loaded["margin_sides"], loaded["margin_linked"],
+                          loaded["margin_color"]), (48, [10, 64, 0, 120], False, "#3366cc"))
         self.assertAlmostEqual(loaded["margin_opacity"], 0.4)
 
     def test_invalid_values_fall_back(self):
         self.path.write_text("[margin]\nenabled=maybe\nsize=99999\ncolor=notacolor\nopacity=abc\n",
                              encoding="utf-8")
         loaded = AppConfig(self.path).load()
-        self.assertEqual((loaded["margin_enabled"], loaded["margins"], loaded["margin_color"]),
-                         (False, [C.MARGIN_MAX_SIZE] * 4, C.DEFAULT_MARGIN_COLOR))
+        self.assertEqual((loaded["margin_width"], loaded["margin_sides"], loaded["margin_color"]),
+                         (C.MARGIN_MAX_SIZE, [C.MARGIN_MAX_SIZE] * 4, C.DEFAULT_MARGIN_COLOR))
 
     def test_uniform_v150_margin_becomes_four_linked_sides(self):
         self.path.write_text("[meta]\nsettings_version=3\n[margin]\nenabled=true\nsize=64\ncolor=black\n",
@@ -140,8 +141,8 @@ class MarginSettingsTests(unittest.TestCase):
         cfg = AppConfig(self.path)
         self.assertEqual(cfg.migrated_from, 3)
         loaded = cfg.load()
-        self.assertEqual((loaded["margins"], loaded["margin_linked"], loaded["margin_color"]),
-                         ([64] * 4, True, "#000000"))
+        self.assertEqual((loaded["margin_width"], loaded["margin_sides"], loaded["margin_linked"],
+                          loaded["margin_color"]), (64, [64] * 4, True, "#000000"))
         text = self.path.read_text(encoding="utf-8")
         self.assertNotIn("size=64", text, "the old key is gone")
         self.assertEqual(loaded["margin_opacity"], C.DEFAULT_MARGIN_OPACITY)
@@ -403,8 +404,8 @@ class OverlayRegionTests(OverlayCase):
         o.set_margin_opacity(0.6)
         o._flush_settings()
         loaded = o._config.load()
-        self.assertEqual((loaded["margin_enabled"], loaded["margins"], loaded["margin_color"]),
-                         (True, [48] * 4, "#000000"))
+        self.assertEqual((loaded["margin_width"], loaded["margin_linked"], loaded["margin_color"]),
+                         (48, True, "#000000"))
 
     def test_canvas_strip_reflects_state(self):
         o = self.o

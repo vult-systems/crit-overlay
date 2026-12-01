@@ -291,12 +291,13 @@ class ControlsPage(Page):
             active_color="ink" if muted else "active_ink")
         chips = []
         for caption, kw, checked in (
-                ("HUD, off", dict(text="COMPOSITION GUIDES", icon=bold("guides")), False),
-                ("HUD, on (amber tile)", dict(text="COMPOSITION GUIDES", icon=bold("guides")), True),
+                ("HUD, off", dict(text="COMPOSITION GUIDES", icon=bold("guides", True), on_style="inset"), False),
+                ("HUD, on (inset)", dict(text="COMPOSITION GUIDES", icon=bold("guides", True), on_style="inset"),
+                 True),
                 ("HUD split, on (inset)", dict(text="MARGIN", icon=bold("margin_band", True), split=True,
                                                on_style="inset"), True),
                 ("HUD, compact", dict(text="VIEW MODE", icon=bold("analysis")), False),
-                ("swatch chip", dict(icon=swatch_icon("#e83232", 16)), False)):
+                ("swatch chip", dict(icon=swatch_icon(C.DEFAULT_COLOR, 16)), False)):
             b = ChipButton(frame, kw.pop("text", ""), kw.pop("icon", None), theme.M.icon_hud, object_name="HudChip",
                            **kw)
             b.setCheckable(True)

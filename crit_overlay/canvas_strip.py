@@ -15,8 +15,10 @@ canvas sits here, next to the canvas it changes:
   chip shows the mode and opens Off / White / Black; its strength shows
   only while one is on. Shown even with no margin, and on the full monitor
   (then the HUD sits at the bottom).
-- Composition guides and image analysis (VIEW MODE) open their panels; a
-  chip is amber while its feature is on.
+- Composition guides and image analysis (VIEW MODE) open their panels.
+  Like Margin and Backdrop they are canvas display settings, not tools:
+  on shows as a neutral inset with the icon in full ink, never the active
+  color.
 
 A child widget of the overlay, like the toolbar: no separate window, so it
 never takes focus or pen input away from the canvas, and it hides with the
@@ -169,11 +171,13 @@ class CanvasStrip(ChromeFrame):
         # -- view: composition guides and image analysis --------------------------
         self.sep2 = divider()
         self.view_row, g = group()
-        self.guides_btn = chip(self.view_row, g, "COMPOSITION GUIDES", "guides", "", checkable=True)
+        self.guides_btn = chip(self.view_row, g, "COMPOSITION GUIDES", "guides", "", checkable=True,
+                               on_style="inset")
         self.guides_btn.clicked.connect(self._show_guides)
         self.guides_panel = GuidesPanel(overlay)
         g.addWidget(vsep(self.view_row, 22))
-        self.analysis_btn = chip(self.view_row, g, "VIEW MODE", "analysis", "", checkable=True)
+        self.analysis_btn = chip(self.view_row, g, "VIEW MODE", "analysis", "", checkable=True,
+                                 on_style="inset")
         self.analysis_btn.clicked.connect(self._show_analysis)
         self.analysis_panel = AnalysisPanel(overlay)
         h.addStretch(1)
@@ -246,7 +250,8 @@ class CanvasStrip(ChromeFrame):
             grid.addLayout(row)
         v.addWidget(self.sides_box)
         self.reset_btn = MenuRow(pop, None, "Reset margin")
-        self.reset_btn.setToolTip("Linked 120px, white, opaque. On/off stays as it is")
+        self.reset_btn.setToolTip(f"Linked {C.DEFAULT_MARGIN_SIZE}px, the default color (Paper 50), opaque. "
+                                  "On/off stays as it is")
         self.reset_btn.clicked.connect(lambda: (o.reset_margin(), self.sync_dims()))
         v.addWidget(self.reset_btn)
 
@@ -266,8 +271,9 @@ class CanvasStrip(ChromeFrame):
             self.side_fields[side].setValue(value, emit=False)
         for f in fields:
             f.blockSignals(False)
-        self.reset_btn.setEnabled((tuple(o.margins), o.margin_linked, o.margin_color, o.margin_opacity) !=
-                                  ((C.DEFAULT_MARGIN_SIZE,) * 4, True, C.DEFAULT_MARGIN_COLOR,
+        self.reset_btn.setEnabled((o.margin_width, tuple(o.margin_sides), o.margin_linked, o.margin_color,
+                                   o.margin_opacity) !=
+                                  (C.DEFAULT_MARGIN_SIZE, (C.DEFAULT_MARGIN_SIZE,) * 4, True, C.DEFAULT_MARGIN_COLOR,
                                    C.DEFAULT_MARGIN_OPACITY))
         self.dims_popup.adjustSize()
 

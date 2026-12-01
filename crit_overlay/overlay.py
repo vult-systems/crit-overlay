@@ -121,8 +121,9 @@ class Overlay(QWidget):
 
         self._config = AppConfig()
         saved = self._config.load()
-        # Appearance first: every widget below is built from this palette.
-        self.appearance = saved["appearance"]
+        # Preferences first (appearance included): every widget below is
+        # built from them. Session state starts from fixed defaults below.
+        self._apply_preferences(saved)
         theme.use_appearance(self.appearance)
         # System follows Windows' app mode while running.
         QGuiApplication.styleHints().colorSchemeChanged.connect(self._apply_appearance)
@@ -150,17 +151,7 @@ class Overlay(QWidget):
         # Critique tools (session settings; see models.CRITIQUE).
         self._last_critique = "marker"
         self._critique_popup = None
-        self.marker_style = "circle"     # or "square"
-        self.marker_size = 28            # on-screen px, like the brush
-        self.marker_next = 1             # the number the next marker gets
-        self.marker_text = "auto"        # number color: auto, light, dark
-        self.spot_shape = "ellipse"      # or "rect"
-        self.spot_dim = 0.6
-        self.spot_edge = True
-        self.spot_multi = False          # Single: a new spotlight replaces the last
-        self.callout_shape = "ellipse"   # or "rect"
-        self.callout_mag = 2.0
-        self.callout_lines = True
+        self._reset_critique_settings()
         self._last_critique_made = None  # the tool's settings edit it until another tool is picked
         self._shape_popup = None
         # Unconstrained drag end of the shape being drawn, so pressing or
@@ -168,10 +159,6 @@ class Overlay(QWidget):
         self._shape_raw_end = None
         # Text tool. _text_edit is the text being typed (a Stroke with shape
         # "text"), drawn live and committed to history like any stroke.
-        self.text_family = saved["text_family"]
-        self.text_size = saved["text_size"]
-        self.text_weight = saved["text_weight"]
-        self.text_align = saved["text_align"]
         self._text_edit = None
         self._editor = None          # TextEditor for _text_edit
         self._text_clicks = (0.0, 0)  # (time, count) of clicks inside the text being edited
@@ -187,24 +174,11 @@ class Overlay(QWidget):
         self._last_select_press = (0.0, None)
         self._annotation_clipboard = None
         self._paste_count = 0
-        self.color = QColor(saved["color"])
-        # Named brush_size (not `size`) so it never shadows QWidget.size().
-        self.brush_size = saved["size"]
-        self.opacity = saved["opacity"]
-        self.smoothing = saved["smoothing"]
         # Brushes (brushes.py; libmypaint draws every freehand stroke): the
         # preset, per-preset pressure controls, a separate eraser size.
-        self.eraser_size = saved["eraser_size"]
-        self.brush_preset = saved["brush_preset"]
-        self.brush_pressure = dict(saved["brush_pressure"])  # key -> (size, opacity)
         self._brush_popup = None
         self._input_has_pressure = False
         self._size_preview_until = 0.0
-        self.pressure_curve = saved["pressure_curve"]
-        self.eraser_opacity = saved["eraser_opacity"]
-        self.recent_colors = list(saved["recent_colors"])
-        self.favorite_colors = list(saved["favorite_colors"])
-        self.eraser_style = saved["eraser_style"]
         self._eraser_popup = None
         self._tilt = (0.0, 0.0)      # last pen tilt, libmypaint units
         self._mp = None              # mypaint_engine.StrokePainter while drawing
@@ -227,24 +201,20 @@ class Overlay(QWidget):
         # The brush cursor is a transient overlay: where it was last painted
         # (window rect), so every move clears exactly that and nothing else
         # lingers. Style: outline (the brush's size), crosshair, hidden.
-        self.brush_cursor = saved["brush_cursor"]
         self._cursor_drawn = None
         # The capture and history set aside while selecting a new area, so
         # Esc (or a failed grab) can bring them back; dropped when the new
         # capture or full-monitor drawing actually starts.
         self._stashed_session = None
-        self.backdrop = saved["backdrop"]
-        self.backdrop_opacity = saved["backdrop_opacity"]
+        # Whether a backdrop is on is session state: each start has none.
+        self.backdrop = C.DEFAULT_BACKDROP
         self.pass_through = False
 
-        # Drawing region (region.py): None is the full monitor. Per session;
-        # the margin settings are saved.
+        # Drawing region (region.py): None is the full monitor. Per session,
+        # as is whether the margin is on; its size, color and opacity are
+        # preferences (_apply_preferences).
         self.region = None
-        self.margin_enabled = saved["margin_enabled"]
-        self.margins = list(saved["margins"])  # top, right, bottom, left (logical px)
-        self.margin_linked = saved["margin_linked"]
-        self.margin_color = saved["margin_color"]  # #RRGGBB
-        self.margin_opacity = saved["margin_opacity"]
+        self.margin_enabled = C.DEFAULT_MARGIN_ENABLED
         self._selecting = False
         self._selection_anchor = None
         self._selection_point = None
@@ -339,7 +309,7 @@ class Overlay(QWidget):
         self._adjust = None          # Alt+right-drag size/opacity, {"anchor", "size", "opacity"}
         self._peek = False           # H held: annotations hidden (before/after)
         self._mid_pan = False        # middle-button pan in progress
-        self._toolbar_positions = dict(saved.get("toolbar_positions", {}))
+        # self._toolbar_positions: a preference (_apply_preferences)
         self.panel = self._build_panel()
         self.prefs_popup = self._build_prefs()
         self.more_menu = self._build_more_menu()
@@ -864,8 +834,9 @@ class Overlay(QWidget):
             if self.margin_linked:
                 self.margins = [value] * 4
             else:
-                self.margins = list(drag["orig"])
-                self.margins[i] = value
+                sides = list(drag["orig"])
+                sides[i] = value
+                self.margins = sides
             drag["pos"] = QPointF(pos)
             self.canvas_strip.sync()
             self.update()
@@ -915,11 +886,29 @@ class Overlay(QWidget):
         """Default margin: linked width, color and opacity. On/off stays as
         it is."""
         before = self.drawable_rect()
-        self.margins = [C.DEFAULT_MARGIN_SIZE] * 4
         self.margin_linked = True
+        self.margin_width = C.DEFAULT_MARGIN_SIZE
+        self.margin_sides = [C.DEFAULT_MARGIN_SIZE] * 4
         self.margin_color = C.DEFAULT_MARGIN_COLOR
         self.margin_opacity = C.DEFAULT_MARGIN_OPACITY
         self._region_settings_changed(before)
+
+    # The margin keeps two sets of widths: margin_width, used while linked,
+    # and margin_sides, each side on its own while unlinked. Linking and
+    # unlinking switch between them and change neither, so repeated
+    # switching (or turning the margin off and on) never grows it.
+    @property
+    def margins(self):
+        """(top, right, bottom, left) in effect, in document px."""
+        return [self.margin_width] * 4 if self.margin_linked else list(self.margin_sides)
+
+    @margins.setter
+    def margins(self, values):
+        values = [int(v) for v in values]
+        if self.margin_linked:
+            self.margin_width = max(values)
+        else:
+            self.margin_sides = values
 
     @property
     def margin_size(self):
@@ -929,6 +918,53 @@ class Overlay(QWidget):
     @margin_size.setter
     def margin_size(self, value):
         self.margins = [int(value)] * 4
+
+    def _reset_critique_settings(self):
+        """The critique tools' starting settings (session state, not saved)."""
+        self.marker_style = "circle"     # or "square"
+        self.marker_size = 28            # on-screen px, like the brush
+        self.marker_next = 1             # the number the next marker gets
+        self.marker_text = "auto"        # number color: auto, light, dark
+        self.spot_shape = "ellipse"      # or "rect"
+        self.spot_dim = 0.6
+        self.spot_edge = True
+        self.spot_multi = False          # Single: a new spotlight replaces the last
+        self.callout_shape = "ellipse"   # or "rect"
+        self.callout_mag = 2.0
+        self.callout_lines = True
+
+    def _apply_preferences(self, saved):
+        """Set every saved preference from AppConfig.load(): at startup
+        and after Reset to factory defaults (an empty file's values)."""
+        self.appearance = saved["appearance"]
+        self.text_family = saved["text_family"]
+        self.text_size = saved["text_size"]
+        self.text_weight = saved["text_weight"]
+        self.text_align = saved["text_align"]
+        self.color = QColor(saved["color"])
+        # Named brush_size (not `size`) so it never shadows QWidget.size().
+        self.brush_size = saved["size"]
+        self.opacity = saved["opacity"]
+        self.smoothing = saved["smoothing"]
+        # Brushes (brushes.py; libmypaint draws every freehand stroke): the
+        # preset, per-preset pressure controls, a separate eraser size.
+        self.eraser_size = saved["eraser_size"]
+        self.brush_preset = saved["brush_preset"]
+        self.brush_pressure = dict(saved["brush_pressure"])  # key -> (size, opacity)
+        self.pressure_curve = saved["pressure_curve"]
+        self.eraser_opacity = saved["eraser_opacity"]
+        self.eraser_style = saved["eraser_style"]
+        self.recent_colors = list(saved["recent_colors"])
+        self.favorite_colors = list(saved["favorite_colors"])
+        # The brush cursor: outline (the brush's size), crosshair, hidden.
+        self.brush_cursor = saved["brush_cursor"]
+        self.backdrop_opacity = saved["backdrop_opacity"]
+        self.margin_linked = saved["margin_linked"]
+        self.margin_width = saved["margin_width"]
+        self.margin_sides = list(saved["margin_sides"])
+        self.margin_color = saved["margin_color"]  # #RRGGBB
+        self.margin_opacity = saved["margin_opacity"]
+        self._toolbar_positions = dict(saved["toolbar_positions"])
 
     def _position_pass_through_badge(self):
         # A separate top-level window, so this uses global screen
@@ -1763,12 +1799,55 @@ class Overlay(QWidget):
         v.addWidget(self.autostart_btn)
         self.autostart_btn.hide()  # until app.py says autostart is available
         self.startup_heading.hide()
+        self._menu_heading(pop, v, "RESET")
+        self.factory_reset_btn = MenuRow(pop, icons.build_icon("rotate"), "Reset to factory defaults…")
+        self.factory_reset_btn.setToolTip("Every preference back to how Crit Overlay ships (asks first)")
+        self.factory_reset_btn.clicked.connect(lambda: self._ask_factory_reset(True))
+        v.addWidget(self.factory_reset_btn)
+        # Confirmation in place (no dialog: a modal would take the pen's
+        # focus away from the overlay).
+        self.factory_reset_confirm = QWidget(pop)
+        c = QVBoxLayout(self.factory_reset_confirm)
+        c.setContentsMargins(4, 2, 0, 2)
+        c.setSpacing(6)
+        note = QLabel("Reset every preference? Colors, brushes, text, margin, recent colors, favorites and "
+                      "toolbar positions go back to the defaults. The capture and its annotations stay.",
+                      self.factory_reset_confirm)
+        note.setObjectName("Hint")
+        note.setWordWrap(True)
+        c.addWidget(note)
+        r = QHBoxLayout()
+        r.setSpacing(2)
+        for text, slot in (("Reset", self._confirm_factory_reset), ("Cancel", lambda: self._ask_factory_reset(False))):
+            b = QToolButton(self.factory_reset_confirm)
+            b.setObjectName("Seg")
+            b.setText(text)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(slot)
+            r.addWidget(b)
+            if text == "Reset":
+                self.factory_reset_ok = b
+        r.addStretch(1)
+        c.addLayout(r)
+        v.addWidget(self.factory_reset_confirm)
+        self.factory_reset_confirm.hide()
         pop.setFixedWidth(276)
         return pop
+
+    def _ask_factory_reset(self, ask):
+        self.factory_reset_btn.setVisible(not ask)
+        self.factory_reset_confirm.setVisible(ask)
+        self.prefs_popup.adjustSize()
+
+    def _confirm_factory_reset(self):
+        self._ask_factory_reset(False)
+        self.reset_to_factory_defaults()
 
     def _sync_prefs(self):
         for name, b in self.pressure_buttons.items():
             b.setChecked(name == self.pressure_curve)
+        for name, b in self.cursor_buttons.items():
+            b.setChecked(name == self.brush_cursor)
         for name, b in self.appearance_buttons.items():
             b.setChecked(name == self.appearance)
 
@@ -1781,6 +1860,39 @@ class Overlay(QWidget):
         self._sync_prefs()
         self._apply_appearance()
 
+    def reset_to_factory_defaults(self):
+        """Every preference back to its factory default (AppConfig) and the
+        session to its starting state: brush tool, margin, backdrop, guides
+        and view mode off. The capture and its annotations stay; they are
+        work, not settings. Preferences asks for confirmation first."""
+        self._commit_text()
+        self._set_selection(None)
+        self._apply_preferences(self._config.reset_preferences())
+        self.margin_enabled = C.DEFAULT_MARGIN_ENABLED
+        self.backdrop = C.DEFAULT_BACKDROP
+        fresh = guides_mod.GuideSettings()
+        self.set_guides(**{name: getattr(fresh, name) for name in guides_mod.GuideSettings.__slots__})
+        self.analysis.include_in_export = False
+        self.reset_analysis()
+        self._reset_critique_settings()
+        self._sync_critique_widgets()
+        self._set_mode("brush")
+        self._apply_appearance()
+        self._update_preset_chip()
+        self._sync_size_slider()
+        self._sync_opacity_slider()
+        self._sync_color_swatch()
+        self._set_smoothing(int(round(self.smoothing * 100)))
+        self._sync_font_widgets()
+        self._sync_text_size_widgets()
+        self._sync_text_bar()
+        self._sync_prefs()
+        self._region_settings_changed(self.drawable_rect())
+        self._place_chrome()
+        self.update()
+        self._flush_settings()
+        self._toast("Preferences reset to factory defaults")
+
     def _apply_appearance(self, *_scheme):
         """Repaint the interface in the palette the appearance resolves to
         (System changes with Windows). Widgets stay as they are, so the
@@ -1792,6 +1904,7 @@ class Overlay(QWidget):
         self.update()
 
     def _show_prefs(self):
+        self._ask_factory_reset(False)
         self._sync_prefs()
         place_popup(self.prefs_popup, self.more_btn, align="right")
 
@@ -2498,10 +2611,9 @@ class Overlay(QWidget):
             size=self.brush_size,
             opacity=self.opacity,
             smoothing=self.smoothing,
-            backdrop=self.backdrop,
             backdrop_opacity=self.backdrop_opacity,
-            margin_enabled=self.margin_enabled,
-            margins=tuple(self.margins),
+            margin_width=self.margin_width,
+            margin_sides=tuple(self.margin_sides),
             margin_linked=self.margin_linked,
             margin_color=self.margin_color,
             margin_opacity=self.margin_opacity,
@@ -3849,18 +3961,21 @@ class Overlay(QWidget):
             self.set_margin_size(value)
             return
         before = self.drawable_rect()
-        i = C.MARGIN_SIDES.index(side)
-        self.margins[i] = max(C.MARGIN_SIDE_MIN, min(C.MARGIN_MAX_SIZE, int(round(value))))
+        sides = list(self.margin_sides)
+        sides[C.MARGIN_SIDES.index(side)] = max(C.MARGIN_SIDE_MIN, min(C.MARGIN_MAX_SIZE, int(round(value))))
+        self.margin_sides = sides
         self.margin_enabled = True
         self._region_settings_changed(before)
 
     def set_margin_linked(self, linked):
-        """Linking evens the sides out to the widest, so nothing written in
-        the margin is cut off."""
+        """Linked uses the one width, unlinked the four sides; switching
+        keeps both as they were. Sides never set on their own start from
+        the width, so the first unlink doesn't jump."""
         before = self.drawable_rect()
-        self.margin_linked = bool(linked)
-        if self.margin_linked:
-            self.margins = [max(C.MARGIN_MIN_SIZE, max(self.margins))] * 4
+        linked = bool(linked)
+        if not linked and self.margin_linked and len(set(self.margin_sides)) == 1:
+            self.margin_sides = [self.margin_width] * 4
+        self.margin_linked = linked
         self._region_settings_changed(before)
 
     def set_margin_color(self, name):
