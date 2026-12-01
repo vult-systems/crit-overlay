@@ -21,7 +21,7 @@ from crit_overlay.fill_popup import FillPopup
 from crit_overlay.text_popup import TypographyPopup
 from crit_overlay.guides_panel import GuidesPanel
 from crit_overlay.shape_popup import ShapePopup
-from crit_overlay.ui_widgets import (ChipButton, Collapsible, FontCombo, HatchRule, HexValidator, IntField,
+from crit_overlay.ui_widgets import (ChipButton, Collapsible, HatchRule, HexValidator, IntField,
                                      MenuRow, PanelHeader, ToolbarGrip, angle_field, percent_field, px_field,
                                      size_field)
 
@@ -387,15 +387,12 @@ class ControlsPage(Page):
 
         frame, v = card(self, "Dropdowns, text fields and disclosure")
         text_fonts.load()
-        font = FontCombo(132, frame)
-        for fam in text_fonts.FAMILIES:
-            font.add_face(fam, fam, 400)
-        font.show_face(text_fonts.DEFAULT_FAMILY, 400)
-        weight = FontCombo(88, frame)
-        for w, name in text_fonts.WEIGHT_NAMES.items():
-            weight.add_face(name, text_fonts.DEFAULT_FAMILY, w)
-        weight.setCurrentIndex(2)
-        weight.show_face(text_fonts.DEFAULT_FAMILY, 600)
+        # The Text tool's row: the font chip (it opens the typography panel)
+        # and rotation as a dot track.
+        from crit_overlay.text_popup import font_chip_label, rotation_track
+        font = ChipButton(frame, font_chip_label(text_fonts.DEFAULT_FAMILY, 400))
+        font.setFixedWidth(200)
+        weight = rotation_track(frame, 180)
         combo = QComboBox(frame)
         combo.addItems(["Plain QComboBox", "Second"])
         hex_field = QLineEdit("#E83232", frame)
@@ -406,7 +403,7 @@ class ControlsPage(Page):
         body = QLabel("Collapsed content", frame)
         coll = Collapsible("Advanced", body, expanded=True)
         coll.setFixedWidth(200)
-        v.addWidget(row(specimen(frame, "font (FontCombo)", font), specimen(frame, "weight", weight),
+        v.addWidget(row(specimen(frame, "font chip", font), specimen(frame, "rotation track", weight),
                         specimen(frame, "QComboBox", combo), specimen(frame, "HEX", hex_field),
                         specimen(frame, "IntField", intf), specimen(frame, "Collapsible", coll), spacing=20))
         self.body.addWidget(frame)
