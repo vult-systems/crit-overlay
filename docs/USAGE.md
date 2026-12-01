@@ -103,9 +103,13 @@ image analysis.
 
 ## Critique tools
 
-Press **K** or use the critique button on the toolbar. Click the button
-again for the critique panel: the three tools, a diagram of what the
-current one will do, and its settings.
+Press **K** or use the critique button on the toolbar. Every critique
+setting is in the **critique panel**: click the critique button again, or
+the critique chip at the start of the properties row. It shows the three
+tools, a diagram of what the current one will do, and its settings. With a
+marker, spotlight or callout selected, the panel shows and edits that one.
+The properties row keeps only the chip, opacity (markers), rotation
+(a selected spotlight) and color.
 
 - **Numbered markers** count up as you place them. Shift+N restarts at 1.
   Markers work anywhere.
@@ -114,9 +118,9 @@ current one will do, and its settings.
   resized and rotated with Select.
 - **Detail callouts** magnify part of the image in a separate view, with
   independent Zoom and Size. Drag the source or the view to place them.
-- **Outline** (critique panel) sets the stroke width of callout rings and
-  spotlight edges, apart from their size. It changes the selected or
-  just-made one and the next ones.
+- **Outline** sets the stroke width of callout rings and spotlight edges,
+  apart from their size. Like every panel setting, it changes the selected
+  or just-made one and the next ones.
 - All three export at full resolution. Spotlights and callouts need a
   capture.
 

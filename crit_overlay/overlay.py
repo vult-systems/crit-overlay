@@ -64,7 +64,7 @@ from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
-                         DotSlider, FontCombo, MenuRow, PanelFrame, PanelHeader, ScrubField, angle_field, ToolbarGrip, close_panels,
+                         DotSlider, FontCombo, MenuRow, PanelFrame, PanelHeader, angle_field, ToolbarGrip, close_panels,
                          percent_field, place_popup, px_field, size_field)
 from .color_popup import swatch_icon
 from . import brush_preview
@@ -1279,12 +1279,14 @@ class Overlay(QWidget):
         "select_text": ("text", "text_size", "rotation", "opacity", "color"),
         "select_shape": ("line_style", "size", "rotation", "opacity", "color"),
         "select_line": ("line_style", "size", "opacity", "color"),
-        "marker": ("critique_type", "marker_opts", "marker_size", "opacity", "color"),
-        "spotlight": ("critique_type", "spot_opts", "color"),
-        "callout": ("critique_type", "callout_opts", "line_style", "color"),
-        "select_marker": ("marker_opts", "marker_size", "opacity", "color"),
-        "select_spotlight": ("spot_opts", "size", "rotation", "color"),
-        "select_callout": ("callout_opts", "line_style", "size", "color"),
+        # Critique tools: their settings live in the critique panel; the row
+        # keeps its entry (the chip) and what every tool shares.
+        "marker": ("critique", "opacity", "color"),
+        "spotlight": ("critique", "color"),
+        "callout": ("critique", "color"),
+        "select_marker": ("critique", "opacity", "color"),
+        "select_spotlight": ("critique", "rotation", "color"),
+        "select_callout": ("critique", "color"),
         "select_none": ("hint",),
     }
     _HINTS = {
@@ -1350,103 +1352,15 @@ class Overlay(QWidget):
             b.clicked.connect(lambda checked=False, s=shape: self._set_mode(s))
             self.shape_type_btns[shape] = b
 
-        w, h = section("critique_type")
-        self.critique_type_btns = {}
-        for tool in CRITIQUE:
-            b = self._tool_button(w, tool, f"{CRITIQUE_NAMES[tool]} (K cycles)", True, h)
-            b.setIconSize(QSize(18, 18))
-            b.clicked.connect(lambda checked=False, t=tool: self._set_mode(t))
-            self.critique_type_btns[tool] = b
-
-        w, h = section("marker_opts")
-        self.marker_style_btns = {}
-        for style, icon, tip in (("circle", "ellipse", "Round marker"), ("square", "rect", "Square marker")):
-            b = self._tool_button(w, icon, tip, True, h)
-            b.setIconSize(QSize(16, 16))
-            b.clicked.connect(lambda checked=False, st=style: self._set_marker_style(st))
-            self.marker_style_btns[style] = b
-        self.marker_number = ScrubField("Next", 1, 999, lambda v: int(round(v)), lambda p: int(p),
-                                        lambda v: f"{int(round(v))}", lambda t: int(t) if t.strip().isdigit() else None,
-                                        lambda v, st: int(round(v)) + st, "Marker number: drag, scroll or click",
-                                        w, width=76, title="Marker number", reset_label="Restart at 1 (Shift+N)")
-        self.marker_number.valueChanged.connect(self._set_marker_next)
-        self.marker_number.resetRequested.connect(self.restart_numbering)
-        h.addWidget(self.marker_number)
-        self.marker_text_btn = QToolButton(w)
-        self.marker_text_btn.setObjectName("Seg")
-        self.marker_text_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.marker_text_btn.setFixedWidth(34)
-        self.marker_text_btn.clicked.connect(self._cycle_marker_text)
-        self._hoverable(self.marker_text_btn, "Number color: auto (click to change)")
-        h.addWidget(self.marker_text_btn)
-
-        w, h = section("marker_size")
-        self.marker_size_field = px_field("Size", 12, 160, "Marker size: drag, scroll or click", w, width=168,
-                                          track=True)
-        self.marker_size_field.setValue(self.marker_size, emit=False)
-        self.marker_size_field.valueChanged.connect(self._set_marker_size)
-        h.addWidget(self.marker_size_field)
-
-        w, h = section("spot_opts")
-        self.spot_shape_btns = {}
-        for shape, tip in (("ellipse", "Round spotlight"), ("rect", "Rectangular spotlight")):
-            b = self._tool_button(w, shape, tip, True, h)
-            b.setIconSize(QSize(16, 16))
-            b.clicked.connect(lambda checked=False, sh=shape: self._set_spot(shape=sh))
-            self.spot_shape_btns[shape] = b
-        self.spot_count_btns = {}
-        for multi, label, tip in ((False, "Single", "Single: a new spotlight replaces the last one"),
-                                  (True, "Multiple", "Multiple: each new spotlight adds a region")):
-            b = QToolButton(w)
-            b.setObjectName("Seg")
-            b.setText(label)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.clicked.connect(lambda checked=False, m=multi: self._set_spot(multi=m))
-            self._hoverable(b, tip)
-            h.addWidget(b)
-            self.spot_count_btns[multi] = b
-        self.spot_dim_field = percent_field("Dim", 10, 95, "How dark the rest of the image gets (all spotlights)", w)
-        self.spot_dim_field.setFixedWidth(96)
-        self.spot_dim_field.valueChanged.connect(lambda v: self._set_spot(dim=v / 100.0))
-        h.addWidget(self.spot_dim_field)
-        self.spot_edge_btn = QToolButton(w)
-        self.spot_edge_btn.setObjectName("Seg")
-        self.spot_edge_btn.setText("Edge")
-        self.spot_edge_btn.setCheckable(True)
-        self.spot_edge_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.spot_edge_btn.clicked.connect(lambda checked: self._set_spot(edge=checked))
-        self._hoverable(self.spot_edge_btn, "Outline the spotlight in the current color and width")
-        h.addWidget(self.spot_edge_btn)
-
-        w, h = section("callout_opts")
-        self.callout_shape_btns = {}
-        for shape, tip in (("ellipse", "Round callout"), ("rect", "Rectangular callout")):
-            b = self._tool_button(w, shape, tip, True, h)
-            b.setIconSize(QSize(16, 16))
-            b.clicked.connect(lambda checked=False, sh=shape: self._set_callout(shape=sh))
-            self.callout_shape_btns[shape] = b
-        self.callout_mag_field = ScrubField("Zoom", 100, 1200, lambda v: int(round(v)), lambda p: int(p),
-                                            lambda v: f"{v / 100:g}x", lambda t: (
-                                                int(round(float(t.lower().replace("x", "").strip()) * 100))
-                                                if t.lower().replace("x", "").strip().replace(".", "", 1).isdigit()
-                                                else None),
-                                            lambda v, st: int(round(v)) + st * 25,
-                                            "Magnification: drag, scroll or click", w, width=88)
-        self.callout_mag_field.valueChanged.connect(lambda v: self._set_callout(mag=v / 100.0))
-        self._hoverable(self.callout_mag_field, "Zoom: how much the view magnifies. Keeps the view's size")
-        h.addWidget(self.callout_mag_field)
-        self.callout_size_field = px_field("Size", 24, 900, "View size (longer side). Keeps the zoom", w, width=92)
-        self.callout_size_field.valueChanged.connect(lambda v: self._set_callout(size=v))
-        h.addWidget(self.callout_size_field)
-        self.callout_lines_btn = QToolButton(w)
-        self.callout_lines_btn.setObjectName("Seg")
-        self.callout_lines_btn.setText("Lines")
-        self.callout_lines_btn.setCheckable(True)
-        self.callout_lines_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.callout_lines_btn.clicked.connect(lambda checked: self._set_callout(lines=checked))
-        self._hoverable(self.callout_lines_btn, "Lines joining the region to its magnified view")
-        h.addWidget(self.callout_lines_btn)
+        w, h = section("critique")
+        # The critique tool as its glyph and name with a caret: the way into
+        # the critique panel, where every critique setting lives (as the
+        # brush chip opens Brush options).
+        self.critique_chip = ChipButton(w, "", icons.build_icon("callout"), QSize(18, 18))
+        self.critique_chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.critique_chip.clicked.connect(lambda: self._show_critique_panel(self.critique_chip))
+        self._hoverable(self.critique_chip, "Critique settings")
+        h.addWidget(self.critique_chip)
 
         w, h = section("line_style")
         self.line_style_btns = {}
@@ -1562,7 +1476,7 @@ class Overlay(QWidget):
             panel.move(x, y)
 
     _TRACK_WIDTHS = {"size_value_label": (176, 88), "opacity_value_label": (196, 110),
-                     "text_size_label": (168, 88), "marker_size_field": (168, 88)}
+                     "text_size_label": (168, 88)}
 
     def _set_density(self, density):
         """full: the reference layout; no_brand: without wordmark and
@@ -1649,8 +1563,6 @@ class Overlay(QWidget):
                 b.setChecked(style == self.eraser_style)
             for shape, b in self.shape_type_btns.items():
                 b.setChecked(shape == self.mode)
-            for tool, b in self.critique_type_btns.items():
-                b.setChecked(tool == self.mode)
             self._sync_critique_widgets()
             self.size_value_label.caption = "Width" if ctx in ("shape", "select_shape", "select_line", "spotlight",
                                                                "callout", "select_spotlight",
@@ -2755,9 +2667,47 @@ class Overlay(QWidget):
         was = self.mode in CRITIQUE
         self._set_mode(self._last_critique)
         if was:
-            if self._critique_popup is None:
-                self._critique_popup = CritiquePopup(self)
-            self._critique_popup.show_below(self.critique_btn)
+            self._show_critique_panel(self.critique_btn)
+
+    def _show_critique_panel(self, anchor):
+        """The critique panel: the critique tools' one settings surface
+        (the critique button clicked again, or the properties row's chip)."""
+        if self._critique_popup is None:
+            self._critique_popup = CritiquePopup(self)
+        self._critique_popup.show_below(anchor)
+
+    def critique_tool(self):
+        """The critique tool the panel shows: the selected critique
+        annotation's, the active tool, or the last one used."""
+        s = self.selection
+        if self.mode == "select" and s is not None and s.shape in CRITIQUE:
+            return s.shape
+        return self.mode if self.mode in CRITIQUE else self._last_critique
+
+    def critique_state(self):
+        """What the critique panel shows: the settings of the annotation it
+        edits (selected, or just made with the tool) where it has its own,
+        otherwise the next one's."""
+        m = self._selected_critique("marker")
+        sp = self._critique_target("spotlight")
+        co = self._critique_target("callout")
+        number = int(m.text) if m is not None and m.text.isdigit() else self.marker_next
+        return {
+            "marker_style": m.variant if m is not None else self.marker_style,
+            "marker_text": m.extra.get("text", "auto") if m is not None else self.marker_text,
+            "marker_number": number,
+            "marker_selected": m is not None,
+            "marker_size": round(brush.local_rect(m).height() * self._view_scale()) if m is not None
+            else self.marker_size,
+            "spot_shape": sp.variant if sp is not None else self.spot_shape,
+            "spot_edge": sp.extra.get("edge", True) if sp is not None else self.spot_edge,
+            "callout_shape": co.variant if co is not None else self.callout_shape,
+            "callout_mag": brush.callout_zoom(co) if co is not None else self.callout_mag,
+            "callout_lines": co.extra.get("lines", True) if co is not None else self.callout_lines,
+            "callout_view": round(max(co.extra["dest"].width(), co.extra["dest"].height()) * self._view_scale())
+            if co is not None else None,
+            "line_style": brush.line_style(co) if co is not None else self.line_style,
+        }
 
     def _cycle_critique(self):
         """K: the critique tool, then the next one."""
@@ -2949,52 +2899,16 @@ class Overlay(QWidget):
             b.setChecked(style == current)
 
     def _sync_critique_widgets(self):
-        if not hasattr(self, "marker_style_btns"):
+        if not hasattr(self, "critique_chip"):
             return
         popup = getattr(self, "_critique_popup", None)
         if popup is not None and popup.isVisible():
             popup.sync()   # the critique panel shows the same settings
-        m = self._selected_critique("marker")
-        sp = self._selected_critique("spotlight")
-        co = self._selected_critique("callout")
-        style = m.variant if m is not None else self.marker_style
-        for name, b in self.marker_style_btns.items():
-            b.setChecked(name == style)
-        number = int(m.text) if m is not None and m.text.isdigit() else self.marker_next
-        self.marker_number.setValue(number, emit=False)
-        self.marker_number.caption = "No." if m is not None else "Next"
-        text = m.extra.get("text", "auto") if m is not None else self.marker_text
-        self.marker_text_btn.setText({"auto": "Aa", "light": "A", "dark": "A"}[text])
-        # Light and dark preview the number on the marker's own color (the
-        # canvas colors from brush.marker_text_color), readable in either theme.
-        fill = m.color if m is not None else self.color.name()
-        ink = {"light": "#ffffff", "dark": "#111113"}.get(text)
-        self.marker_text_btn.setStyleSheet(
-            f"background: {fill}; color: {ink}; border-radius: {theme.M.radius_chip}px;" if ink else "")
-        self.marker_text_btn.setToolTip(f"Number color: {text} (click to change)")
-        if m is not None:
-            self.marker_size_field.setValue(round(brush.local_rect(m).height() * self._view_scale()), emit=False)
-        else:
-            self.marker_size_field.setValue(self.marker_size, emit=False)
-        sp = self._critique_target("spotlight")
-        shape = sp.variant if sp is not None else self.spot_shape
-        for name, b in self.spot_shape_btns.items():
-            b.setChecked(name == shape)
-        for multi, b in self.spot_count_btns.items():
-            b.setChecked(multi == self.spot_multi)
-        self.spot_dim_field.setValue(round(self.spot_dim * 100), emit=False)
-        self.spot_edge_btn.setChecked(sp.extra.get("edge", True) if sp is not None else self.spot_edge)
-        co = self._critique_target("callout")
-        shape = co.variant if co is not None else self.callout_shape
-        for name, b in self.callout_shape_btns.items():
-            b.setChecked(name == shape)
-        mag = brush.callout_zoom(co) if co is not None else self.callout_mag
-        self.callout_mag_field.setValue(round(mag * 100), emit=False)
-        self.callout_size_field.setEnabled(co is not None)
-        if co is not None:
-            dest = co.extra["dest"]
-            self.callout_size_field.setValue(round(max(dest.width(), dest.height()) * self._view_scale()), emit=False)
-        self.callout_lines_btn.setChecked(co.extra.get("lines", True) if co is not None else self.callout_lines)
+        tool = self.critique_tool()
+        self.critique_chip.setIcon(icons.build_icon(tool))
+        self.critique_chip.setText(ChipButton._display(CRITIQUE_NAMES[tool]))
+        self.critique_chip._label = CRITIQUE_NAMES[tool]
+        self.critique_chip.setToolTip(f"{CRITIQUE_NAMES[tool]} settings (or click the critique tool again)")
 
     def _callout_image(self):
         """What callouts magnify: the image as shown (the analysis view

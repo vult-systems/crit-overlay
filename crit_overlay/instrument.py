@@ -735,11 +735,7 @@ class CritiqueDiagram(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def tool(self):
-        if self._tool:
-            return self._tool
-        from .models import CRITIQUE
-        mode = self._o.mode
-        return mode if mode in CRITIQUE else self._o._last_critique
+        return self._tool or self._o.critique_tool()
 
     def sync(self):
         self.setFixedHeight(self.HEIGHTS[self.tool()])
@@ -767,8 +763,10 @@ class CritiqueDiagram(QWidget):
 
     def _callout(self, p, r):
         o, P = self._o, theme.P
-        mag = max(1.0, float(o.callout_mag))
-        kind = o.callout_shape
+        st = o.critique_state()
+        mag = max(1.0, float(st["callout_mag"]))
+        kind = st["callout_shape"]
+        style = st["line_style"]
         # D draws the view 1.5x the magnification (so 2x reads at a glance);
         # past what fits, the source ring shrinks instead.
         big_r = min(10 * mag * 1.5, (r.height() - 12) / 2)
@@ -776,10 +774,10 @@ class CritiqueDiagram(QWidget):
         s = QPointF(r.left() + 18, r.bottom() - 16)
         b = QPointF(r.center().x() + 18, r.top() + big_r + 8)
         outline = o.critique_outline_for("callout")
-        if o.callout_lines:
+        if st["callout_lines"]:
             pen = QPen(QColor(P.ink_subtle), 1.0, Qt.PenStyle.DashLine)
-            if o.line_style != "solid":
-                strokes.apply(pen, o.line_style)
+            if style != "solid":
+                strokes.apply(pen, style)
             p.setPen(pen)
             p.drawLine(QPointF(s.x(), s.y() - src_r), QPointF(b.x() - big_r * 0.7, b.y() + big_r * 0.7))
             p.drawLine(QPointF(s.x() + src_r, s.y()), QPointF(b.x() + big_r * 0.2, b.y() + big_r * 0.98))
@@ -790,7 +788,7 @@ class CritiqueDiagram(QWidget):
         halftone(p, view, None, 3.2, P.ink)
         p.restore()
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(outline_pen(o.color, outline, o.line_style))
+        p.setPen(outline_pen(o.color, outline, style))
         for c, radius in ((s, src_r), (b, big_r)):
             p.drawPath(self._shape(self._ring(c, radius), kind))
         leader(p, QPointF(b.x() + big_r * 0.7, b.y() - big_r * 0.7), QPointF(b.x() + big_r + 6, b.y() - big_r - 2),
@@ -798,12 +796,13 @@ class CritiqueDiagram(QWidget):
 
     def _spotlight(self, p, r):
         o, P = self._o, theme.P
+        st = o.critique_state()
         dim = max(0.0, min(1.0, float(o.spot_dim)))
         c = r.center()
         rad = r.height() * 0.32
-        spot = QRectF(c.x() - rad * (1.25 if o.spot_shape == "rect" else 1.0), c.y() - rad,
-                      rad * (2.5 if o.spot_shape == "rect" else 2.0), rad * 2)
-        hole = self._shape(spot, o.spot_shape)
+        rect = st["spot_shape"] == "rect"
+        spot = QRectF(c.x() - rad * (1.25 if rect else 1.0), c.y() - rad, rad * (2.5 if rect else 2.0), rad * 2)
+        hole = self._shape(spot, st["spot_shape"])
         field = QPainterPath()
         field.addRect(r)
         p.save()
@@ -819,7 +818,7 @@ class CritiqueDiagram(QWidget):
                 x += step
             y += step
         p.restore()
-        if o.spot_edge:
+        if st["spot_edge"]:
             p.setPen(outline_pen(o.color, o.critique_outline_for("spotlight"), "solid"))
         else:
             p.setPen(QPen(QColor(P.ink_subtle), 1.0, Qt.PenStyle.DotLine))
@@ -832,15 +831,16 @@ class CritiqueDiagram(QWidget):
 
     def _marker(self, p, r):
         P, o = theme.P, self._o
+        st = o.critique_state()
         nxt = max(1, int(o.marker_next))
         shown = list(range(max(1, nxt - 3), nxt))
         fill = QColor(o.color)
         ink = QColor("#1f1e1c" if fill.lightnessF() > 0.55 else "#ffffff")
-        if o.marker_text == "light":
+        if st["marker_text"] == "light":
             ink = QColor("#ffffff")
-        elif o.marker_text == "dark":
+        elif st["marker_text"] == "dark":
             ink = QColor("#111113")
-        kind = "square" if o.marker_style == "square" else "circle"
+        kind = "square" if st["marker_style"] == "square" else "circle"
         for i, n in enumerate(shown + [nxt]):
             c = QPointF(r.left() + 14 + i * 34, r.center().y())
             box = self._ring(c, 12)

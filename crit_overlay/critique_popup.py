@@ -1,13 +1,16 @@
-"""The critique panel, D's critique panels made one: opened by clicking
-the critique tool again (as the shape and brush tools open theirs).
+"""The critique panel, D's critique panels made one, and the critique
+tools' only settings surface: opened by clicking the critique tool again or
+the properties row's critique chip (as the brush tool and chip open Brush
+options). With a critique annotation selected it shows and edits that one.
 
     [icon] Detail callout ··························· 001.4
     [ (o) ][ (+) ][ (1) ]                    the three critique tools
     (illustration of what the tool will do, from its settings)
     the tool's settings, in D's order and rhythm
 
-- Detail callout: Ellipse / Rect, Zoom, Connector lines; the outline's
-  line style and width.
+- Detail callout: Ellipse / Rect, Zoom, the view's Size (a callout that
+  exists: selected or just made), Connector lines; the outline's line style
+  and width.
 - Spotlight: Ellipse / Rect, Dim, the edge outline and its width, Single /
   Multiple.
 - Numbered marker: Circle / Square, Size, number color, Next, Restart.
@@ -171,8 +174,13 @@ class CritiquePopup(PanelFrame):
             track=True))
         self.callout_zoom.valueChanged.connect(lambda val: self._do(o._set_callout, mag=val / 100.0))
         pv.addWidget(self.callout_zoom)
+        self.callout_size = _track(px_field("View", 24, 900, "The view's size (longer side). Keeps the zoom. For "
+                                            "a callout that exists: selected or just made", page,
+                                            width=PANEL_WIDTH, track=True))
+        self.callout_size.valueChanged.connect(lambda val: self._do(o._set_callout, size=val))
+        pv.addWidget(self.callout_size)
         self.callout_lines = _toggle(page, "Connector lines", "Lines joining the region to its magnified view",
-                                     lambda: self._do(o._set_callout, lines=not o.callout_lines))
+                                     lambda: self._do(o._set_callout, lines=not o.critique_state()["callout_lines"]))
         pv.addWidget(self.callout_lines)
         pv.addWidget(HatchRule(page))
         row, self.callout_style = _seg(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
@@ -193,7 +201,7 @@ class CritiquePopup(PanelFrame):
         self.spot_dim.valueChanged.connect(lambda val: self._do(o._set_spot, dim=val / 100.0))
         pv.addWidget(self.spot_dim)
         self.spot_edge = _toggle(page, "Edge outline", "Outline the spotlight in the current color",
-                                 lambda: self._do(o._set_spot, edge=not o.spot_edge))
+                                 lambda: self._do(o._set_spot, edge=not o.critique_state()["spot_edge"]))
         pv.addWidget(self.spot_edge)
         self.spot_outline = outline_field(page, "Width of the spotlight's edge outline")
         self.spot_outline.valueChanged.connect(lambda val: self._do(o._set_critique_outline, val, "spotlight"))
@@ -248,7 +256,7 @@ class CritiquePopup(PanelFrame):
     def _set_marker_text(self, target):
         o = self._overlay
         for _ in range(3):
-            if o.marker_text == target:
+            if o.critique_state()["marker_text"] == target:
                 break
             o._cycle_marker_text()
         self.sync()
@@ -274,21 +282,27 @@ class CritiquePopup(PanelFrame):
         def check(buttons, value):
             for k, b in buttons.items():
                 b.setChecked(k == value)
-        check(self.callout_shape, o.callout_shape)
-        self.callout_zoom.setValue(round(o.callout_mag * 100), emit=False)
-        self.callout_lines.set_indicator("check", bool(o.callout_lines))
-        check(self.callout_style, o.line_style)
+        st = o.critique_state()
+        check(self.callout_shape, st["callout_shape"])
+        self.callout_zoom.setValue(round(st["callout_mag"] * 100), emit=False)
+        self.callout_size.setEnabled(st["callout_view"] is not None)
+        if st["callout_view"] is not None:
+            self.callout_size.setValue(st["callout_view"], emit=False)
+        self.callout_lines.set_indicator("check", bool(st["callout_lines"]))
+        check(self.callout_style, st["line_style"])
         self.callout_outline.setValue(o.critique_outline_for("callout"), emit=False)
-        check(self.spot_shape, o.spot_shape)
+        check(self.spot_shape, st["spot_shape"])
         self.spot_dim.setValue(round(o.spot_dim * 100), emit=False)
-        self.spot_edge.set_indicator("check", bool(o.spot_edge))
+        self.spot_edge.set_indicator("check", bool(st["spot_edge"]))
         self.spot_outline.setValue(o.critique_outline_for("spotlight"), emit=False)
-        self.spot_outline.setEnabled(bool(o.spot_edge))
+        self.spot_outline.setEnabled(bool(st["spot_edge"]))
         check(self.spot_multi, o.spot_multi)
-        check(self.marker_style, o.marker_style)
-        self.marker_next.setValue(o.marker_next, emit=False)
-        self.marker_size.setValue(o.marker_size, emit=False)
-        check(self.marker_text, o.marker_text)
+        check(self.marker_style, st["marker_style"])
+        # A selected marker's own number; otherwise the next one's.
+        self.marker_next.caption = "No." if st["marker_selected"] else "Next"
+        self.marker_next.setValue(st["marker_number"], emit=False)
+        self.marker_size.setValue(st["marker_size"], emit=False)
+        check(self.marker_text, st["marker_text"])
         self.diagram.sync()
         self.stack.adjustSize()
         self.adjustSize()

@@ -43,6 +43,13 @@ class CritiqueCase(CaptureCase):
             self.mouse("move", va.x() + (vb.x() - va.x()) * i / steps, va.y() + (vb.y() - va.y()) * i / steps)
         self.mouse("release", vb.x(), vb.y())
 
+    def panel(self):
+        """The critique panel, opened from the properties row's chip."""
+        o = self.o
+        o._show_critique_panel(o.critique_chip)
+        self.addCleanup(o._critique_popup.close)
+        return o._critique_popup
+
     def shown(self, x, y):
         self.o.toast_label.hide()
         v = self.view(x, y)
@@ -68,7 +75,7 @@ class MarkerTests(CritiqueCase):
         o._set_mode("marker")
         self.click_doc(100, 100)
         self.click_doc(200, 100)
-        self.assertEqual((o.marker_next, o.marker_number.value()), (3, 3))
+        self.assertEqual((o.marker_next, self.panel().marker_next.value()), (3, 3))
         o._set_mode("rect")
         self.drag_doc((50, 250), (150, 300))
         o.undo()                                   # an unrelated step
@@ -91,7 +98,7 @@ class MarkerTests(CritiqueCase):
         o.undo()
         self.assertEqual(o.marker_next, 10)
         o._set_mode("marker")
-        self.assertEqual(o.marker_number.value(), 10, "the Next field shows it")
+        self.assertEqual(self.panel().marker_next.value(), 10, "the Next field shows it")
 
     def test_select_edit_number_style_size_and_duplicate(self):
         o = self.o
@@ -101,11 +108,17 @@ class MarkerTests(CritiqueCase):
         self.click_doc(150, 150)
         self.assertEqual(o.selection.shape, "marker")
         self.assertEqual(o._props_context(), "select_marker")
-        o.marker_number.setValue(7)
+        pop = self.panel()
+        self.assertEqual(pop.tool(), "marker", "the panel edits the selected marker")
+        self.assertEqual((pop.marker_next.caption, pop.marker_next.value()), ("No.", 1))
+        pop.marker_next.setValue(7)
         self.assertEqual(o.selection.text, "7")
-        o._set_marker_style("square")
+        pop.marker_style["square"].click()
         self.assertEqual(o.selection.variant, "square")
-        o.marker_size_field.setValue(56)
+        self.assertTrue(pop.marker_style["square"].isChecked())
+        pop.marker_text["dark"].click()
+        self.assertEqual(o.selection.extra["text"], "dark")
+        pop.marker_size.setValue(56)
         r = brush.local_rect(o.selection)
         self.assertAlmostEqual(r.width(), 56 / o._view_scale(), delta=0.01)
         self.assertAlmostEqual(r.center().x(), 150, delta=0.5, msg="resizes about its center")
@@ -149,7 +162,7 @@ class SpotlightTests(CritiqueCase):
         self.assertLess(self.shown(100, 100)[1], 120, "the first one is gone")
         o.undo()
         self.assertIs(o.history.strokes[-1], first, "one undo step brings it back")
-        o.spot_count_btns[True].click()
+        self.panel().spot_multi[True].click()
         self.drag_doc((300, 100), (400, 200))
         self.assertEqual(len([st for st in o.history if st.shape == "spotlight"]), 2)
 
@@ -169,17 +182,22 @@ class SpotlightTests(CritiqueCase):
         o._set_spot(dim=0.4, edge=False)
         self.drag_doc((50, 50), (150, 150))
         before = self.shown(300, 100)[1]
-        o.spot_dim_field.setValue(80)
+        pop = self.panel()
+        pop.spot_dim.setValue(80)
         self.assertLess(self.shown(300, 100)[1], before - 40, "Dim repaints every spotlight at once")
         o._set_spot(shape="rect")
         self.assertEqual(o.history.strokes[-1].variant, "rect", "the one just drawn changes")
         self.assertEqual(self.shown(55, 55)[:3], GRAB_COLOR.getRgb()[:3], "its corner is lit now")
-        o.spot_edge_btn.click()
+        pop.sync()
+        pop.spot_edge.click()
         self.assertTrue(o.history.strokes[-1].extra["edge"])
         o._set_mode("select")
         self.click_doc(100, 100)
-        o._set_spot(shape="ellipse")
-        self.assertEqual(o.selection.variant, "ellipse", "and a selected one")
+        pop.sync()
+        self.assertEqual(pop.tool(), "spotlight")
+        self.assertTrue(pop.spot_shape["rect"].isChecked(), "the panel shows the selected one")
+        pop.spot_shape["ellipse"].click()
+        self.assertEqual(o.selection.variant, "ellipse", "and edits it")
 
     def test_move_resize_rotate_and_undo(self):
         o = self.o
@@ -361,17 +379,19 @@ class CalloutSizingTests(CritiqueCase):
         o = self.o
         co = self.make((100, 150), (140, 190))
         dest = QRectF(co.extra["dest"])
-        o.callout_mag_field.setValue(400)  # the callout just made
+        pop = self.panel()
+        self.assertTrue(pop.callout_size.isEnabled(), "View size: the callout just made")
+        pop.callout_zoom.setValue(400)
         co = o.history.strokes[-1]
         self.assertEqual(co.extra["dest"], dest, "Zoom keeps the view")
         self.assertAlmostEqual(brush.callout_zoom(co), 4.0, places=6)
-        o.callout_size_field.setValue(200)
+        pop.callout_size.setValue(200)
         co = o.history.strokes[-1]
         self.assertAlmostEqual(max(co.extra["dest"].width(), co.extra["dest"].height()), 200 / o._view_scale(), delta=0.01)
         self.assertAlmostEqual(brush.callout_zoom(co), 4.0, places=6, msg="Size keeps the zoom")
         self.assertEqual(co.extra["dest"].center(), dest.center())
         steps = len(o.history.undo_stack)
-        o.callout_size_field.setValue(210)
+        pop.callout_size.setValue(210)
         self.assertEqual(len(o.history.undo_stack), steps, "scrubbing is one undo step")
 
     def test_outline_width_is_its_own_setting(self):
@@ -430,7 +450,10 @@ class ToolTests(CritiqueCase):
         self.addCleanup(lambda: o._critique_popup and o._critique_popup.close())
         self.assertTrue(o._critique_popup.isVisible())
         self.assertEqual(list(o._critique_popup.buttons), ["callout", "spotlight", "marker"])
-        self.assertEqual(list(o.critique_type_btns), ["callout", "spotlight", "marker"])
+        # One critique surface: the row keeps only the panel's chip.
+        self.assertFalse(hasattr(o, "critique_type_btns") or hasattr(o, "callout_mag_field"))
+        self.assertEqual(o._PROPS["marker"], ("critique", "opacity", "color"))
+        self.assertIn("Numbered marker", o.critique_chip.text())
         o._critique_popup.buttons["marker"].click()
         self.assertEqual(o.mode, "marker")
         self.assertEqual(o.cursor().shape(), Qt.CursorShape.CrossCursor)

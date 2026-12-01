@@ -9,6 +9,12 @@
   dotted from 150% scaling at every icon size; a standalone capsule drag
   handle; the critique panel and the View mode previews redrawn as
   technical illustrations.
+- The critique panel is the one place for critique settings (markers,
+  spotlights, callouts), selected annotations included. The properties row
+  shows a critique chip that opens it, plus opacity, rotation and color;
+  its old critique controls are gone.
+- Brush tiles and the brush chip show a designed specimen per brush,
+  still painted by the brush engine.
 - Brush options shows the stabilizer and the brush cursor directly.
   Preferences keeps only app-wide settings (appearance, input diagnostic,
   startup, reset); the pressure response, stabilizer and brush cursor are
