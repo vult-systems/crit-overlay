@@ -1229,7 +1229,7 @@ class Overlay(QWidget):
         self.brush_btn = tool("brush", "Brush (B). Click again to choose a brush", True)
         self.eraser_btn = tool("eraser", "Eraser (E). Click again for hard or soft", True)
         self.shape_btn = tool("shapes", "Shapes (U cycles). Click again to choose", True)
-        self.text_btn = tool("text", "Text (T). Ctrl+Enter commits, Esc cancels", True)
+        self.text_btn = tool("text", "Text (T). Enter accepts, Shift+Enter breaks a line, Esc cancels", True)
         self.critique_btn = tool(self._last_critique, self._critique_tip(self._last_critique), True)
         self.critique_btn.clicked.connect(self._on_critique_button)
         self.select_btn.clicked.connect(lambda: self._set_mode("select"))
@@ -2062,6 +2062,12 @@ class Overlay(QWidget):
             return False
         if self.pass_through or not self._in_drawable(pos):
             return True
+        # With the Text tool, clicking an existing text edits it (so does a
+        # double-click with Select) instead of starting another on top.
+        hit = sel_mod.topmost_hit(self.history, pos, self._select_tolerance())
+        if hit is not None and hit.shape == "text":
+            self._begin_text(sel_mod.absorb(self.history, hit), original=hit, caret_at=pos)
+            return True
         stroke = Stroke(self.color, self.text_size / self._view_scale(), self.opacity, shape="text")
         stroke.font = TextStyle(self.text_family, self.text_weight, self.text_align)
         stroke.points = [(QPointF(pos), brush.SHAPE_PRESSURE)]
@@ -2086,10 +2092,11 @@ class Overlay(QWidget):
         if key == Qt.Key.Key_Escape:
             self._cancel_text()
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if ctrl:
-                self._commit_text()
-            else:
+            # Enter accepts (Ctrl+Enter too); Shift+Enter breaks the line.
+            if shift and not ctrl:
                 ed.insert("\n")
+            else:
+                self._commit_text()
         elif key == Qt.Key.Key_Backspace:
             ed.backspace(word=ctrl)
         elif key == Qt.Key.Key_Delete:

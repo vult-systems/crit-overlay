@@ -25,7 +25,7 @@ class TextCase(CaptureCase):
     def type(self, text):
         for ch in text:
             if ch == "\n":
-                self.press_key(Qt.Key.Key_Return)
+                self.press_key(Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)   # a line break
             else:
                 self.o.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, 0, Qt.KeyboardModifier.NoModifier, ch))
 
@@ -52,6 +52,34 @@ class TextTests(TextCase):
             real = sorted(QFontDatabase.weight(family, st) for st in QFontDatabase.styles(family))
             self.assertEqual(tuple(real), text_fonts.WEIGHTS[family], family)
         self.assertEqual(text_fonts.DEFAULT_FAMILY, "IBM Plex Sans")
+
+    def test_enter_accepts_shift_enter_breaks_escape_cancels(self):
+        o = self.o
+        self.mouse("press", 300, 300)
+        self.mouse("release", 300, 300)
+        self.type("one\ntwo")
+        self.assertEqual(o._text_edit.text, "one\ntwo", "Shift+Enter breaks the line")
+        self.press_key(Qt.Key.Key_Return)
+        self.assertIsNone(o._text_edit, "Enter accepts")
+        self.assertEqual(o.history.strokes[-1].text, "one\ntwo")
+        # The Text tool on existing text edits it; Esc cancels the edit.
+        t = o.history.strokes[-1]
+        r = brush.text_rect(t)
+        v = o._to_view(r.center())
+        self.mouse("press", v.x(), v.y())
+        self.mouse("release", v.x(), v.y())
+        self.assertIsNotNone(o._text_edit)
+        self.assertEqual(len(o.history), 1, "no second text on top")
+        self.type("!")
+        self.press_key(Qt.Key.Key_Escape)
+        self.assertIsNone(o._text_edit)
+        self.assertEqual(o.history.strokes[-1].text, "one\ntwo", "Esc cancels the edit")
+        # Canvas shortcuts type while editing.
+        self.mouse("press", v.x(), v.y())
+        self.mouse("release", v.x(), v.y())
+        self.assertTrue(self.shortcut_override(Qt.Key.Key_B, "b"))
+        self.assertTrue(self.shortcut_override(Qt.Key.Key_Delete))
+        self.press_key(Qt.Key.Key_Escape)
 
     def test_type_multiline_and_commit_with_ctrl_enter(self):
         o = self.o
