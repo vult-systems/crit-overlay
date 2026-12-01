@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Crit Overlay is a transparent drawing overlay for Windows 10/11. It is built with PySide6 and the libmypaint brush engine and shipped as a self-contained PyInstaller onedir build, released as a zip from CI. v2.0.0 is the production baseline; new work builds on it. The global standards apply; this file holds what's specific to this repo and wins where they differ.
+Crit Overlay is a transparent drawing overlay for Windows 10/11. It is built with PySide6 and the libmypaint brush engine and shipped as a self-contained PyInstaller onedir build, released as a zip from CI. v2.0.0 is the latest stable release and v2.1.0 a pre-release; new work builds on v2.1.0. The global standards apply; this file holds what's specific to this repo and wins where they differ.
 
 ## Commands
 
@@ -53,19 +53,19 @@ Don't change these without an issue that discusses the trade-off:
 - Docs to keep in sync: `README.md`, `docs/*.md`, `CHANGELOG.md`, `CLAUDE.md`, and `packaging/dist_extras/` (shipped to users; CRLF).
 - In `docs/COMPATIBILITY.md`, a row moves from **Assumed** to **Tested** only after someone actually runs it, and the row records the configuration.
 - Issue labels: `bug`, `enhancement`, `compatibility` (Windows/hardware/managed workstations), `documentation`, `tech-debt`, `release-blocker`, `awaiting-acceptance`.
-- An issue stays open until its fix is verified where it was reported. Outstanding hardware or lab-machine checks go into the acceptance issue (#33 for v2.0.0). Fixes waiting on a check there have the `awaiting-acceptance` label.
+- An issue stays open until its fix is verified where it was reported. Outstanding hardware or lab-machine checks go into the acceptance issue (#33 for v2.0.0 and v2.1.0). Fixes waiting on a check there have the `awaiting-acceptance` label.
 
 ## Versioning and releases
 
 - The version lives only in `APP_VERSION` in `crit_overlay/constants.py`. `CHANGELOG.md` groups entries under **Changed / Added / Fixed / Settings / Build**; the release commit renames `## Unreleased` to `## vX.Y.Z` or `## vX.Y.Z-rc.N`, and the release workflow takes the draft notes from that section.
 - Assets are the CI-built `CritOverlay-vX.Y.Z-win64.zip` and `SHA256SUMS.txt`. Never upload locally built zips: they differ from CI builds in the host-copied UCRT DLLs.
-- Use a release candidate whenever hardware or environment validation is outstanding, unless the owner explicitly decides to ship stable with it tracked (v2.0.0 did, #33). The checklist is `docs/COMPATIBILITY.md#manual-validation-outstanding-for-v200`. Before any release, run a local `packaging\build.bat` on multi-monitor hardware and read its log.
-- Never re-tag, re-upload or delete published releases (v2.0.0, v1.4.2, the v1.5.0 release candidates).
+- Use a release candidate whenever hardware or environment validation is outstanding, unless the owner explicitly decides to ship stable with it tracked (v2.0.0 did, #33) or to publish a plain `vX.Y.Z` tag as a GitHub pre-release (v2.1.0 did: the workflow drafts it as a normal release; publish it with `--prerelease` and without making it latest). The checklist is `docs/COMPATIBILITY.md#manual-validation-outstanding`. Before any release, run a local `packaging\build.bat` on multi-monitor hardware and read its log.
+- Never re-tag, re-upload or delete published releases (v2.1.0, v2.0.0, v1.4.2, the v1.5.0 release candidates).
 - The toolchain is hash-locked in `packaging/requirements-build.txt`; change it only via `packaging/update_lock.py`. Builds use Python 3.12–3.13 (`SUPPORTED_BUILD_PYTHONS`; CI pins `BUILD_PYTHON`).
 - Procedure: `docs/BUILDING.md#releasing`.
 
 ## Current state
 
 - **Repository settings:** `main` is protected: PR required (0 approvals), the `ci` check required, conversations resolved, no force-push or deletion. Merged branches are deleted automatically. Private vulnerability reporting is on (`SECURITY.md`). Renaming the `ci` job means updating the required check.
-- **Releases:** v2.0.0 is the stable release and the development baseline. It was published with its hardware checks outstanding (#33); known limitations are in `docs/COMPATIBILITY.md#known-limitations-v200`. v1.4.2 is the previous stable release, kept for rollback. The v1.5.0 release candidates (rc.1 to rc.5) never became stable; v2.0.0 supersedes them, and the v1.5.0 feature freeze is retired.
+- **Releases:** v2.1.0 (the Technical Instrument interface) is published as a pre-release for public testing and is the development baseline; v2.0.0 stays the latest stable release. Both were published with their hardware checks outstanding (#33, mixed-DPI included); known limitations are in `docs/COMPATIBILITY.md#known-limitations`. v1.4.2 is the previous stable release, kept for rollback. The v1.5.0 release candidates (rc.1 to rc.5) never became stable; v2.0.0 supersedes them, and the v1.5.0 feature freeze is retired.
 - **Open work:** hardware acceptance and refinements in #33, technical debt in #19 (including the unreachable live-region code, #26), the Qt/Python upgrade plan in #8.

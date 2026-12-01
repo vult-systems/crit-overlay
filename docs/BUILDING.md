@@ -151,7 +151,7 @@ monitors, pens, or managed lab machines. That stays a manual gate (below).
    - **Release candidate:** publish as a pre-release, without making it
      the latest release.
    - **Stable release:** publish after the [manual
-     validation](COMPATIBILITY.md#manual-validation-outstanding-for-v200)
+     validation](COMPATIBILITY.md#manual-validation-outstanding)
      checklist passes on real hardware and a lab machine, or when the owner
      decides to ship with it outstanding and tracked (as for v2.0.0, #33).
 
@@ -178,7 +178,7 @@ it and installs with `--no-index`. The hashes still have to match.
    PyInstaller, setuptools).
 2. `py -3.13 packaging\update_lock.py` regenerates the lock with hashes.
 3. Run `packaging\build.bat` (it reinstalls the venv from the new lock).
-4. Run the [release checklist](COMPATIBILITY.md#manual-validation-outstanding-for-v200) and
+4. Run the [release checklist](COMPATIBILITY.md#manual-validation-outstanding) and
    update the Tested table.
 
 The build Python range is `SUPPORTED_BUILD_PYTHONS` in

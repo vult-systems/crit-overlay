@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## v2.1.0 (pre-release)
+
+The Technical Instrument interface, for public testing. A redesigned
+toolbar, critique panels and Canvas HUD; critique tools in the properties
+row with dotted geometry by default; shape fills; multi-selection and
+movable drawings; an eraser that removes annotations whole; and a
+typography panel with a curated set of fonts. Published as a pre-release:
+v2.0.0 stays the latest stable release while the pen and mixed-DPI
+hardware checks are outstanding (#33, and the known limitations in
+[COMPATIBILITY.md](docs/COMPATIBILITY.md#known-limitations)).
 
 **Changed**
 
@@ -108,7 +117,7 @@ release candidates, which never became stable; everything they added
 (centered capture, tray, global hotkey, one monitor at a time) is included.
 v2.0.0 was published with its hardware checks still outstanding, by the
 owner's decision; they're tracked in #33, with the known limitations in
-[COMPATIBILITY.md](docs/COMPATIBILITY.md#known-limitations-v200).
+[COMPATIBILITY.md](docs/COMPATIBILITY.md#known-limitations).
 
 **Added**
 

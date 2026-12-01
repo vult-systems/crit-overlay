@@ -7,7 +7,7 @@ from . import theme as _theme
 
 APP_NAME = "Crit Overlay"
 ORG_NAME = "CritOverlay"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 APP_DESCRIPTOR = "Visual Critique Toolkit"  # the product line under the name
 
 from . import palettes as _pal
