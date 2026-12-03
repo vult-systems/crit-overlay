@@ -1171,6 +1171,26 @@ def plate_kits(p, r, pal):
         y += chh + 26
 
 
+def plate_live_legend(p, r, pal):
+    """The production legend (crit_kinds.paint_legend), as the app draws it
+    in the right margin (one column) and the bottom margin (two)."""
+    from crit_overlay import crit_kinds as ck
+    from crit_overlay import library as lib_
+    from crit_overlay.models import Stroke
+    notes = []
+    for eid in ("an-proportion", "an-extremities", "tx-edge-wear", "lt-separation"):
+        st = Stroke(QColor(MARK), 1.5, 1.0, shape="tag")
+        _t, st.variant, st.extra = ck.preset_settings(lib_.normalize(_entry(eid)))
+        notes.append(st)
+    paper = palettes.get("paper", 50)
+    right = QRectF(r.left() + 18, r.top() + 30, 300, r.height() - 48)
+    bottom = QRectF(right.right() + 30, r.top() + 30, r.right() - right.right() - 48, r.height() - 48)
+    for box, cols, title in ((right, 1, "RIGHT MARGIN  ·  ONE COLUMN"), (bottom, 2, "BOTTOM MARGIN  ·  TWO COLUMNS")):
+        text(p, box.left(), r.top() + 18, title, mono(9, QFont.Weight.DemiBold, 0.8), pal.ink_muted)
+        p.fillRect(box, QColor(paper))
+        ck.paint_legend(p, box.adjusted(14, 14, -14, -14), notes, 1.0, cols, paper)
+
+
 def plate_props(p, r, pal):
     """The properties row for each new tool, in the production rhythm."""
     s = applied.Instrument(pal)
@@ -1272,6 +1292,9 @@ PLATES = (
      "breakup, edge wear), form correction, alignment and shorthand tags. Hairline and dotted geometry; labels in "
      "the annotation color with a thin halo, or on paper plates (every second column). Edit crit_kinds.py and "
      "this page reloads.", plate_kits, 1180, 1420),
+    ("Notes legend in the prototype", "The live legend as the app paints it into the margin: built from the notes "
+     "on the canvas each time, shown or hidden apart from whether exports include it, right or bottom.",
+     plate_live_legend, 1100, 520),
     ("Glyphs", "The Library tool, the Proportion instrument, the crit note and the five disciplines, in the 11 x 11 "
      "family: enlarged, then at 22 px off and on, and at 16 px. Proportion has three candidates: the rod alone, "
      "the banded rod with lines across, and the rod beside a figure (recommended: it reads at 16 px).", plate_glyphs, 1240, 172),

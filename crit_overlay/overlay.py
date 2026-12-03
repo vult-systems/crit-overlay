@@ -275,7 +275,12 @@ class Overlay(QWidget):
         self.kit_texts = {}          # tool -> a label typed in the properties row
         self.kit_parts = None        # Proportion: equal parts instead of the preset's divisions
         self.kit_plates = False      # labels on paper plates (else a thin halo)
-        self.kit_legend = False      # the tags' notes legend in exports
+        self.kit_legend = False      # the notes legend in exports
+        self.kit_legend_shown = False   # the notes legend in the margin, on screen
+        self.kit_legend_side = "right"  # "right" or "bottom" margin
+        self._legend_timer = QTimer(self)
+        self._legend_timer.setSingleShot(True)
+        self._legend_timer.timeout.connect(self._ensure_legend_room)
         self._last_kit = "measure"
         self._library = None
         self._library_panel = None
@@ -3407,9 +3412,22 @@ class Overlay(QWidget):
         entries = crit_kinds.legend_entries(kits) if self.kit_legend else []
         if not entries:
             return out
-        pad = 24 * scale
+        s = self._legend_scale()
+        area = self._legend_area()
+        if area is not None and self._legend_fits(entries, area):
+            # In the margin, where it sits on screen (the export's mirroring
+            # moves it with the margin; the text still reads forwards).
+            painter = QPainter(out)
+            try:
+                crit_kinds.paint_legend(painter, transform.mapRect(area), entries, s, self._legend_cols(),
+                                        region_mod.margin_color(self.margin_color))
+            finally:
+                painter.end()
+            return out
+        # No margin with room for it: a band below the image.
+        pad = 24 * s
         inner = size.width() - 2 * pad
-        lh = crit_kinds.legend_height(entries, inner, scale)
+        lh = crit_kinds.legend_height(entries, inner, s, cols=2)
         band = lh + 2 * pad
         full = QPixmap(round(size.width() * dpr), round((size.height() + band) * dpr))
         full.setDevicePixelRatio(dpr)
@@ -3417,10 +3435,97 @@ class Overlay(QWidget):
         painter = QPainter(full)
         try:
             painter.drawPixmap(0, 0, out)
-            crit_kinds.paint_legend(painter, QRectF(pad, size.height() + pad, inner, lh), entries, scale)
+            crit_kinds.paint_legend(painter, QRectF(pad, size.height() + pad, inner, lh), entries, s, 2)
         finally:
             painter.end()
         return full
+
+    # -- the notes legend in the margin (experimental, #37) ----------------------
+    #
+    # Non-destructive: painted from the notes on the canvas each time (never
+    # stored, never in the canvas), inside the right or bottom margin band.
+    # Laid out in document units, so it zooms with the capture and the
+    # export matches the screen.
+
+    _LEGEND_PAD = 14
+
+    def _legend_scale(self):
+        """Legend units per document unit: larger on big captures, so it
+        stays readable when they are fitted to the monitor."""
+        if self.capture is None:
+            return 1.0
+        s = self.capture.size()
+        return min(1.4, max(1.0, max(s.width(), s.height()) / 1600))
+
+    def _legend_cols(self):
+        return 2 if self.kit_legend_side == "bottom" else 1
+
+    def _legend_area(self):
+        """The legend's rect in document coordinates, inside its margin
+        band, or None (no capture, no margin there)."""
+        if self.capture is None or not self.margin_enabled:
+            return None
+        img = self.capture.image_rect()
+        t, r, b, _l = (m / self.capture.dpr for m in self.capture.margin_px(self._margin_px()))
+        pad = self._LEGEND_PAD * self._legend_scale()
+        if self.kit_legend_side == "bottom":
+            band = QRectF(img.left(), img.bottom(), img.width(), b)
+        else:
+            band = QRectF(img.right(), img.top(), r, img.height())
+        inner = band.adjusted(pad, pad, -pad, -pad)
+        return inner if inner.width() > 60 and inner.height() > 30 else None
+
+    def _legend_fits(self, entries, area):
+        return crit_kinds.legend_height(entries, area.width(), self._legend_scale(), self._legend_cols()) <= \
+            area.height() + 0.5
+
+    def _legend_needed(self, entries):
+        """The margin the legend's side needs, in document units."""
+        s = self._legend_scale()
+        pad = self._LEGEND_PAD * s
+        if self.kit_legend_side == "bottom":
+            width = self.capture.image_rect().width() - 2 * pad
+            return crit_kinds.legend_height(entries, width, s, 2) + 2 * pad
+        return crit_kinds.LEGEND_COLUMN * s + 2 * pad
+
+    def _ensure_legend_room(self):
+        """Grow the legend's margin side to fit it (never shrinks it), with
+        the margin's own setters: the margin stays the user's to change."""
+        if not self.kit_legend_shown or self.capture is None:
+            return
+        entries = crit_kinds.legend_entries([st for st in self.history if st.shape == "tag"])
+        if not entries:
+            return
+        side = self.kit_legend_side
+        need = min(C.MARGIN_MAX_SIZE, int(math.ceil(self._legend_needed(entries))))
+        current = self.margins[C.MARGIN_SIDES.index(side)] if self.margin_enabled else 0
+        if self.margin_enabled and current >= need:
+            return
+        if self.margin_linked:
+            self.set_margin_linked(False)
+        self.set_margin_side(side, max(current, need))
+
+    def set_kit_legend(self, shown=None, side=None, export=None):
+        """The notes legend: shown in the margin, which margin, in exports."""
+        if side in ("right", "bottom"):
+            self.kit_legend_side = side
+        if shown is not None:
+            self.kit_legend_shown = bool(shown)
+        if export is not None:
+            self.kit_legend = bool(export)
+        self._ensure_legend_room()
+        self.update()
+
+    def _paint_margin_legend(self, painter):
+        if not self.kit_legend_shown or self.capture is None:
+            return
+        area = self._legend_area()
+        entries = crit_kinds.legend_entries(self._kit_strokes())
+        if area is None or not entries:
+            return
+        view = self.capture.transform().mapRect(area)
+        crit_kinds.paint_legend(painter, view, entries, self._legend_scale() * self._view_scale(),
+                                self._legend_cols(), region_mod.margin_color(self.margin_color))
 
     def critique_tool(self):
         """The critique tool the panel shows: the selected critique
@@ -5147,6 +5252,8 @@ class Overlay(QWidget):
         strip = getattr(self, "history_strip", None)
         if strip is not None:
             strip.sync()
+        if getattr(self, "kit_legend_shown", False):
+            self._legend_timer.start(0)   # a note placed, edited or removed: make room for the legend
 
     # -- stroke lifecycle --------------------------------------------------
 
@@ -6179,8 +6286,10 @@ class Overlay(QWidget):
             if clipped:
                 painter.restore()
             if not self._peek:
-                # Instrument labels: upright and readable in any view, so a
-                # separate pass in window coordinates (crit_kinds).
+                # The notes legend in the margin, then instrument labels:
+                # upright and readable in any view, so separate passes in
+                # window coordinates (crit_kinds). Neither is in the canvas.
+                self._paint_margin_legend(painter)
                 self._paint_kit_labels(painter)
             if (self.selection is not None and self._text_edit is None and not self._capturing
                     and not self.pass_through and not self._peek and not self._floating_group):

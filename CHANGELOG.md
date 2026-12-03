@@ -20,8 +20,13 @@
   Drag to place one. While its tool is active, adjust it by its handles.
   Any instrument on the canvas can be saved as your own preset.
 
-  Labels stay upright and readable in a mirrored view. A notes legend
-  in exports is optional.
+  Labels stay upright and readable in a mirrored view.
+
+  The notes legend (codes, discipline glyphs, titles and explanations)
+  is drawn live in the right or bottom margin and follows the notes as
+  you place, edit or remove them. When shown, it grows that margin side
+  to fit. Showing it and including it in exports are separate settings.
+  It's never part of the drawing.
 
 **Build**
 

@@ -1017,7 +1017,7 @@ def preset_settings(entry):
         return "measure", variant, extra
     if kind == "note":
         return "tag", "leader", {"text": entry.get("name", ""), "code": entry.get("code", ""),
-                                 "body": entry.get("body", "")}
+                                 "body": entry.get("body", ""), "discipline": entry.get("discipline", "general")}
     tool = entry.get("tool", "tag")
     k = KINDS.get(tool, KINDS["tag"])
     variant = entry.get("variant") if entry.get("variant") in k.variants else k.variants[0]
@@ -1025,6 +1025,7 @@ def preset_settings(entry):
     for key in ("text", "code", "body"):
         if entry.get(key) and key not in extra:
             extra[key] = entry[key]
+    extra.setdefault("discipline", entry.get("discipline", "general"))
     return k.key, variant, extra
 
 
@@ -1032,11 +1033,12 @@ def preset_from_stroke(st, name):
     """A library entry that recreates `st`'s settings (not its position)."""
     params = {}
     for key, value in st.extra.items():
-        if key in ("outline", "reach", "body", "code", "text"):
+        if key in ("outline", "reach", "body", "code", "text", "discipline"):
             continue
         params[key] = [list(v) if isinstance(v, tuple) else v for v in value] if isinstance(value, tuple) else value
+    disc = st.extra.get("discipline", "general")
     entry = {"kind": "instrument", "tool": st.shape, "variant": st.variant, "name": name, "params": params,
-             "discipline": "general"}
+             "discipline": disc if disc in lib.DISCIPLINES else "general"}
     for key in ("text", "code", "body"):
         if st.extra.get(key):
             entry[key] = st.extra[key]
@@ -1045,13 +1047,18 @@ def preset_from_stroke(st, name):
 
 # -- legend ----------------------------------------------------------------------------------
 
+LEGEND_COLUMN = 260   # a right-margin legend's column, in legend units
+
+
 def legend_entries(stroke_list):
-    """Tags that carry an explanation, once each, in placement order."""
+    """The crit notes on the canvas, once each, in placement order: tags
+    that carry a code or an explanation. Built from the strokes every time,
+    so placing, editing, undoing or erasing a note updates it."""
     out, seen = [], set()
     for st in stroke_list:
-        if getattr(st, "shape", None) != "tag" or not st.extra.get("body"):
+        if getattr(st, "shape", None) != "tag" or not (st.extra.get("body") or st.extra.get("code")):
             continue
-        key = (st.extra.get("code", ""), st.extra.get("text", ""))
+        key = (st.extra.get("code", ""), st.extra.get("text", ""), st.extra.get("body", ""))
         if key in seen:
             continue
         seen.add(key)
@@ -1059,63 +1066,104 @@ def legend_entries(stroke_list):
     return out
 
 
-def legend_height(entries, width, scale=1.0):
-    return _legend(None, QRectF(0, 0, width, 0), entries, scale)
+def legend_inks(background):
+    """(ink, muted) that read on the margin color."""
+    if QColor(background).lightnessF() > 0.5:
+        return QColor("#2a2826"), QColor("#5f5a54")
+    return QColor("#f3f1ec"), QColor("#b9b3aa")
 
 
-def paint_legend(painter, rect, entries, scale=1.0):
-    return _legend(painter, rect, entries, scale)
+def legend_height(entries, width, scale=1.0, cols=1):
+    return _legend(None, QRectF(0, 0, width, 1e9), entries, scale, cols)[0]
 
 
-def _legend(p, r, entries, scale):
-    """The notes legend: heading, then each tag's code, title and full
-    explanation. Returns the height used. Painted when p is given."""
+def paint_legend(painter, rect, entries, scale=1.0, cols=1, background="#F3F1EC"):
+    """Paint the legend into rect; returns (height it needs, notes shown).
+    What doesn't fit is counted on a last line ("+2 MORE")."""
+    return _legend(painter, rect, entries, scale, cols, background)
+
+
+def _legend(p, r, entries, scale, cols=1, background="#F3F1EC"):
+    """The margin legend of the UI Lab studies: CRIT NOTES, a dot rule and
+    the count; then each note's discipline glyph on a disc in its color,
+    its code, its title and its full explanation, row by row in `cols`
+    columns. Returns (height needed for all, notes drawn)."""
+    from . import glyphs   # glyphs imports nothing from here; kept local for import order
     s = scale
     head = _font("mono", 9 * s, QFont.Weight.DemiBold)
+    head.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.0 * s)
     title = _font("sans", 11 * s, QFont.Weight.DemiBold)
     code = _font("mono", 9 * s, QFont.Weight.Bold)
     body = _font("sans", 10 * s, QFont.Weight.Normal)
-    ink, muted = QColor("#2a2826"), QColor("#5f5a54")
-    y = r.top()
+    ink, muted = legend_inks(background)
+    hm, cm, tm, bm = QFontMetricsF(head), QFontMetricsF(code), QFontMetricsF(title), QFontMetricsF(body)
     if p is not None:
         p.save()
         p.setRenderHint(p.RenderHint.Antialiasing, True)
+        p.setClipRect(r.adjusted(-1, -1, 1, 1), Qt.ClipOperation.IntersectClip)
         p.setFont(head)
         p.setPen(ink)
-        p.drawText(QPointF(r.left(), y + 10 * s), "CRIT NOTES")
+        p.drawText(QPointF(r.left(), r.top() + 10 * s), "CRIT NOTES")
         count = f"{len(entries):02d}"
-        p.drawText(QPointF(r.right() - QFontMetricsF(head).horizontalAdvance(count), y + 10 * s), count)
-        x = r.left() + QFontMetricsF(head).horizontalAdvance("CRIT NOTES") + 10 * s
+        p.drawText(QPointF(r.right() - hm.horizontalAdvance(count), r.top() + 10 * s), count)
+        x = r.left() + hm.horizontalAdvance("CRIT NOTES") + 10 * s
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(muted)
-        while x < r.right() - 26 * s:
-            p.drawEllipse(QPointF(x, y + 6.5 * s), 0.8 * s, 0.8 * s)
+        while x < r.right() - hm.horizontalAdvance(count) - 8 * s:
+            p.drawEllipse(QPointF(x, r.top() + 6.5 * s), 0.8 * s, 0.8 * s)
             x += 4 * s
-    y += 24 * s
-    for st in entries:
-        c = st.extra.get("code", "")
-        t = st.extra.get("text", "")
-        x = r.left()
-        if p is not None:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(st.color))
-            p.drawEllipse(QPointF(x + 5 * s, y + 6 * s), 4 * s, 4 * s)
-            p.setFont(code)
-            p.setPen(ink)
-            p.drawText(QPointF(x + 16 * s, y + 10 * s), c)
-            p.setFont(title)
-            p.drawText(QPointF(x + 16 * s + (QFontMetricsF(code).horizontalAdvance(c) + 8 * s if c else 0), y + 10 * s), t)
-        box = QRectF(x + 16 * s, y + 16 * s, max(10.0, r.width() - 16 * s), 10000)
-        fm = QFontMetricsF(body)
-        used = fm.boundingRect(box, int(Qt.TextFlag.TextWordWrap), st.extra.get("body", ""))
-        if p is not None:
-            p.setFont(body)
-            p.setPen(muted)
-            p.drawText(box, int(Qt.TextFlag.TextWordWrap), st.extra.get("body", ""))
-        y = used.bottom() + 12 * s
+    gap = 18 * s
+    cols = max(1, int(cols))
+    cw = (r.width() - gap * (cols - 1)) / cols
+    y = r.top() + 24 * s
+    drawn = 0
+    stopped = False
+    more_h = cm.height() + 4 * s
+    rows = [entries[i:i + cols] for i in range(0, len(entries), cols)]
+    for ri, row in enumerate(rows):
+        items, bottom = [], y + 16 * s
+        for col, st in enumerate(row):
+            cx = r.left() + col * (cw + gap)
+            b = st.extra.get("body", "")
+            box = QRectF(cx + 22 * s, y + 18 * s, max(10.0, cw - 22 * s), 1e6)
+            if b:
+                bottom = max(bottom, bm.boundingRect(box, int(Qt.TextFlag.TextWordWrap), b).bottom())
+            items.append((st, cx, box))
+        # A row is drawn whole or not at all, leaving room to say how many
+        # didn't fit when more rows follow.
+        fits = bottom <= r.bottom() - (0 if ri == len(rows) - 1 else more_h)
+        if p is not None and not stopped and fits:
+            for st, cx, box in items:
+                c, t, b = st.extra.get("code", ""), st.extra.get("text", ""), st.extra.get("body", "")
+                c_ = QPointF(cx + 8 * s, y + 8 * s)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(st.color))
+                p.drawEllipse(c_, 8 * s, 8 * s)
+                g = 8 * s * 1.15
+                glyph_rows = glyphs.GLYPHS.get(st.extra.get("discipline", "general")) or glyphs.GLYPHS["note"]
+                glyphs.paint(p, QRectF(c_.x() - g / 2, c_.y() - g / 2, g, g), glyph_rows, "#1F1E1C")
+                p.setFont(code)
+                p.setPen(ink)
+                p.drawText(QPointF(box.left(), y + 12 * s), c)
+                tx = box.left() + (cm.horizontalAdvance(c) + 8 * s if c else 0)
+                p.setFont(title)
+                p.drawText(QPointF(tx, y + 12 * s), tm.elidedText(t, Qt.TextElideMode.ElideRight, cx + cw - tx))
+                if b:
+                    p.setFont(body)
+                    p.setPen(muted)
+                    p.drawText(box, int(Qt.TextFlag.TextWordWrap), b)
+            drawn += len(row)
+        elif p is not None:
+            stopped = True
+        y = bottom + 12 * s
+    row_bottom = y
     if p is not None:
+        if drawn < len(entries):
+            p.setFont(code)
+            p.setPen(muted)
+            p.drawText(QPointF(r.left(), r.bottom() - 4 * s), f"+{len(entries) - drawn} MORE")
         p.restore()
-    return y - r.top()
+    return row_bottom - r.top(), drawn
 
 
 def label_transform_for_export(capture, left, top, flip_h, flip_v, size):

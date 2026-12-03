@@ -179,10 +179,33 @@ class LibraryPanel:
         self.plates_row.setToolTip("Labels on paper plates (off: text with a thin halo)")
         self.plates_row.clicked.connect(lambda: (o._set_kit_plates(not o.kit_plates), self.sync()))
         v.addWidget(self.plates_row)
-        self.legend_row = MenuRow(pop, None, "Include notes legend in export")
-        self.legend_row.setToolTip("Tags that carry a note (the built-in notes) list their full explanation "
-                                   "below the image when it is saved (F9)")
-        self.legend_row.clicked.connect(lambda: (setattr(o, "kit_legend", not o.kit_legend), self.sync()))
+        cap = QLabel("NOTES LEGEND", pop)
+        cap.setObjectName("MenuHeading")
+        v.addWidget(cap)
+        self.legend_shown_row = MenuRow(pop, None, "Show in the margin")
+        self.legend_shown_row.setToolTip("The notes on the canvas (tags with a code or an explanation), listed "
+                                         "in the margin as you place, edit or remove them. The margin side grows "
+                                         "to fit")
+        self.legend_shown_row.clicked.connect(lambda: (o.set_kit_legend(shown=not o.kit_legend_shown), self.sync()))
+        v.addWidget(self.legend_shown_row)
+        side = QHBoxLayout()
+        side.setSpacing(3)
+        self.side_btns = {}
+        for key, label in (("right", "Right margin"), ("bottom", "Bottom margin")):
+            b = QToolButton(pop)
+            b.setObjectName("Seg")
+            b.setText(label)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            b.clicked.connect(lambda checked=False, k=key: (o.set_kit_legend(side=k), self.sync()))
+            side.addWidget(b)
+            self.side_btns[key] = b
+        v.addLayout(side)
+        self.legend_row = MenuRow(pop, None, "Include in export")
+        self.legend_row.setToolTip("Save the legend with the image (F9): in its margin, or below the image when "
+                                   "there is no margin for it. Independent of showing it")
+        self.legend_row.clicked.connect(lambda: (o.set_kit_legend(export=not o.kit_legend), self.sync()))
         v.addWidget(self.legend_row)
         self.status = QLabel("", pop)
         self.status.setObjectName("MenuHeading")
@@ -276,6 +299,9 @@ class LibraryPanel:
         self.name_field.setEnabled(can_save)
         self.plates_row.set_indicator("check", o.kit_plates)
         self.legend_row.set_indicator("check", o.kit_legend)
+        self.legend_shown_row.set_indicator("check", o.kit_legend_shown)
+        for key, b in self.side_btns.items():
+            b.setChecked(key == o.kit_legend_side)
         problems = o.library().problems
         if problems and not self.status.text():
             self.status.setText(f"{len(problems)} LIBRARY ENTRIES SKIPPED (SEE THE LOG)")

@@ -143,6 +143,34 @@ class LabelTests(unittest.TestCase):
         self.assertTrue(stem_side(QTransform(-1, 0, 0, 1, 400, 0)))
 
 
+class LegendLayoutTests(unittest.TestCase):
+    def notes(self):
+        out = []
+        for eid in ("an-proportion", "an-extremities", "an-landmarks", "lt-separation", "tx-history"):
+            st = Stroke(QColor(255, 0, 0), 1.5, 1.0, shape="tag")
+            _t, st.variant, st.extra = ck.preset_settings(lib.normalize(next(
+                e for e in library_builtin.ENTRIES if e["id"] == eid)))
+            out.append(st)
+        return out
+
+    def test_rows_are_drawn_whole_and_the_rest_counted(self):
+        notes = self.notes()
+        img = QImage(700, 900, QImage.Format.Format_ARGB32_Premultiplied)
+        for cols in (1, 2):
+            need = ck.legend_height(notes, 500, 1.0, cols)
+            img.fill(0)
+            p = QPainter(img)
+            _h, drawn = ck.paint_legend(p, QRectF(10, 10, 500, need), notes, 1.0, cols)
+            p.end()
+            self.assertEqual(drawn, len(notes), f"all fit in the height they need ({cols} columns)")
+            img.fill(0)
+            p = QPainter(img)
+            _h, drawn = ck.paint_legend(p, QRectF(10, 10, 500, need * 0.6), notes, 1.0, cols)
+            p.end()
+            self.assertLess(drawn, len(notes))
+            self.assertEqual(drawn % cols, 0, "whole rows only")
+
+
 class PresetTests(unittest.TestCase):
     def test_every_builtin_sets_up_a_known_instrument(self):
         for e in library_builtin.ENTRIES:
@@ -232,6 +260,94 @@ class OverlayTests(CritiqueCase):
         with_legend = o.capture_export()
         self.assertEqual(with_legend.width(), plain.width())
         self.assertGreater(with_legend.height(), plain.height(), "the legend goes below the image")
+
+    def _place_note(self, eid, a=(300, 200), b=(380, 150)):
+        o = self.o
+        o.use_preset(o.library().get(eid))
+        self.drag_doc(a, b)
+        return o.history.strokes[-1]
+
+    def _ink_in(self, view_rect, background):
+        """How many pixels in a window rect differ clearly from the margin."""
+        img = self.o.grab().toImage()
+        d = img.devicePixelRatio()
+        bg = QColor(background)
+        n = 0
+        r = view_rect.toAlignedRect()
+        for y in range(r.top(), r.bottom(), 3):
+            for x in range(r.left(), r.right(), 3):
+                c = img.pixelColor(int(x * d), int(y * d))
+                if abs(c.red() - bg.red()) + abs(c.green() - bg.green()) + abs(c.blue() - bg.blue()) > 120:
+                    n += 1
+        return n
+
+    def test_legend_follows_the_notes_on_the_canvas(self):
+        o = self.o
+        self._place_note("tx-edge-wear")
+        self._place_note("an-balance", (100, 300), (160, 260))
+        o.use_preset(o.library().get("tag-soften"))   # shorthand without a code: not a note
+        self.click_doc(200, 100)
+        entries = ck.legend_entries(o.history)
+        self.assertEqual([e.extra["code"] for e in entries], ["TX-02", "AN-02"])
+        self.assertEqual(entries[1].extra["discipline"], "anatomy")
+        o._set_selection(entries[0])
+        o._set_kit_text("Corners first")
+        self.assertEqual(ck.legend_entries(o.history)[0].extra["text"], "Corners first")
+        o.undo()   # the edit
+        o.undo()   # the tag
+        o.undo()   # AN-02
+        self.assertEqual([e.extra["code"] for e in ck.legend_entries(o.history)], ["TX-02"])
+
+    def test_showing_the_legend_makes_room_in_the_right_margin(self):
+        o = self.o
+        self.assertFalse(o.margin_enabled)
+        self._place_note("tx-edge-wear")
+        o.set_kit_legend(shown=True)
+        self.assertTrue(o.margin_enabled)
+        self.assertGreaterEqual(o.margins[1], int(o._legend_needed(ck.legend_entries(o.history))))
+        area = o._legend_area()
+        self.assertIsNotNone(area)
+        view = o.capture.transform().mapRect(area)
+        self.assertGreater(self._ink_in(view, o.margin_color), 20, "the legend is drawn in the margin")
+        o.set_kit_legend(shown=False)
+        self.assertLess(self._ink_in(view, o.margin_color), 3, "hidden: the margin is empty again")
+        self.assertTrue(o.margin_enabled, "hiding it leaves the margin as it is")
+
+    def test_bottom_margin_grows_as_notes_are_added(self):
+        o = self.o
+        o.set_kit_legend(shown=True, side="bottom")
+        self._place_note("tx-edge-wear")
+        APP.processEvents()
+        one = o.margins[2]
+        for i, eid in enumerate(("tx-wear-reason", "tx-history", "lt-key")):
+            self._place_note(eid, (100 + 100 * i, 300), (150 + 100 * i, 260))
+        APP.processEvents()
+        self.assertGreater(o.margins[2], one)
+        entries = ck.legend_entries(o.history)
+        self.assertTrue(o._legend_fits(entries, o._legend_area()))
+
+    def test_legend_shown_and_exported_are_independent(self):
+        o = self.o
+        self._place_note("tx-edge-wear")
+        o.set_kit_legend(shown=True)
+        shown_only = o.capture_export().toImage()
+        o.set_kit_legend(shown=False)
+        plain = o.capture_export().toImage()
+        self.assertEqual(shown_only, plain, "showing it on screen leaves the export alone")
+        o.set_kit_legend(export=True)
+        exported = o.capture_export().toImage()
+        self.assertEqual(exported.size(), plain.size(), "in its margin: no band added")
+        self.assertNotEqual(exported, plain)
+
+    def test_mirrored_view_keeps_the_legend_readable_in_its_margin(self):
+        o = self.o
+        self._place_note("tx-edge-wear")
+        o.set_kit_legend(shown=True)
+        o.set_analysis(flip_h=True)
+        view = o.capture.transform().mapRect(o._legend_area())
+        self.assertLess(view.center().x(), o.capture.transform().mapRect(o.capture.image_rect()).center().x(),
+                        "the right margin is on the left in a mirrored view")
+        self.assertGreater(self._ink_in(view, o.margin_color), 20)
 
     def test_every_instrument_fits_the_compact_toolbar(self):
         """A 1280-wide monitor at 200% (see test_ui_polish)."""
