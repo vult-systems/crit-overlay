@@ -197,6 +197,86 @@ for spotlights; Size, Next, Opacity and Color for markers.
 - All three export at full resolution. Spotlights and callouts need a
   capture.
 
+## Crit Library (experimental)
+
+A prototype on the `feat/crit-library` branch (#37), not in a release yet.
+The **Library** tool (**L**, after the critique tool) places critique
+instruments. Click it again to open the Crit Library panel. Its
+settings last for the session only.
+
+**Instruments**
+
+- **Proportion** has four treatments:
+  - **Ticks:** a caliper beside the subject. This is the default.
+  - **Rod:** alternating units with lines across the subject.
+  - **Frame:** a box divided on both axes.
+  - **Heads:** a character's height in heads.
+- **Divisions:** any number of equal parts, a ratio, or a figure canon.
+- **Landmarks:** typed in the properties row as `1 Chin, 4 Crotch`.
+- **Heads mode:** drag from crown to soles, then move the chin handle to
+  the chin on the art. The head repeats down the body and the height
+  reads in heads, fractions included.
+  - The end handles change the height and keep the head unit.
+  - Shift on an end keeps the canon instead, to fit a saved character
+    over a sculpt at another scale.
+  - The side handle sets the guide width.
+- **Angle** measures the angle between two arms or a tilt from level.
+- **Alignment** draws a line across the image through two points, or a
+  measured segment.
+- **Flow** is a curve with chevrons, an arrow or dashes. Bend it with its
+  middle handle.
+- **Gradient** marks a value, temperature or focus ramp.
+- **Zone** marks an area with hatch, cross-hatch, wear stipple, material
+  breakup or edge wear.
+- **Form** shows a correction: the current contour dotted, the corrected
+  one drawn, with push arrows.
+- **Tag** places shorthand on a leader. Tags with a code or an
+  explanation are crit notes.
+
+**Placing and adjusting**
+
+- Drag to place an instrument. The new one is selected, and its handles
+  adjust it without changing tools.
+- A click on an instrument selects it. A drag elsewhere places another.
+  Press Esc to deselect first if your drag would start on a handle.
+- Labels stay upright and readable in a mirrored view and a mirrored
+  export. **Label plates** in the panel sets them on paper instead of a
+  thin halo.
+
+**Presets and notes**
+
+- Select any instrument and use **Save preset** in the panel to keep its
+  kind, variant, divisions, landmarks and label in `My library.json`, in
+  the `Library` folder next to the settings file. Your presets sit with
+  the built-ins.
+- Other `*.json` library files in that folder load read-only.
+- A placed note can be rewritten on that note alone: use **Note** in the
+  properties row or double-click it. You can change its code, title,
+  discipline and explanation. The library entry is unchanged, and
+  **Reset to library** brings its words back.
+
+**Notes legend**
+
+The legend lists the notes on the canvas with their codes, discipline
+glyphs, titles and full explanations. It updates as you place, edit or
+remove notes. In the panel, **Show in the margin**, the **Right** or
+**Bottom** margin, and **Include in export** are independent settings.
+
+- Every note shows in full. The legend picks its columns and grows its
+  margin side to fit.
+- Past the margin's maximum it extends the margin, on screen and in the
+  export.
+- It is never part of the drawing.
+
+**Known limitations**
+
+- Settings (plates, the legend, the presets in use) aren't saved between
+  sessions.
+- Instruments don't rotate, and the eraser removes them whole.
+- Tag labels that run into a right margin can overlap the legend.
+- There is no editing of preset names, and no lab-wide library folder.
+- Untested with a pen and on real multi-monitor or mixed-DPI hardware.
+
 ## Guides and image analysis
 
 Both are in the Canvas HUD and need a capture. Neither changes the image.
