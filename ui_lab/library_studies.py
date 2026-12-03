@@ -277,10 +277,15 @@ def _readout(p, at, parts, right=True):
 
 
 def rod(p, x, top, bottom, entry, extent=0.0, color=MARK, selected=False, unit_labels=True, landmarks=True,
-        segments=None):
+        segments=None, mirror_axis=None):
     """Study P1, the rod: alternating units like a surveyor's rod, numbered
     in mono, dotted cross lines over the subject at every division and
-    landmark labels at their far end. Jaws at both ends are the handles."""
+    landmark labels at their far end. Jaws at both ends are the handles.
+
+    mirror_axis: the view is mirrored about this x. Geometry flips with the
+    image (it stays on the features it measures); labels are drawn in a
+    second pass at the flipped anchors, upright and reading forwards, on
+    the side they now face."""
     segs = segments or entry["segments"]
     bounds = lib.boundaries(segs)
     total = sum(segs)
@@ -289,7 +294,16 @@ def rod(p, x, top, bottom, entry, extent=0.0, color=MARK, selected=False, unit_l
     c = QColor(color)
     faint = QColor(color)
     faint.setAlphaF(0.22)
-    num = mono(9, QFont.Weight.Bold, 0)
+    mirrored = mirror_axis is not None
+
+    def fx(v):
+        return 2 * mirror_axis - v if mirrored else v
+
+    labels = []   # (kind, x, y, data) in unmirrored coordinates
+    p.save()
+    if mirrored:
+        p.translate(2 * mirror_axis, 0)
+        p.scale(-1, 1)
     for i in range(len(segs)):
         y0, y1 = top + L * bounds[i], top + L * bounds[i + 1]
         cell = QRectF(x - w, y0, w, y1 - y0)
@@ -297,9 +311,7 @@ def rod(p, x, top, bottom, entry, extent=0.0, color=MARK, selected=False, unit_l
         p.setBrush(c if i % 2 == 0 else faint)
         p.drawRect(cell)
         if unit_labels and cell.height() > 12:
-            p.setFont(num)
-            p.setPen(QColor(MARK_INK) if i % 2 == 0 else QColor(PAPER))
-            p.drawText(cell, Qt.AlignmentFlag.AlignCenter, str(i + 1) if len(segs) > 1 else "1")
+            labels.append(("num", x - w / 2, (y0 + y1) / 2, (i, len(segs))))
     if extent > 0:
         line = QColor(color)
         line.setAlphaF(0.85)
@@ -307,7 +319,6 @@ def rod(p, x, top, bottom, entry, extent=0.0, color=MARK, selected=False, unit_l
             y = top + L * b
             _dots(p, QPointF(x + 4, y), QPointF(x + extent, y), line)
     if landmarks:
-        f = sans(10, QFont.Weight.DemiBold)
         for m in entry.get("marks", []):
             y = top + L * (m["at"] / total)
             p.setPen(QPen(c, 1.6))
@@ -316,20 +327,31 @@ def rod(p, x, top, bottom, entry, extent=0.0, color=MARK, selected=False, unit_l
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(c)
                 p.drawEllipse(QPointF(x + extent, y), 2.2, 2.2)
-                _pill(p, x + extent + 6, y, m["label"], f, PAPER, MARK_INK)
-    # jaws
+                labels.append(("mark", x + extent + 6, y, m["label"]))
     p.setPen(QPen(c, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
     for y in (top, bottom):
         p.drawLine(QPointF(x - w - 7, y), QPointF(x + 7, y))
+    p.restore()
+    # The label pass: never mirrored.
+    num = mono(9, QFont.Weight.Bold, 0)
+    f = sans(10, QFont.Weight.DemiBold)
+    for kind, lx, ly, data in labels:
+        if kind == "num":
+            i, n = data
+            p.setFont(num)
+            p.setPen(QColor(MARK_INK) if i % 2 == 0 else QColor(PAPER))
+            p.drawText(QRectF(fx(lx) - 10, ly - 8, 20, 16), Qt.AlignmentFlag.AlignCenter, str(i + 1) if n > 1 else "1")
+        else:
+            _pill(p, fx(lx), ly, data, f, PAPER, MARK_INK, right=not mirrored)
     if selected:
         for y in (top, bottom):
-            _handle(p, QPointF(x - w / 2, y))
+            _handle(p, QPointF(fx(x - w / 2), y))
         if extent > 0:
-            _handle(p, QPointF(x + extent, top + L * bounds[1] if len(bounds) > 2 else top), square=True)
+            _handle(p, QPointF(fx(x + extent), top + L * bounds[1] if len(bounds) > 2 else top), square=True)
         unit = L / total
-        _readout(p, QPointF(x - w - 7, top - 16), [entry["name"].split(",")[0].upper(),
-                                                     f"{total:g} {(entry.get('unit') or 'part').upper()}S",
-                                                     f"1 = {unit:.0f} PX"])
+        _readout(p, QPointF(fx(x - w - 7), top - 16), [entry["name"].split(",")[0].upper(),
+                                                         f"{total:g} {(entry.get('unit') or 'part').upper()}S",
+                                                         f"1 = {unit:.0f} PX"], right=not mirrored)
 
 
 def caliper(p, x, top, bottom, entry, color=MARK, selected=False):
@@ -1022,6 +1044,85 @@ def plate_notes(p, r, pal):
                                                                       "tx-grime-gravity", "tx-history")], cols=2)
 
 
+def _crit_scene(p, box, mirror_axis=None):
+    """A figure with a rod and a note, in a canvas `box`; mirrored about
+    `mirror_axis` (the view's flip) when given."""
+    img, u, top, cx = figure_art(int(box.width()), int(box.height()))
+    mirrored = mirror_axis is not None
+    p.save()
+    p.setClipRect(box)
+    p.drawImage(box, img.mirrored(True, False) if mirrored else img)
+
+    def fx(v):
+        return 2 * mirror_axis - v if mirrored else v
+    e8 = lib.normalize(_entry("figure-8"))
+    rod(p, box.left() + cx - 1.9 * u, box.top() + top, box.top() + top + 8 * u, e8, extent=3.2 * u,
+        mirror_axis=mirror_axis)
+    anchor = QPointF(fx(box.left() + cx + 0.85 * u), box.top() + top + 5.9 * u)
+    note_tag(p, anchor, QPointF(fx(box.left() + cx + 1.0 * u), box.top() + top + 6.6 * u), _entry("an-gesture"))
+    p.restore()
+
+
+def plate_mirror(p, r, pal):
+    """Mirroring flips the image and every annotation's geometry, so marks
+    stay on the features they measure; every label is drawn upright and
+    forwards at its flipped anchor, on the side it now faces."""
+    w, h = 440, 500
+    cases = (("NORMAL VIEW", None), ("MIRRORED  ·  LABELS READ FORWARDS", "rule"),
+             ("MIRRORED  ·  EVERYTHING FLIPPED (AVOIDED)", "avoid"))
+    for i, (title, mode) in enumerate(cases):
+        x = r.left() + 18 + i * (w + 22)
+        y = r.top() + 30
+        text(p, x, r.top() + 18, title, mono(9, QFont.Weight.DemiBold, 0.8),
+             pal.accent if mode == "avoid" else pal.ink_muted)
+        box = QRectF(x, y, w, h)
+        if mode is None:
+            _crit_scene(p, box)
+        elif mode == "rule":
+            _crit_scene(p, box, mirror_axis=box.center().x())
+        else:
+            img = QImage(round(w * 1.5), round(h * 1.5), QImage.Format.Format_ARGB32_Premultiplied)
+            img.setDevicePixelRatio(1.5)
+            img.fill(Qt.GlobalColor.transparent)
+            q = QPainter(img)
+            q.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            _crit_scene(q, QRectF(0, 0, w, h))
+            q.end()
+            flipped = img.mirrored(True, False)
+            flipped.setDevicePixelRatio(1.5)
+            p.drawImage(box, flipped)
+
+
+def plate_legend_option(p, r, pal):
+    """The legend is optional: one setting decides whether an export
+    carries it. On: the notes' full explanations in the margin. Off: the
+    tags alone, as placed."""
+    s = applied.Instrument(pal)
+    for i, (title, on) in enumerate((("INCLUDE NOTES LEGEND  ·  ON", True), ("INCLUDE NOTES LEGEND  ·  OFF", False))):
+        x = r.left() + 18 + i * 540
+        y = r.top() + 30
+        text(p, x, r.top() + 18, title, mono(9, QFont.Weight.DemiBold, 0.8), pal.ink_muted)
+        s.toggle(p, QRectF(x, y, 240, 22), "Include notes legend in export", on)
+        art = QRectF(x + 16, y + 52, 210, 230)
+        margin = art.adjusted(-16, -16, 270 if on else 16, 16)
+        p.fillRect(margin, QColor(palettes.get("paper", 50)))
+        p.setPen(QPen(QColor(pal.border_strong), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(margin)
+        img, u, top, cx = figure_art(int(art.width()), int(art.height()))
+        p.drawImage(art, img)
+        p.save()
+        p.setClipRect(margin)
+        note_pin(p, QPointF(art.left() + cx + 0.8 * u, art.top() + top + 5.9 * u), _entry("an-proportion"))
+        note_pin(p, QPointF(art.left() + cx - 1.2 * u, art.top() + top + 4.3 * u), _entry("an-extremities"), up=False)
+        p.restore()
+        if on:
+            legend(p, QRectF(art.right() + 18, art.top(), 240, art.height()),
+                   [_entry("an-proportion"), _entry("an-extremities")], cols=1)
+        text(p, margin.left(), margin.bottom() + 18, "SAVED PNG" + ("  ·  MARGIN WIDENED FOR THE LEGEND" if on else ""),
+             mono(8, QFont.Weight.DemiBold, 0.8), pal.ink_subtle)
+
+
 def plate_props(p, r, pal):
     """The properties row for each new tool, in the production rhythm."""
     s = applied.Instrument(pal)
@@ -1140,6 +1241,13 @@ PLATES = (
      "dense draw-overs; the legend carries the rest. N3 zone: a hatched area the note is about. The legend is built "
      "from the notes on the image, in the margin, with each full explanation: the exported PNG explains itself.",
      plate_notes, 1100, 410),
+    ("Mirrored views keep labels readable", "Mirroring flips the image and the geometry of every instrument and "
+     "note, so they stay on the features they mark. Labels are drawn in a separate pass: upright, reading "
+     "forwards, at the flipped anchor and on the side they now face. The third view is what this rule avoids.",
+     plate_mirror, 1400, 545),
+    ("The export legend is optional", "One setting decides whether an export carries the notes legend. On, the "
+     "margin holds every note's full explanation (and widens to fit it). Off, the image keeps only the tags as "
+     "placed.", plate_legend_option, 1100, 360),
     ("Properties row", "The selected entry as a chip (it opens the library on its kind), then the settings used "
      "most. Everything else is in the panel.", plate_props, 1100, 150),
     ("Editing: Proportion panel and note editor", "Every built-in can be edited or duplicated, and edits save to "
