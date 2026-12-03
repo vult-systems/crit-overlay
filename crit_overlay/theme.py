@@ -276,6 +276,7 @@ PANEL_IDS = {
     "color": "001.5",
     "prefs": "001.6",
     "library": "003.1",
+    "note": "003.2",
     "fill": "001.3.1",
     "text": "001.7",
     "hud": "002",
@@ -514,7 +515,7 @@ def field_style(p=None):
     p = p or P
     hover = p.ink_rgba(p.hover_a)
     return f"""
-    QAbstractSpinBox, QLineEdit {{
+    QAbstractSpinBox, QLineEdit, QPlainTextEdit {{
         color: {p.ink};
         background: {p.surface};
         border: 1px solid {p.border};
@@ -524,7 +525,7 @@ def field_style(p=None):
         selection-background-color: {p.active};
         selection-color: {p.active_ink};
     }}
-    QAbstractSpinBox:focus, QLineEdit:focus {{ border: 1px solid {p.focus}; }}
+    QAbstractSpinBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border: 1px solid {p.focus}; }}
     QComboBox {{ color: {p.ink}; background: {p.surface}; border: 1px solid {p.border};
                 border-radius: {M.radius_chip}px; padding: 3px 8px; min-width: 120px; min-height: 22px; }}
     QComboBox:hover {{ border-color: {p.border_strong}; }}

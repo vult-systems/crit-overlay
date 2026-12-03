@@ -22,6 +22,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
+    QRegion,
     QTransform,
     QInputDevice,
     QPointingDevice,
@@ -274,6 +275,8 @@ class Overlay(QWidget):
         self.kit_variants = {}       # tool -> a variant picked in the properties row
         self.kit_texts = {}          # tool -> a label typed in the properties row
         self.kit_parts = None        # Proportion: equal parts instead of the preset's divisions
+        self.kit_marks = None        # Proportion: landmarks typed in the properties row
+        self._note_editor = None
         self.kit_plates = False      # labels on paper plates (else a thin halo)
         self.kit_legend = False      # the notes legend in exports
         self.kit_legend_shown = False   # the notes legend in the margin, on screen
@@ -1339,8 +1342,8 @@ class Overlay(QWidget):
         "select_freehand": ("opacity", "color"),
         "select_none": ("hint",),
         # Crit Library instruments (experimental).
-        "kit": ("kit_preset", "kit_variant", "kit_text", "kit_parts", "opacity", "color"),
-        "select_kit": ("kit_variant", "kit_text", "kit_parts", "opacity", "color"),
+        "kit": ("kit_preset", "kit_variant", "kit_text", "kit_note", "kit_parts", "kit_marks", "opacity", "color"),
+        "select_kit": ("kit_variant", "kit_text", "kit_note", "kit_parts", "kit_marks", "opacity", "color"),
     }
     # What a multi-selection can edit at once: the properties every selected
     # kind shares, among these.
@@ -1488,6 +1491,21 @@ class Overlay(QWidget):
                                           width=150, track=True)
         self.kit_parts_field.valueChanged.connect(lambda v: self._set_kit_parts(int(v)))
         h.addWidget(self.kit_parts_field)
+        w, h = section("kit_marks")
+        self.kit_marks_field = QLineEdit(w)
+        self.kit_marks_field.setPlaceholderText("Landmarks: 1 Chin, 4 Crotch")
+        self.kit_marks_field.setFixedWidth(170)
+        self.kit_marks_field.setToolTip("Landmarks, by commas: a position and a name (in heads in the Heads mode, "
+                                        "else in parts from the start). Enter to apply")
+        self.kit_marks_field.editingFinished.connect(lambda: self._set_kit_marks(self.kit_marks_field.text()))
+        self.kit_marks_field.returnPressed.connect(self._return_focus)
+        h.addWidget(self.kit_marks_field)
+        w, h = section("kit_note")
+        self.kit_note_btn = ChipButton(w, "Note", icons.build_icon("note"), QSize(16, 16))
+        self.kit_note_btn.setToolTip("Write this tag's code, title and explanation (this tag only; the library "
+                                     "preset stays as it is). Double-click a tag to open it too")
+        self.kit_note_btn.clicked.connect(lambda: self._show_note_editor(self.kit_note_btn))
+        h.addWidget(self.kit_note_btn)
 
         w, h = section("line_style")
         self.line_style_btns = {}
@@ -1657,6 +1675,11 @@ class Overlay(QWidget):
             f.setFixedWidth(narrow if compact else wide)
             f.update()
         self._density = density
+        if hasattr(self, "kit_chip"):
+            self.kit_chip.setFixedWidth(96 if compact else 170)
+            self.kit_marks_field.setFixedWidth(96 if compact else 170)
+            self.kit_text_field.setFixedWidth(96 if compact else 120)
+            self.kit_note_btn.setText("" if compact else "Note")   # the glyph alone; the tooltip says it
         self._sync_kit_widgets()   # variants: segments, or one stepping chip in compact
 
     def _props_for(self, ctx):
@@ -1672,9 +1695,14 @@ class Overlay(QWidget):
         if ctx == "shape" and self.mode not in brush.FILLABLE:
             names = tuple(n for n in names if n != "fill")
         if ctx in ("kit", "select_kit"):
-            kind = crit_kinds.get(self._kit_tool())
+            tool = self._kit_tool()
+            kind = crit_kinds.get(tool)
+            target = self._kit_target(tool)
+            variant = target.variant if target is not None else self._kit_settings(tool)[0] if kind else None
             names = tuple(n for n in names if (n != "kit_text" or (kind is not None and kind.text_field))
-                          and (n != "kit_parts" or self._kit_tool() == "measure"))
+                          and (n != "kit_parts" or (tool == "measure" and variant != "heads"))
+                          and (n != "kit_marks" or tool == "measure")
+                          and (n != "kit_note" or tool == "tag"))
         return names
 
     def _row_widths(self):
@@ -2642,6 +2670,10 @@ class Overlay(QWidget):
             self._last_select_press = (0.0, None)
             self._begin_text(sel_mod.absorb(self.history, hit), original=hit, caret_at=pos)
             return
+        if double and hit.shape == "tag":
+            self._last_select_press = (0.0, None)
+            self._show_note_editor(self.kit_note_btn)
+            return
         # A callout's magnified view and its source region move on their own.
         part = sel_mod.callout_part_at(hit, sel_mod.to_local(hit, pos), tol) if hit.shape == "callout" else None
         self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": hit, "moved": False,
@@ -3212,6 +3244,8 @@ class Overlay(QWidget):
         if tool == "measure" and self.kit_parts:
             extra["seg"] = tuple(library_mod.equal(self.kit_parts))
             extra["marks"] = ()
+        if tool == "measure" and self.kit_marks is not None:
+            extra["marks"] = self.kit_marks
         return variant, extra
 
     def use_preset(self, entry):
@@ -3222,12 +3256,14 @@ class Overlay(QWidget):
         self.kit_texts.pop(tool, None)
         if tool == "measure":
             self.kit_parts = None
+            self.kit_marks = None
         if self.mode != tool:
             self._set_mode(tool)
         else:
             self._set_selection(None)
             self._sync_text_bar()
-        self._toast(crit_kinds.KINDS[tool].hint)
+        heads = tool == "measure" and _variant == "heads"
+        self._toast(crit_kinds.Measure.HEADS_HINT if heads else crit_kinds.KINDS[tool].hint)
 
     def _on_library_button(self):
         if self.mode in crit_kinds.KINDS:
@@ -3249,7 +3285,7 @@ class Overlay(QWidget):
         variant, extra = self._kit_settings(tool)
         st = Stroke(self.color, self.KIT_WIDTH / self._view_scale(), self.opacity, shape=tool)
         st.variant = variant if variant in kind.variants else kind.variants[0]
-        st.extra = dict(extra, outline=True)
+        st.extra = dict(extra, outline=True, preset=str(self.kit_preset(tool).get("id", "")))
         reach = QRectF(self.capture.image_rect()) if self.capture is not None else QRectF(self.rect())
         kind.create(st, QPointF(pos), {"reach": reach})
         self._set_selection(None)
@@ -3280,6 +3316,13 @@ class Overlay(QWidget):
                               "offset": QPointF(grip.x() - pos.x(), grip.y() - pos.y()), "orig": sel, "moved": False}
                 return True
             if sel_mod.hit(sel, pos, tol):
+                now = time.monotonic()
+                last_time, last_hit = getattr(self, "_kit_last_press", (0.0, None))
+                self._kit_last_press = (now, sel)
+                if (sel.shape == "tag" and last_hit is sel
+                        and now - last_time < QApplication.doubleClickInterval() / 1000.0):
+                    self._show_note_editor(self.kit_note_btn)   # double-click: write the note
+                    return True
                 self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": sel, "moved": False,
                               "part": None}
                 return True
@@ -3336,6 +3379,54 @@ class Overlay(QWidget):
                                    merge_key="kit_parts")
         self.update()
 
+    def _set_kit_marks(self, text):
+        marks = crit_kinds.parse_marks(text)
+        target = self._kit_target("measure")
+        if target is not None:
+            if tuple(target.extra.get("marks") or ()) != marks:
+                self._modify_selection(lambda st: setattr(st, "extra", dict(st.extra, marks=marks)))
+        else:
+            self.kit_marks = marks
+        self.update()
+
+    # A placed note's own words: its code, title, explanation and
+    # discipline, edited on that tag only (the library entry is untouched).
+    # Each field's edits fold into one undo step while typing.
+
+    _NOTE_FIELDS = ("code", "text", "body", "discipline")
+
+    def edit_note(self, **values):
+        target = self._kit_target("tag")
+        if target is None:
+            return
+        values = {k: v for k, v in values.items() if k in self._NOTE_FIELDS and target.extra.get(k, "") != v}
+        if not values:
+            return
+        # Typing in one field merges with the previous step on the same tag
+        # (History only merges when it replaces the stroke it just added).
+        key = ("note",) + tuple(sorted(values)) if len(values) == 1 else None
+        self._modify_selection(lambda st: setattr(st, "extra", dict(st.extra, **values)), merge_key=key)
+        self._sync_kit_widgets()
+
+    def reset_note(self):
+        """The selected tag's words back to its library entry's."""
+        target = self._kit_target("tag")
+        entry = self.library().get(target.extra.get("preset", "")) if target is not None else None
+        if entry is None:
+            return False
+        _tool, _variant, extra = crit_kinds.preset_settings(entry)
+        self.edit_note(**{k: extra.get(k, "") for k in self._NOTE_FIELDS if k != "discipline"},
+                       discipline=extra.get("discipline", "general"))
+        return True
+
+    def _show_note_editor(self, anchor):
+        if self._kit_target("tag") is None:
+            return
+        if self._note_editor is None:
+            from .library_panel import NoteEditor
+            self._note_editor = NoteEditor(self)
+        self._note_editor.show_at(anchor)
+
     def _set_kit_plates(self, on):
         self.kit_plates = bool(on)
         self.update()
@@ -3370,6 +3461,12 @@ class Overlay(QWidget):
         if tool == "measure":
             seg = extra.get("seg") or ()
             self.kit_parts_field.setValue(len(seg) if seg else 4, emit=False)
+            if not self.kit_marks_field.hasFocus():
+                self.kit_marks_field.setText(crit_kinds.format_marks(extra.get("marks")))
+        self.kit_note_btn.setEnabled(target is not None and tool == "tag")
+        editor = getattr(self, "_note_editor", None)
+        if editor is not None and editor.popup.isVisible():
+            editor.sync()
 
     def _kit_strokes(self):
         """The instruments on screen now: committed (less any being moved),
@@ -3412,40 +3509,44 @@ class Overlay(QWidget):
         entries = crit_kinds.legend_entries(kits) if self.kit_legend else []
         if not entries:
             return out
+        # Every note in full: the legend goes where it does on screen, and
+        # the export grows past the margin when it needs more room (the
+        # export's mirroring moves it with its margin; it still reads
+        # forwards).
+        rect, cols = self._legend_plan(entries)
         s = self._legend_scale()
-        area = self._legend_area()
-        if area is not None and self._legend_fits(entries, area):
-            # In the margin, where it sits on screen (the export's mirroring
-            # moves it with the margin; the text still reads forwards).
-            painter = QPainter(out)
+        pad = self._LEGEND_PAD * s
+        legend = transform.mapRect(rect)
+        room = transform.mapRect(rect.adjusted(-pad, -pad, pad, pad))
+        page = QRectF(0, 0, size.width(), size.height())
+        bounds = page.united(room)
+        if bounds != page:
+            full = QPixmap(round(bounds.width() * dpr), round(bounds.height() * dpr))
+            full.setDevicePixelRatio(dpr)
+            full.fill(self._legend_background())
+            painter = QPainter(full)
             try:
-                crit_kinds.paint_legend(painter, transform.mapRect(area), entries, s, self._legend_cols(),
-                                        region_mod.margin_color(self.margin_color))
+                painter.drawPixmap(QPointF(-bounds.left(), -bounds.top()), out)
             finally:
                 painter.end()
-            return out
-        # No margin with room for it: a band below the image.
-        pad = 24 * s
-        inner = size.width() - 2 * pad
-        lh = crit_kinds.legend_height(entries, inner, s, cols=2)
-        band = lh + 2 * pad
-        full = QPixmap(round(size.width() * dpr), round((size.height() + band) * dpr))
-        full.setDevicePixelRatio(dpr)
-        full.fill(QColor("#F3F1EC"))
-        painter = QPainter(full)
+            out = full
+            legend.translate(-bounds.left(), -bounds.top())
+        painter = QPainter(out)
         try:
-            painter.drawPixmap(0, 0, out)
-            crit_kinds.paint_legend(painter, QRectF(pad, size.height() + pad, inner, lh), entries, s, 2)
+            crit_kinds.paint_legend(painter, legend, entries, s, cols, self._legend_background())
         finally:
             painter.end()
-        return full
+        return out
 
     # -- the notes legend in the margin (experimental, #37) ----------------------
     #
     # Non-destructive: painted from the notes on the canvas each time (never
-    # stored, never in the canvas), inside the right or bottom margin band.
-    # Laid out in document units, so it zooms with the capture and the
-    # export matches the screen.
+    # stored, never in the canvas), in the right or bottom margin. Laid out
+    # in document units, so it zooms with the capture and the export
+    # matches the screen. Every note shows in full: crit_kinds.legend_plan
+    # picks the columns and the size, the margin grows to fit (up to its
+    # maximum) and past that the legend's own room extends it, on screen
+    # and in the export.
 
     _LEGEND_PAD = 14
 
@@ -3457,40 +3558,29 @@ class Overlay(QWidget):
         s = self.capture.size()
         return min(1.4, max(1.0, max(s.width(), s.height()) / 1600))
 
-    def _legend_cols(self):
-        return 2 if self.kit_legend_side == "bottom" else 1
-
-    def _legend_area(self):
-        """The legend's rect in document coordinates, inside its margin
-        band, or None (no capture, no margin there)."""
-        if self.capture is None or not self.margin_enabled:
-            return None
+    def _legend_outer(self):
         img = self.capture.image_rect()
-        t, r, b, _l = (m / self.capture.dpr for m in self.capture.margin_px(self._margin_px()))
-        pad = self._LEGEND_PAD * self._legend_scale()
-        if self.kit_legend_side == "bottom":
-            band = QRectF(img.left(), img.bottom(), img.width(), b)
-        else:
-            band = QRectF(img.right(), img.top(), r, img.height())
-        inner = band.adjusted(pad, pad, -pad, -pad)
-        return inner if inner.width() > 60 and inner.height() > 30 else None
+        return self.capture.outer_rect(self._margin_px()) if self.margin_enabled else img
 
-    def _legend_fits(self, entries, area):
-        return crit_kinds.legend_height(entries, area.width(), self._legend_scale(), self._legend_cols()) <= \
-            area.height() + 0.5
+    def _legend_plan(self, entries):
+        """(rect in document coordinates, columns) for these notes."""
+        s = self._legend_scale()
+        return crit_kinds.legend_plan(entries, self.kit_legend_side, self.capture.image_rect(), self._legend_outer(),
+                                      s, self._LEGEND_PAD * s)
+
+    def _legend_background(self):
+        return region_mod.margin_color(self.margin_color) if self.margin_enabled else QColor("#F3F1EC")
 
     def _legend_needed(self, entries):
         """The margin the legend's side needs, in document units."""
-        s = self._legend_scale()
-        pad = self._LEGEND_PAD * s
-        if self.kit_legend_side == "bottom":
-            width = self.capture.image_rect().width() - 2 * pad
-            return crit_kinds.legend_height(entries, width, s, 2) + 2 * pad
-        return crit_kinds.LEGEND_COLUMN * s + 2 * pad
+        rect, _cols = self._legend_plan(entries)
+        pad = self._LEGEND_PAD * self._legend_scale()
+        return (rect.height() if self.kit_legend_side == "bottom" else rect.width()) + 2 * pad
 
     def _ensure_legend_room(self):
-        """Grow the legend's margin side to fit it (never shrinks it), with
-        the margin's own setters: the margin stays the user's to change."""
+        """Grow the legend's margin side to fit it (never shrinks it, at most
+        the margin's maximum), with the margin's own setters: the margin
+        stays the user's to change."""
         if not self.kit_legend_shown or self.capture is None:
             return
         entries = crit_kinds.legend_entries([st for st in self.history if st.shape == "tag"])
@@ -3519,13 +3609,24 @@ class Overlay(QWidget):
     def _paint_margin_legend(self, painter):
         if not self.kit_legend_shown or self.capture is None:
             return
-        area = self._legend_area()
         entries = crit_kinds.legend_entries(self._kit_strokes())
-        if area is None or not entries:
+        if not entries:
             return
-        view = self.capture.transform().mapRect(area)
-        crit_kinds.paint_legend(painter, view, entries, self._legend_scale() * self._view_scale(),
-                                self._legend_cols(), region_mod.margin_color(self.margin_color))
+        rect, cols = self._legend_plan(entries)
+        pad = self._LEGEND_PAD * self._legend_scale()
+        t = self.capture.transform()
+        room = t.mapRect(rect.adjusted(-pad, -pad, pad, pad)).toAlignedRect()
+        outer = t.mapRect(self._legend_outer()).toAlignedRect()
+        bg = self._legend_background()
+        beyond = QRegion(room).subtracted(QRegion(outer))
+        if not beyond.isEmpty():
+            # Past the margin's maximum: the legend's own room continues it.
+            painter.save()
+            painter.setClipRegion(beyond)
+            painter.fillRect(room, bg)
+            painter.restore()
+        crit_kinds.paint_legend(painter, t.mapRect(rect), entries, self._legend_scale() * self._view_scale(), cols,
+                                bg)
 
     def critique_tool(self):
         """The critique tool the panel shows: the selected critique
@@ -5254,6 +5355,8 @@ class Overlay(QWidget):
             strip.sync()
         if getattr(self, "kit_legend_shown", False):
             self._legend_timer.start(0)   # a note placed, edited or removed: make room for the legend
+        if hasattr(self, "kit_chip"):
+            self._sync_kit_widgets()      # undo and redo bring a selected instrument's settings back
 
     # -- stroke lifecycle --------------------------------------------------
 
@@ -5536,6 +5639,7 @@ class Overlay(QWidget):
                 if hit is not None:
                     finished.points = []
                     self._set_selection(hit)
+                    self._kit_last_press = (time.monotonic(), hit)   # its double-click opens the note
             if finished.shape == "callout":
                 self._finish_callout(finished)
             elif finished.shape is not None and brush.shape_is_degenerate(finished, 2.0 / self._view_scale()):

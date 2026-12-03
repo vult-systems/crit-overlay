@@ -100,6 +100,55 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(st.extra["seg"], (1.0, 1.0))
 
 
+class HeadsTallTests(unittest.TestCase):
+    def test_the_art_sets_the_head_and_the_height_reads_in_heads(self):
+        st = make("measure", (100, 0), (100, 800), "heads")
+        kind = ck.KINDS["measure"]
+        self.assertAlmostEqual(kind.heads(st), 8.0)
+        self.assertAlmostEqual(kind.chin(st).y(), 100.0)
+        moved = sel_mod.resized(st, "chin", QPointF(140, 105))   # the chin on the concept
+        self.assertAlmostEqual(kind.heads(moved), 800 / 105)
+        readout = [lb.text for lb in kind.labels(moved) if lb.role == "readout"]
+        self.assertEqual(readout, ["7.62 HEADS TALL"])
+        nums = [lb.text for lb in kind.labels(moved) if lb.role == "num"]
+        self.assertEqual(nums, [str(i) for i in range(1, 9)], "the last, partial head is numbered too")
+
+    def test_ends_change_the_height_and_shift_keeps_the_canon(self):
+        kind = ck.KINDS["measure"]
+        st = make("measure", (100, 0), (100, 800), "heads", heads=7.5)
+        unit = 800 / 7.5
+        taller = sel_mod.resized(st, "p1", QPointF(100, 900))
+        self.assertAlmostEqual(kind.heads(taller), 900 / unit, msg="head unit kept, height in heads follows")
+        fitted = sel_mod.resized(st, "p1", QPointF(100, 400), constrain=True)
+        self.assertAlmostEqual(kind.heads(fitted), 7.5, msg="Shift: the canon scales with the body")
+        self.assertAlmostEqual(kind.chin(fitted).y(), 400 / 7.5)
+
+    def test_a_character_canon_saves_and_fits_a_sculpt_at_another_scale(self):
+        kind = ck.KINDS["measure"]
+        concept = make("measure", (100, 0), (100, 800), "heads")
+        concept = sel_mod.resized(concept, "chin", QPointF(100, 120))
+        concept.extra = dict(concept.extra, marks=((1.0, "Chin"), (3.4, "Belt")))
+        entry = ck.preset_from_stroke(concept, "Hero canon")
+        entry["id"] = "hero-canon"
+        tool, variant, extra = ck.preset_settings(lib.normalize(entry))
+        self.assertEqual((tool, variant), ("measure", "heads"))
+        sculpt = make("measure", (500, 100), (500, 400), variant, **extra)   # a smaller sculpt
+        self.assertAlmostEqual(kind.heads(sculpt), 800 / 120)
+        self.assertAlmostEqual(kind.chin(sculpt).y(), 100 + 300 * 120 / 800)
+        belt = next(lb for lb in kind.labels(sculpt) if lb.text == "Belt")
+        self.assertAlmostEqual(belt.at.y(), 100 + 3.4 * 300 * 120 / 800)
+
+    def test_guide_width_has_its_own_handle(self):
+        st = make("measure", (100, 0), (100, 800), "heads")
+        wider = sel_mod.resized(st, "ext", QPointF(300, 50))
+        self.assertAlmostEqual(abs(ck.KINDS["measure"].handles(wider)["ext"].x() - 100), 200)
+
+    def test_landmarks_from_text(self):
+        self.assertEqual(ck.parse_marks("1 Chin, 3.2 Navel,, nonsense, 4 Crotch"),
+                         ((1.0, "Chin"), (3.2, "Navel"), (4.0, "Crotch")))
+        self.assertEqual(ck.format_marks(((1.0, "Chin"), (3.25, "Navel"))), "1 Chin, 3.25 Navel")
+
+
 class LabelTests(unittest.TestCase):
     def _ink_span(self, transform, label):
         img = QImage(400, 100, QImage.Format.Format_ARGB32_Premultiplied)
@@ -258,8 +307,8 @@ class OverlayTests(CritiqueCase):
         plain = o.capture_export()
         o.kit_legend = True
         with_legend = o.capture_export()
-        self.assertEqual(with_legend.width(), plain.width())
-        self.assertGreater(with_legend.height(), plain.height(), "the legend goes below the image")
+        self.assertGreater(with_legend.width() * with_legend.height(), plain.width() * plain.height(),
+                           "no margin for it: the export grows to hold the legend")
 
     def _place_note(self, eid, a=(300, 200), b=(380, 150)):
         o = self.o
@@ -269,6 +318,7 @@ class OverlayTests(CritiqueCase):
 
     def _ink_in(self, view_rect, background):
         """How many pixels in a window rect differ clearly from the margin."""
+        self.o.toast_label.hide()
         img = self.o.grab().toImage()
         d = img.devicePixelRatio()
         bg = QColor(background)
@@ -305,8 +355,7 @@ class OverlayTests(CritiqueCase):
         o.set_kit_legend(shown=True)
         self.assertTrue(o.margin_enabled)
         self.assertGreaterEqual(o.margins[1], int(o._legend_needed(ck.legend_entries(o.history))))
-        area = o._legend_area()
-        self.assertIsNotNone(area)
+        area, _cols = o._legend_plan(ck.legend_entries(o.history))
         view = o.capture.transform().mapRect(area)
         self.assertGreater(self._ink_in(view, o.margin_color), 20, "the legend is drawn in the margin")
         o.set_kit_legend(shown=False)
@@ -323,8 +372,10 @@ class OverlayTests(CritiqueCase):
             self._place_note(eid, (100 + 100 * i, 300), (150 + 100 * i, 260))
         APP.processEvents()
         self.assertGreater(o.margins[2], one)
-        entries = ck.legend_entries(o.history)
-        self.assertTrue(o._legend_fits(entries, o._legend_area()))
+        rect, cols = o._legend_plan(ck.legend_entries(o.history))
+        self.assertGreaterEqual(cols, 2, "columns across this capture's width")
+        outer = o._legend_outer()
+        self.assertLessEqual(rect.bottom(), outer.bottom(), "the grown margin holds every note")
 
     def test_legend_shown_and_exported_are_independent(self):
         o = self.o
@@ -344,10 +395,73 @@ class OverlayTests(CritiqueCase):
         self._place_note("tx-edge-wear")
         o.set_kit_legend(shown=True)
         o.set_analysis(flip_h=True)
-        view = o.capture.transform().mapRect(o._legend_area())
+        view = o.capture.transform().mapRect(o._legend_plan(ck.legend_entries(o.history))[0])
         self.assertLess(view.center().x(), o.capture.transform().mapRect(o.capture.image_rect()).center().x(),
                         "the right margin is on the left in a mirrored view")
         self.assertGreater(self._ink_in(view, o.margin_color), 20)
+
+    def test_a_placed_note_is_edited_on_its_own(self):
+        o = self.o
+        st = self._place_note("tx-edge-wear")
+        o.edit_note(text="Corners", body="My words")
+        o.edit_note(body="My words, refined")      # typing in one field: one step
+        entry = ck.legend_entries(o.history)[0]
+        self.assertEqual((entry.extra["text"], entry.extra["body"]), ("Corners", "My words, refined"))
+        self.assertEqual(o.library().get("tx-edge-wear")["name"], "Edges wear first", "the library is untouched")
+        o._show_note_editor(o.kit_note_btn)
+        editor = o._note_editor
+        self.addCleanup(editor.popup.close)
+        self.assertEqual(editor.body.toPlainText(), "My words, refined")
+        editor.code.setText("TX-99")
+        editor._edit(code="TX-99")
+        self.assertEqual(ck.legend_entries(o.history)[0].extra["code"], "TX-99")
+        self.assertTrue(o.reset_note())
+        self.assertEqual(o.selection.extra["body"], st.extra["body"])
+        o.undo()   # the reset
+        self.assertEqual(o.history.strokes[-1].extra["code"], "TX-99")
+
+    def test_any_tag_becomes_a_note_with_a_code_or_text(self):
+        o = self.o
+        o.use_preset(o.library().get("tag-soften"))
+        self.click_doc(200, 100)
+        self.assertEqual(ck.legend_entries(o.history), [])
+        o.edit_note(body="Soften the far edges so the near ones read.")
+        self.assertEqual(len(ck.legend_entries(o.history)), 1)
+
+    def test_export_holds_every_note_in_full(self):
+        o = self.o
+        ids = ("an-gesture", "an-balance", "an-landmarks", "an-proportion", "an-extremities", "an-overlap",
+               "md-silhouette", "md-bevels", "tx-wear-reason", "tx-history", "lt-key", "cp-focal")
+        for i, eid in enumerate(ids):
+            self._place_note(eid, (40 + 40 * i, 60 + 20 * i), (60 + 40 * i, 40 + 20 * i))
+        o.set_kit_legend(shown=True, side="right")
+        APP.processEvents()
+        plain_w = o.capture_export().width()
+        o.set_kit_legend(export=True)
+        out = o.capture_export()
+        entries = ck.legend_entries(o.history)
+        rect, cols = o._legend_plan(entries)
+        self.assertGreater(cols, 1, "more columns rather than cut notes")
+        self.assertGreaterEqual(out.width(), plain_w, "the export grows when the margin can't")
+        img = QImage(round(rect.width() + 40), round(rect.height() + 40), QImage.Format.Format_ARGB32_Premultiplied)
+        p = QPainter(img)
+        _h, drawn = ck.paint_legend(p, QRectF(20, 20, rect.width(), rect.height()), entries, o._legend_scale(), cols)
+        p.end()
+        self.assertEqual(drawn, len(entries), "every note fits the planned rect")
+
+    def test_heads_tall_on_the_canvas(self):
+        o = self.o
+        o.use_preset(o.library().get("heads-tall"))
+        self.drag_doc((200, 20), (200, 380))
+        st = o.selection
+        self.assertEqual((st.shape, st.variant), ("measure", "heads"))
+        self.assertIn("kit_marks", o._props_for(o._props_context()))
+        self.assertNotIn("kit_parts", o._props_for(o._props_context()))
+        chin = ck.KINDS["measure"].handles(st)["chin"]
+        self.drag_doc((chin.x(), chin.y()), (chin.x(), chin.y() + 8))
+        self.assertLess(ck.KINDS["measure"].heads(o.selection), 8.0)
+        o._set_kit_marks("1 Chin, 4 Crotch")
+        self.assertEqual(o.selection.extra["marks"], ((1.0, "Chin"), (4.0, "Crotch")))
 
     def test_every_instrument_fits_the_compact_toolbar(self):
         """A 1280-wide monitor at 200% (see test_ui_polish)."""

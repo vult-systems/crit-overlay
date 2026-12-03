@@ -22,11 +22,27 @@
 
   Labels stay upright and readable in a mirrored view.
 
+  Proportion has a Heads mode for character canons:
+  - Set the head on the concept art (crown to chin) and the body's height
+    separately, by handles.
+  - The head repeats down the body, and the height reads in heads,
+    fractions included.
+  - Landmarks and guide width are adjustable.
+  - Save a character's canon as a preset and fit it over the sculpt at
+    another scale (Shift keeps the canon).
+
+  A placed note's code, title, discipline and explanation can be
+  rewritten on that note alone (double-click it or use Note). The
+  library entry stays as it was, and Reset to library brings its words
+  back.
+
   The notes legend (codes, discipline glyphs, titles and explanations)
   is drawn live in the right or bottom margin and follows the notes as
-  you place, edit or remove them. When shown, it grows that margin side
-  to fit. Showing it and including it in exports are separate settings.
-  It's never part of the drawing.
+  you place, edit or remove them. Every note shows in full: the legend
+  picks its columns, the margin side grows to fit, and past the
+  margin's maximum the legend extends it on screen and in exports.
+  Showing it and including it in exports are separate settings. It's
+  never part of the drawing.
 
 **Build**
 

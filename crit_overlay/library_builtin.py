@@ -199,6 +199,10 @@ def _inst(eid, name, tool, variant, body="", text="", discipline="general", para
 # Visual shorthand: instruments set up for what they say. Users add their own
 # from anything on the canvas (Library > Save selected).
 INSTRUMENTS = [
+    _inst("heads-tall", "Heads tall, from the art", "measure", "heads",
+          "Set the head on the concept (crown to chin) and the body's height; the head repeats down the body and "
+          "the height reads in heads, fractions included. Save it as the character's canon and fit it over the "
+          "sculpt.", discipline="anatomy", params={"heads": 8, "marks": [[1, "Chin"]]}),
     _inst("angle", "Angle", "angle", "angle", "The angle between two edges or limbs. Move either arm."),
     _inst("tilt", "Tilt from level", "angle", "tilt", "How far a line leaves level: shoulders, hips, a horizon, a "
           "tabletop.", discipline="anatomy"),

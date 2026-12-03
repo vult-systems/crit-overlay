@@ -18,8 +18,8 @@ configuration becomes reusable shorthand.
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QTransform
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QSizePolicy, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from . import crit_kinds
 from . import icons
@@ -350,3 +350,198 @@ class LibraryPanel:
             self.selected = o.kit_preset(o.mode)
         self.refresh()
         place_popup(self.popup, anchor)
+
+
+# -- the note editor ------------------------------------------------------------------------------
+
+class _TagPreview(QWidget):
+    """The selected tag's stamp, drawn by its own code as it reads now."""
+
+    def __init__(self, parent, overlay):
+        super().__init__(parent)
+        self._o = overlay
+        self.setFixedHeight(46)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def paintEvent(self, e):
+        P = theme.P
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(0.5, 0.5, self.width() - 1, self.height() - 1)
+        p.fillRect(r, QColor(P.surface_alt))
+        sel = self._o.selection
+        if sel is not None and sel.shape == "tag":
+            st = sel.copy()
+            st.size = 1.5
+            st.points = [(QPointF(r.left() + 16, r.center().y() + 6), 0.65), (QPointF(r.left() + 30, r.center().y()),
+                                                                                0.65)]
+            kind = crit_kinds.KINDS["tag"]
+            kind.paint(p, st, QColor(st.color))
+            crit_kinds.paint_labels(p, crit_kinds.all_labels([st]), QTransform(), 1.0, self._o.kit_plates, bounds=r)
+        p.setPen(QPen(QColor(P.border_strong), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(r)
+        p.end()
+
+
+class NoteEditor:
+    """A placed note's own words: code, title, discipline and explanation.
+    Edits change that tag only (never its library entry) and show at once
+    on the canvas, in the margin legend and in exports."""
+
+    CAPTION = 64
+
+    def __init__(self, overlay):
+        o = self._o = overlay
+        self._syncing = False
+        pop = self.popup = popup_frame()
+        theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
+        v = QVBoxLayout(pop)
+        v.setContentsMargins(8, 8, 8, 8)
+        v.setSpacing(6)
+        v.addWidget(PanelHeader(pop, "Crit note", "note", icons.build_icon("note", size=16)))
+        self.meta = QLabel("", pop)
+        self.meta.setObjectName("MenuHeading")
+        v.addWidget(self.meta)
+        self.preview = _TagPreview(pop, o)
+        v.addWidget(self.preview)
+        self.code = QLineEdit(pop)
+        self.code.setPlaceholderText("TX-08")
+        self.code.setMaxLength(12)
+        self.code.textEdited.connect(lambda t: self._edit(code=t.strip()))
+        v.addLayout(self._row("Code", self.code))
+        self.title = QLineEdit(pop)
+        self.title.setPlaceholderText("Short title on the canvas")
+        self.title.setMaxLength(60)
+        self.title.textEdited.connect(lambda t: self._edit(text=t))
+        v.addLayout(self._row("Title", self.title))
+        chips = QHBoxLayout()
+        chips.setSpacing(3)
+        self.areas = {}
+        for disc in library_mod.DISCIPLINES:
+            b = QToolButton(pop)
+            b.setObjectName("Seg")
+            b.setIcon(icons.build_icon(disc, active_color="active_ink"))
+            b.setIconSize(QSize(16, 16))
+            b.setToolTip(library_mod.DISCIPLINE_LABELS[disc])
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            b.setMinimumWidth(0)
+            b.clicked.connect(lambda checked=False, d=disc: self._edit(discipline=d))
+            chips.addWidget(b)
+            self.areas[disc] = b
+        v.addLayout(self._row("Area", chips))
+        self.body = QPlainTextEdit(pop)
+        self.body.setPlaceholderText("The full explanation, for the legend and the export")
+        self.body.setFixedHeight(120)
+        self.body.textChanged.connect(lambda: None if self._syncing else self._edit(body=self.body.toPlainText()))
+        v.addLayout(self._row("Text", self.body, top=True))
+        buttons = QHBoxLayout()
+        buttons.setSpacing(4)
+        self.reset_btn = self._button(pop, "Reset to library", "Back to the words of the library entry this tag "
+                                                               "was placed from", self._reset)
+        self.save_btn = self._button(pop, "Save as preset", "Save these words as a new note in My library (the "
+                                                            "original entry is unchanged)", self._save)
+        for b in (self.reset_btn, self.save_btn):
+            buttons.addWidget(b)
+        buttons.addStretch(1)
+        v.addLayout(buttons)
+        self.status = QLabel("", pop)
+        self.status.setObjectName("MenuHeading")
+        v.addWidget(self.status)
+        pop.setFixedWidth(PANEL_WIDTH + 20)
+
+    def _row(self, caption, widget, top=False):
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        cap = QLabel(caption.upper(), self.popup)
+        cap.setObjectName("MenuHeading")
+        cap.setFixedWidth(self.CAPTION)
+        row.addWidget(cap, 0, Qt.AlignmentFlag.AlignTop if top else Qt.AlignmentFlag.AlignVCenter)
+        if isinstance(widget, QHBoxLayout):
+            row.addLayout(widget, 1)
+        else:
+            row.addWidget(widget, 1)
+        return row
+
+    @staticmethod
+    def _button(parent, text, tip, slot):
+        b = QToolButton(parent)
+        b.setObjectName("Seg")
+        b.setText(text)
+        b.setToolTip(tip)
+        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        b.clicked.connect(slot)
+        return b
+
+    def _target(self):
+        return self._o._kit_target("tag")
+
+    def _edit(self, **values):
+        if self._syncing or self._target() is None:
+            return
+        self._o.edit_note(**values)
+        self.status.setText("")
+        self.sync(keep_fields=True)
+
+    def _reset(self):
+        if self._o.reset_note():
+            self.status.setText("BACK TO THE LIBRARY'S WORDS")
+        else:
+            self.status.setText("NO LIBRARY ENTRY TO GO BACK TO")
+        self.sync()
+
+    def _save(self):
+        st = self._target()
+        if st is None:
+            return
+        lib = self._o.library()
+        name = st.extra.get("text") or "Note"
+        entry = {"kind": "note", "id": lib.new_id(name), "name": name[:80], "code": st.extra.get("code", ""),
+                 "body": st.extra.get("body", ""), "discipline": st.extra.get("discipline", "general")}
+        try:
+            saved = lib.save_entry(entry)
+        except (OSError, library_mod.EntryError) as err:
+            self.status.setText(f"NOT SAVED: {err}".upper()[:60])
+            return
+        self.status.setText(f"SAVED TO MY LIBRARY: {saved['name']}".upper()[:60])
+
+    def sync(self, keep_fields=False):
+        st = self._target()
+        self._syncing = True
+        try:
+            on = st is not None
+            for w in (self.code, self.title, self.body, self.reset_btn, self.save_btn, *self.areas.values()):
+                w.setEnabled(on)
+            if not on:
+                self.meta.setText("SELECT A PLACED TAG")
+                return
+            extra = st.extra
+            src = self._o.library().get(extra.get("preset", ""))
+            edited = src is not None and any(
+                extra.get(k, "") != crit_kinds.preset_settings(src)[2].get(k, "") for k in ("code", "text", "body"))
+            self.meta.setText(" · ".join(x for x in (
+                "IN THE LEGEND" if (extra.get("code") or extra.get("body")) else "NOT IN THE LEGEND (ADD A CODE OR TEXT)",
+                ("EDITED HERE" if edited else "AS IN THE LIBRARY") if src is not None else "YOUR OWN") if x))
+            self.reset_btn.setEnabled(src is not None and edited)
+            if not keep_fields or not self.code.hasFocus():
+                if self.code.text() != extra.get("code", ""):
+                    self.code.setText(extra.get("code", ""))
+            if not keep_fields or not self.title.hasFocus():
+                if self.title.text() != extra.get("text", ""):
+                    self.title.setText(extra.get("text", ""))
+            if not keep_fields or not self.body.hasFocus():
+                if self.body.toPlainText() != extra.get("body", ""):
+                    self.body.setPlainText(extra.get("body", ""))
+            for disc, b in self.areas.items():
+                b.setChecked(disc == extra.get("discipline", "general"))
+        finally:
+            self._syncing = False
+            self.preview.update()
+
+    def show_at(self, anchor):
+        self.status.setText("")
+        self.sync()
+        place_popup(self.popup, anchor)
+        self.title.setFocus()

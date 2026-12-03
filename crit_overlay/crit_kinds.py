@@ -268,11 +268,130 @@ class Kind:
         return []
 
 
+def fmt_heads(h):
+    """7.5, 7.62, 8: two decimals at most, no trailing zeros."""
+    return f"{h:.2f}".rstrip("0").rstrip(".")
+
+
 class Measure(Kind):
     key, name, glyph = "measure", "Proportion", "proportion"
-    variants = ("caliper", "rod", "frame")
-    variant_labels = {"caliper": "Ticks", "rod": "Rod", "frame": "Frame"}
+    variants = ("caliper", "rod", "frame", "heads")
+    variant_labels = {"caliper": "Ticks", "rod": "Rod", "frame": "Frame", "heads": "Heads"}
     hint = "Proportion: drag along what you measure (top of the head to the soles, a prop's height)"
+    HEADS_HINT = ("Heads tall: drag crown to soles, then move the chin handle to the chin. The art sets the canon. "
+                  "Shift+drag an end to fit it at another scale")
+
+    # -- heads tall: the head unit from the art, repeated down the body ---------------------
+    #
+    # Geometry: crown (p0) and soles (p1), and the body's height in heads
+    # (extra["heads"], fractional). The chin follows from them, so the chin
+    # handle sets the head unit and the ends set the body height; with
+    # Shift an end keeps the canon (the head unit scales with the body),
+    # which fits a saved character over a sculpt at another scale.
+
+    @staticmethod
+    def heads(st):
+        h = st.extra.get("heads")
+        if not h:
+            segs = st.extra.get("seg") or ()
+            h = sum(segs) if segs and st.extra.get("unit") == "head" else 8.0
+        return max(0.5, min(40.0, float(h)))
+
+    def _heads_geo(self, st):
+        a, b, u, n, L = self._span(st)
+        H = self.heads(st)
+        unit = L / H
+        ext = st.extra.get("hext", 1.0 / H) * L   # each side of the axis: a head by default, about shoulder width
+        return a, b, u, n, L, H, unit, ext
+
+    def _at(self, a, u, n, d, across=0.0):
+        return QPointF(a.x() + u[0] * d + n[0] * across, a.y() + u[1] * d + n[1] * across)
+
+    def chin(self, st):
+        a, b, u, n, L, H, unit, ext = self._heads_geo(st)
+        return self._at(a, u, n, unit)
+
+    def _heads_path(self, st):
+        a, b, u, n, L, H, unit, ext = self._heads_geo(st)
+        path = QPainterPath(a)
+        path.lineTo(b)
+        if unit <= 1e-6:   # at the press, before any drag: no unit to repeat
+            return path
+        k = 0
+        while k * unit <= L + 1e-6 and k <= 64:
+            path.moveTo(self._at(a, u, n, k * unit, -ext))
+            path.lineTo(self._at(a, u, n, k * unit, ext))
+            k += 1
+        path.moveTo(self._at(a, u, n, L, -ext))
+        path.lineTo(self._at(a, u, n, L, ext))
+        return path
+
+    def _heads_handles(self, st):
+        a, b, u, n, L, H, unit, ext = self._heads_geo(st)
+        return {"p0": a, "chin": self._at(a, u, n, unit), "p1": b, "ext": self._at(a, u, n, unit * 0.5, ext)}
+
+    def _heads_move(self, st, name, pos, constrain):
+        a, b, u, n, L, H, unit, ext = self._heads_geo(st)
+        extra = dict(st.extra)
+        if name == "chin":
+            d = (pos.x() - a.x()) * u[0] + (pos.y() - a.y()) * u[1]
+            extra["heads"] = L / max(L / 40.0, min(L, d))
+        elif name == "ext":
+            d = abs((pos.x() - a.x()) * n[0] + (pos.y() - a.y()) * n[1])
+            extra["hext"] = d / max(L, 1e-6)
+        else:
+            set_pt(st, 0 if name == "p0" else 1, pos)
+            newL = _len(pt(st, 0), pt(st, 1))
+            if not constrain:   # the head unit stays; the body's height in heads follows
+                extra["heads"] = max(0.5, newL / max(unit, 1e-6))
+            extra["hext"] = ext / max(newL, 1e-6)   # the guides keep their width
+        st.extra = extra
+
+    def _heads_paint(self, p, st, color):
+        w = _w(st)
+        a, b, u, n, L, H, unit, ext = self._heads_geo(st)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_dotted(_faint(color, 0.7), w * 0.8))
+        p.drawLine(a, b)
+        if unit <= 1e-6:
+            return
+        p.setPen(_dotted(color, w))
+        k = 1
+        while k * unit < L - unit * 0.05 and k <= 64:
+            p.drawLine(self._at(a, u, n, k * unit, -ext), self._at(a, u, n, k * unit, ext))
+            k += 1
+        p.setPen(_solid(color, w * 1.4, flat=True))
+        for d in (0.0, L):
+            p.drawLine(self._at(a, u, n, d, -ext - 3 * w), self._at(a, u, n, d, ext + 3 * w))
+        # The head unit from the art: a bracket on the numbers' side.
+        x = -ext - 5 * w
+        p.setPen(_solid(color, w * 1.2, flat=True))
+        p.drawLine(self._at(a, u, n, 0, x), self._at(a, u, n, unit, x))
+        p.drawLine(self._at(a, u, n, unit, x - 3 * w), self._at(a, u, n, unit, ext))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(color))
+        for at, _label in st.extra.get("marks") or ():
+            if 0 <= at * unit <= L + 1e-6:
+                p.drawEllipse(self._at(a, u, n, at * unit, ext), 1.8 * w, 1.8 * w)
+
+    def _heads_labels(self, st):
+        a, b, u, n, L, H, unit, ext = self._heads_geo(st)
+        out = []
+        if unit <= 1e-6:
+            return out
+        k = 0
+        while k * unit < L - 1e-6 and k < 60:
+            mid = min(L, (k + 0.5) * unit) if (k + 1) * unit <= L + 1e-6 else (k * unit + L) / 2
+            out.append(Label(self._at(a, u, n, mid, -ext - 5 * _w(st)), f"{k + 1}", (-n[0], -n[1]), 6, "num"))
+            k += 1
+        for at, text in st.extra.get("marks") or ():
+            if text and 0 <= at * unit <= L + 1e-6:
+                out.append(Label(self._at(a, u, n, at * unit, ext), text, n, 6, "mark"))
+        out.append(Label(b, f"{fmt_heads(H)} HEADS TALL", u, 10, "readout"))
+        title = st.extra.get("title", "")
+        if title:
+            out.append(Label(a, title, (-u[0], -u[1]), 10, "mark"))
+        return out
 
     def _span(self, st):
         a, b = pt(st, 0), pt(st, 1)
@@ -303,6 +422,8 @@ class Measure(Kind):
         return Kind.degenerate(self, st, min_extent)
 
     def path(self, st):
+        if st.variant == "heads":
+            return self._heads_path(st)
         if st.variant == "frame":
             path = QPainterPath()
             path.addRect(self._rect(st))
@@ -322,6 +443,8 @@ class Measure(Kind):
         return 12 * _w(st)
 
     def handles(self, st):
+        if st.variant == "heads":
+            return self._heads_handles(st)
         if st.variant == "frame":
             r = self._rect(st)
             return {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight()}
@@ -334,6 +457,9 @@ class Measure(Kind):
         return out
 
     def move_handle(self, st, name, pos, constrain):
+        if st.variant == "heads":
+            self._heads_move(st, name, pos, constrain)
+            return
         if st.variant == "frame":
             r = self._rect(st)
             left, top, right, bottom = r.left(), r.top(), r.right(), r.bottom()
@@ -348,6 +474,8 @@ class Measure(Kind):
             set_pt(st, 0, QPointF(left, top))
             set_pt(st, 1, QPointF(right, bottom))
             return
+        if name in ("chin", "ext") and name not in self.handles(st):
+            return   # a handle of another variant (switched mid-drag)
         if name == "ext":
             a, b, u, n, L = self._span(st)
             m = _lerp(a, b, lib.boundaries(self.segs(st))[1])
@@ -362,6 +490,9 @@ class Measure(Kind):
         Kind.move_handle(self, st, name, pos, constrain)
 
     def paint(self, p, st, color):
+        if st.variant == "heads":
+            self._heads_paint(p, st, color)
+            return
         w = _w(st)
         segs = self.segs(st)
         bounds = lib.boundaries(segs)
@@ -430,6 +561,8 @@ class Measure(Kind):
             p.drawEllipse(_lerp(a, b, at / total), 1.8 * w, 1.8 * w)
 
     def labels(self, st):
+        if st.variant == "heads":
+            return self._heads_labels(st)
         segs = self.segs(st)
         bounds = lib.boundaries(segs)
         total = sum(segs)
@@ -982,6 +1115,28 @@ def get(shape):
     return KINDS.get(shape)
 
 
+def parse_marks(text):
+    """"1 Chin, 2 Nipples, 3.2 Navel" -> ((1.0, "Chin"), ...): a position
+    (units from the start: heads in the Heads mode) and a name, by commas.
+    Unreadable parts are skipped."""
+    out = []
+    for part in str(text).split(","):
+        bits = part.strip().split(None, 1)
+        if not bits:
+            continue
+        try:
+            at = float(bits[0])
+        except ValueError:
+            continue
+        if 0 <= at <= 64:
+            out.append((at, bits[1].strip()[:40] if len(bits) > 1 else ""))
+    return tuple(sorted(out))
+
+
+def format_marks(marks):
+    return ", ".join(f"{fmt_heads(at)} {label}".strip() for at, label in marks or ())
+
+
 def all_labels(stroke_list):
     """(Label, color, opacity) for every instrument in `stroke_list`."""
     out = []
@@ -1014,6 +1169,8 @@ def preset_settings(entry):
                  "unit": entry.get("unit", ""), "title": entry.get("name", "")}
         if entry.get("across"):
             extra["across"] = tuple(entry["across"])
+        if entry.get("unit") == "head":
+            extra["heads"] = float(sum(entry["segments"]))   # the Heads mode reads the canon too
         return "measure", variant, extra
     if kind == "note":
         return "tag", "leader", {"text": entry.get("name", ""), "code": entry.get("code", ""),
@@ -1033,7 +1190,7 @@ def preset_from_stroke(st, name):
     """A library entry that recreates `st`'s settings (not its position)."""
     params = {}
     for key, value in st.extra.items():
-        if key in ("outline", "reach", "body", "code", "text", "discipline"):
+        if key in ("outline", "reach", "body", "code", "text", "discipline", "preset"):
             continue
         params[key] = [list(v) if isinstance(v, tuple) else v for v in value] if isinstance(value, tuple) else value
     disc = st.extra.get("discipline", "general")
@@ -1064,6 +1221,39 @@ def legend_entries(stroke_list):
         seen.add(key)
         out.append(st)
     return out
+
+
+LEGEND_MIN_COLUMN = 230   # narrowest column a bottom legend uses
+LEGEND_MAX_COLUMNS = 3
+
+
+def legend_plan(entries, side, image, outer, scale, pad):
+    """(rect, cols): where the legend goes, in document coordinates, and in
+    how many columns, sized so every note shows in full.
+
+    - bottom: across the whole canvas below the image, in as many columns
+      as fit at a readable width (up to three); as tall as it needs.
+    - right: one column beside the image; when that would run past the
+      canvas's height, two, then three; past that, as tall as it needs.
+
+    The rect may reach past `outer` (the image and its margin): the caller
+    extends the margin there, on screen and in the export."""
+    s = scale
+    gap = 18 * s
+    if side == "bottom":
+        width = max(LEGEND_COLUMN * s, outer.width() - 2 * pad)
+        cols = max(1, min(LEGEND_MAX_COLUMNS, int((width + gap) // (LEGEND_MIN_COLUMN * s + gap))))
+        cols = min(cols, max(1, len(entries)))
+        h = legend_height(entries, width, s, cols)
+        return QRectF(outer.left() + pad, image.bottom() + pad, width, h), cols
+    colw = LEGEND_COLUMN * s
+    avail = outer.height() - 2 * pad
+    for cols in range(1, LEGEND_MAX_COLUMNS + 1):
+        width = cols * colw + (cols - 1) * gap
+        h = legend_height(entries, width, s, cols)
+        if h <= avail or cols == LEGEND_MAX_COLUMNS or cols >= len(entries):
+            break
+    return QRectF(image.right() + pad, outer.top() + pad, width, h), cols
 
 
 def legend_inks(background):
@@ -1120,20 +1310,27 @@ def _legend(p, r, entries, scale, cols=1, background="#F3F1EC"):
     stopped = False
     more_h = cm.height() + 4 * s
     rows = [entries[i:i + cols] for i in range(0, len(entries), cols)]
+    wrap = int(Qt.TextFlag.TextWordWrap)
     for ri, row in enumerate(rows):
         items, bottom = [], y + 16 * s
         for col, st in enumerate(row):
             cx = r.left() + col * (cw + gap)
-            b = st.extra.get("body", "")
-            box = QRectF(cx + 22 * s, y + 18 * s, max(10.0, cw - 22 * s), 1e6)
+            c, t, b = st.extra.get("code", ""), st.extra.get("text", ""), st.extra.get("body", "")
+            # The title wraps under itself after the code (never cut short),
+            # the explanation starts below it.
+            tx = cx + 22 * s + (cm.horizontalAdvance(c) + 8 * s if c else 0)
+            title_box = tm.boundingRect(QRectF(tx, y + 12 * s - tm.ascent(), max(10.0, cx + cw - tx), 1e6), wrap, t) \
+                if t else QRectF(tx, y, 0, 12 * s)
+            box = QRectF(cx + 22 * s, max(y + 18 * s, title_box.bottom() + 3 * s), max(10.0, cw - 22 * s), 1e6)
+            bottom = max(bottom, title_box.bottom())
             if b:
-                bottom = max(bottom, bm.boundingRect(box, int(Qt.TextFlag.TextWordWrap), b).bottom())
-            items.append((st, cx, box))
+                bottom = max(bottom, bm.boundingRect(box, wrap, b).bottom())
+            items.append((st, cx, box, title_box))
         # A row is drawn whole or not at all, leaving room to say how many
         # didn't fit when more rows follow.
         fits = bottom <= r.bottom() - (0 if ri == len(rows) - 1 else more_h)
         if p is not None and not stopped and fits:
-            for st, cx, box in items:
+            for st, cx, box, title_box in items:
                 c, t, b = st.extra.get("code", ""), st.extra.get("text", ""), st.extra.get("body", "")
                 c_ = QPointF(cx + 8 * s, y + 8 * s)
                 p.setPen(Qt.PenStyle.NoPen)
@@ -1145,9 +1342,9 @@ def _legend(p, r, entries, scale, cols=1, background="#F3F1EC"):
                 p.setFont(code)
                 p.setPen(ink)
                 p.drawText(QPointF(box.left(), y + 12 * s), c)
-                tx = box.left() + (cm.horizontalAdvance(c) + 8 * s if c else 0)
-                p.setFont(title)
-                p.drawText(QPointF(tx, y + 12 * s), tm.elidedText(t, Qt.TextElideMode.ElideRight, cx + cw - tx))
+                if t:
+                    p.setFont(title)
+                    p.drawText(title_box.adjusted(0, 0, 2 * s, 0), wrap, t)
                 if b:
                     p.setFont(body)
                     p.setPen(muted)
