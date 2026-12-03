@@ -191,4 +191,61 @@ NOTES = [
           "long lenses flatten and isolate. Pick the one that serves the shot.", ("camera", "lens")),
 ]
 
-ENTRIES = PROPORTIONS + NOTES
+def _inst(eid, name, tool, variant, body="", text="", discipline="general", params=None, tags=()):
+    return {"id": eid, "kind": "instrument", "tool": tool, "variant": variant, "name": name, "body": body,
+            "text": text, "discipline": discipline, "params": dict(params or {}), "tags": list(tags)}
+
+
+# Visual shorthand: instruments set up for what they say. Users add their own
+# from anything on the canvas (Library > Save selected).
+INSTRUMENTS = [
+    _inst("angle", "Angle", "angle", "angle", "The angle between two edges or limbs. Move either arm."),
+    _inst("tilt", "Tilt from level", "angle", "tilt", "How far a line leaves level: shoulders, hips, a horizon, a "
+          "tabletop.", discipline="anatomy"),
+    _inst("align-through", "Alignment line", "align", "through", "A line through two features, across the whole "
+          "image: eyes, a horizon, a row of windows.", discipline="composition"),
+    _inst("align-segment", "Measured segment", "align", "segment", "A measured segment with its angle from level."),
+    _inst("flow-chevrons", "Flow", "flow", "chevrons", "The direction the form or the eye should travel.",
+          discipline="composition"),
+    _inst("flow-arrow", "Lead the eye", "flow", "arrow", "Where the eye should go next.", discipline="composition"),
+    _inst("flow-dashes", "Rhythm", "flow", "dashes", "A rhythm or a line of action to follow.", discipline="anatomy"),
+    _inst("push-form", "Push the form", "push", "push", "The contour as it is (dotted) and where it should go, with "
+          "arrows for the direction.", discipline="modeling"),
+    _inst("redraw-contour", "Redraw contour", "push", "redraw", "The contour as it is and as it should be.",
+          discipline="modeling"),
+    _inst("silhouette-fix", "Silhouette fix", "push", "push", "Push the silhouette here so it reads at a glance.",
+          text="SILHOUETTE", discipline="modeling"),
+    _inst("gradient-value", "Value gradient", "gradient", "value", "Light to dark, in the direction drawn.",
+          discipline="lighting"),
+    _inst("gradient-temp", "Temperature shift", "gradient", "temperature", "Warm to cool across the form or the "
+          "scene.", discipline="lighting"),
+    _inst("gradient-focus", "Focus falloff", "gradient", "focus", "Sharp to soft: where detail and edges should "
+          "fade.", discipline="composition"),
+    _inst("gradient-wear", "Wear gradient", "gradient", "value", "Worn where it is handled, clean where it isn't.",
+          discipline="texturing", params={"from": "CLEAN", "to": "WORN"}),
+    _inst("zone-hatch", "Hatch zone", "zone", "hatch", "An area to look at: shadow shape, a region to simplify.",
+          discipline="general"),
+    _inst("zone-cross", "Shadow mass", "zone", "cross", "Group these darks into one shadow shape.",
+          text="SHADOW", discipline="lighting"),
+    _inst("zone-wear", "Wear zone", "zone", "stipple", "Wear belongs here, where hands, feet and tools touch.",
+          text="WEAR", discipline="texturing"),
+    _inst("zone-breakup", "Material breakup", "zone", "breakup", "Break up this surface: variation in roughness, "
+          "value and color.", text="BREAK UP", discipline="texturing"),
+    _inst("zone-edge", "Edge wear", "zone", "edge", "Chips and scuffs on the exposed edges, clean in the recesses.",
+          discipline="texturing"),
+    _inst("zone-rest", "Rest area", "zone", "hatch", "Keep this area quiet so the detail elsewhere reads.",
+          text="REST", discipline="composition", params={"form": "rect"}),
+]
+
+_SHORTHAND = (
+    ("soften", "Soften edge", "SOFTEN", "lighting"), ("sharpen", "Sharpen edge", "SHARPEN", "lighting"),
+    ("tangent", "Tangent", "TANGENT", "composition"), ("simplify", "Simplify", "SIMPLIFY", "general"),
+    ("too-even", "Too even", "TOO EVEN", "texturing"), ("break-up", "Break up", "BREAK UP", "texturing"),
+    ("match-ref", "Match the reference", "MATCH REF", "general"), ("scale", "Check scale", "SCALE?", "modeling"),
+    ("focal", "Focal point", "FOCAL", "composition"), ("value", "Value", "VALUE", "lighting"),
+    ("works", "Working well", "WORKS", "general"), ("question", "Question", "?", "general"),
+)
+TAGS = [_inst("tag-" + key, name, "tag", "leader", text=text, discipline=disc, tags=("shorthand",))
+        for key, name, text, disc in _SHORTHAND]
+
+ENTRIES = PROPORTIONS + INSTRUMENTS + TAGS + NOTES

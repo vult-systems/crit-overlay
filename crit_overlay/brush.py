@@ -17,6 +17,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QFontMetricsF, QPainter, QPainterPath,
                            QPalette, QPen, QPixmap, QTextDocument, QTextOption, QTransform)
 
+from . import crit_kinds
 from . import strokes
 
 MIN_WIDTH_FACTOR = 0.35
@@ -109,6 +110,9 @@ def constrain_end(shape, start, end):
 
 def shape_path(stroke):
     """The shape's outline as a QPainterPath, in stroke coordinates."""
+    kind = crit_kinds.get(stroke.shape)
+    if kind is not None:
+        return kind.path(stroke)
     if stroke.shape == "callout":
         path = QPainterPath()
         if stroke.extra.get("dest") is not None:
@@ -149,7 +153,7 @@ def local_rect(stroke):
     """The annotation's unrotated box, in local coordinates."""
     if stroke.shape == "text":
         return text_rect(stroke)
-    if stroke.shape in ("line", "arrow"):
+    if stroke.shape in ("line", "arrow") or crit_kinds.get(stroke.shape) is not None:
         return shape_path(stroke).boundingRect()
     if stroke.shape == "callout":
         return callout_bounds(stroke)
@@ -186,6 +190,9 @@ def shape_bounds(stroke, margin=3.0):
         local = text_rect(stroke).adjusted(-margin, -margin, margin, margin)
     else:
         pad = line_width(stroke) / 2 + margin
+        kind = crit_kinds.get(stroke.shape)
+        if kind is not None:
+            pad += kind.pad(stroke)
         local = shape_path(stroke).boundingRect().adjusted(-pad, -pad, pad, pad)
     return local_transform(stroke).mapRect(local).toAlignedRect()
 
@@ -193,6 +200,9 @@ def shape_bounds(stroke, margin=3.0):
 def shape_is_degenerate(stroke, min_extent):
     if stroke.shape == "text":
         return not stroke.text.strip()
+    kind = crit_kinds.get(stroke.shape)
+    if kind is not None:
+        return len(stroke.points) < kind.npoints or kind.degenerate(stroke, min_extent)
     (a, _), (b, _) = stroke.points[0], stroke.points[-1]
     return max(abs(b.x() - a.x()), abs(b.y() - a.y())) < min_extent
 
@@ -225,6 +235,8 @@ def render_shape_layer(stroke, dpr=1.0):
                 painter.drawPath(shape_path(stroke))
         elif stroke.shape == "callout":
             paint_callout(painter, stroke, color)
+        elif crit_kinds.get(stroke.shape) is not None:
+            crit_kinds.get(stroke.shape).paint(painter, stroke, color)
         else:
             paint_styled_shape(painter, stroke, color)
         painter.restore()

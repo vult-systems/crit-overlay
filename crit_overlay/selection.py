@@ -14,6 +14,7 @@ from PySide6.QtGui import QPainterPath, QPainterPathStroker, QPolygonF, QTransfo
 
 from . import brush
 from . import brushes
+from . import crit_kinds
 
 
 def selectable(stroke):
@@ -87,6 +88,11 @@ def hit(stroke, pos, tolerance):
         stroker.setWidth(2 * (freehand_radius(stroke) + tolerance))
         return stroker.createStroke(path).contains(QPointF(pos))
     pos = to_local(stroke, pos)
+    kind = crit_kinds.get(stroke.shape)
+    if kind is not None:
+        if kind.filled:
+            return _filled_hit(kind.path(stroke), pos, tolerance)
+        return crit_kinds.hit_path(kind, stroke, tolerance).contains(pos)
     if stroke.shape == "callout":
         return callout_part_at(stroke, pos, tolerance) is not None
     if stroke.shape in FILLED or brush.fill_color(stroke) is not None:   # a filled shape: anywhere inside
@@ -169,6 +175,9 @@ def handles(stroke, rotate_distance=None):
     direction."""
     if stroke.shape is None:
         return {}   # a drawing moves; it doesn't resize or rotate
+    kind = crit_kinds.get(stroke.shape)
+    if kind is not None:
+        return kind.handles(stroke)
     if stroke.shape in ("line", "arrow"):
         return {"p0": stroke.points[0][0], "p1": stroke.points[-1][0]}
     if stroke.shape == "callout":
@@ -360,6 +369,12 @@ def resized(orig, handle, pos, constrain=False, centered=False):
     edge, or the center) stays where it was on the canvas."""
     if orig.shape == "callout":
         return _resized_callout(orig, handle, pos, constrain)
+    kind = crit_kinds.get(orig.shape)
+    if kind is not None:
+        # Each handle moves its own control point; the kind keeps the rest.
+        dup = orig.copy()
+        kind.move_handle(dup, handle, QPointF(pos), constrain)
+        return dup
     if orig.shape == "marker":
         constrain = True  # markers stay round (or square)
     before = brush.local_transform(orig)

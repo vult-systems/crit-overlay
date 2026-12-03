@@ -7,6 +7,21 @@
 - A labelled diagram of the toolbar and a one-page map of the keys worth
   learning first, each in light and dark, on the README and at the top
   of the usage guide.
+- Crit Library (experimental prototype, #37). The Library tool (L)
+  places critique instruments:
+  - proportion (caliper, rod or frame, by any divisions or a figure canon);
+  - angle and tilt;
+  - flow;
+  - value, temperature and focus gradients;
+  - zones (hatch, cross-hatch, wear, material breakup, edge wear);
+  - form correction and alignment;
+  - shorthand tags.
+
+  Drag to place one. While its tool is active, adjust it by its handles.
+  Any instrument on the canvas can be saved as your own preset.
+
+  Labels stay upright and readable in a mirrored view. A notes legend
+  in exports is optional.
 
 **Build**
 

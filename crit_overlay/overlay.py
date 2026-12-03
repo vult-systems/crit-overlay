@@ -6,7 +6,8 @@ import time
 from collections import deque
 from datetime import datetime
 
-from PySide6.QtCore import QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal, QEvent
+from PySide6.QtCore import (QLineF, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal,
+                            QEvent)
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -21,6 +22,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
+    QTransform,
     QInputDevice,
     QPointingDevice,
 )
@@ -31,6 +33,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -44,7 +47,10 @@ from . import mypaint_engine
 from . import capture as capture_mod
 from . import compat
 from . import constants as C
+from . import crit_kinds
 from . import icons
+from . import library as library_mod
+from . import library_builtin
 from . import native_windows
 from . import strokes
 from . import paths
@@ -67,7 +73,7 @@ from .canvas_strip import CanvasStrip
 from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
-                         DotSlider, MenuRow, PanelFrame, PanelHeader, ToolbarGrip, close_panels,
+                         DotSlider, MenuRow, PanelFrame, PanelHeader, ScrubField, ToolbarGrip, close_panels,
                          percent_field, place_popup, px_field, size_field)
 from .color_popup import mixed_swatch_icon, swatch_icon
 from . import brush_preview
@@ -262,6 +268,17 @@ class Overlay(QWidget):
         self.analysis = analysis.Adjustments()
         self.guides = guides_mod.GuideSettings()   # composition guides (guides.py)
         self._guides_color_popup = None
+        # Crit Library (experimental, #37): canvas instruments (crit_kinds)
+        # and the presets that set them up. Session settings for now.
+        self.kit_presets = {}        # tool -> the library entry it uses next
+        self.kit_variants = {}       # tool -> a variant picked in the properties row
+        self.kit_texts = {}          # tool -> a label typed in the properties row
+        self.kit_parts = None        # Proportion: equal parts instead of the preset's divisions
+        self.kit_plates = False      # labels on paper plates (else a thin halo)
+        self.kit_legend = False      # the tags' notes legend in exports
+        self._last_kit = "measure"
+        self._library = None
+        self._library_panel = None
         self._display_image = None
         self._display_key = None
         self._view_image_cache = (None, None)
@@ -1244,6 +1261,9 @@ class Overlay(QWidget):
                                      "line, Esc cancels", True)
         self.critique_btn = tool(self._last_critique, self._critique_tip(self._last_critique), True)
         self.critique_btn.clicked.connect(self._on_critique_button)
+        # Crit Library (experimental): instruments and presets.
+        self.library_btn = tool("library", "Crit Library (L): instruments and presets. Click again to browse", True)
+        self.library_btn.clicked.connect(self._on_library_button)
         self.select_btn.clicked.connect(lambda: self._set_mode("select"))
         self.brush_btn.clicked.connect(self._on_brush_button)
         self.eraser_btn.clicked.connect(self._on_eraser_button)
@@ -1313,6 +1333,9 @@ class Overlay(QWidget):
         "select_callout": ("critique", "callout_zoom", "outline", "color"),
         "select_freehand": ("opacity", "color"),
         "select_none": ("hint",),
+        # Crit Library instruments (experimental).
+        "kit": ("kit_preset", "kit_variant", "kit_text", "kit_parts", "opacity", "color"),
+        "select_kit": ("kit_variant", "kit_text", "kit_parts", "opacity", "color"),
     }
     # What a multi-selection can edit at once: the properties every selected
     # kind shares, among these.
@@ -1412,6 +1435,54 @@ class Overlay(QWidget):
         self.marker_next_field = next_field(w, 124)
         self.marker_next_field.valueChanged.connect(self._set_marker_next)
         h.addWidget(self.marker_next_field)
+
+        # Crit Library instruments (experimental): the preset as a chip
+        # (opens the library), the instrument's variants, a short label,
+        # Proportion's equal parts, and label plates.
+        w, h = section("kit_preset")
+        self.kit_chip = ChipButton(w, "", None, QSize(18, 18))
+        self.kit_chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.kit_chip.setFixedWidth(170)
+        self.kit_chip.clicked.connect(lambda: self._show_library_panel(self.kit_chip))
+        self._hoverable(self.kit_chip, "The preset in use: click to browse the Crit Library (L)")
+        h.addWidget(self.kit_chip)
+        w, h = section("kit_variant")
+        self.kit_variant_btns = []
+        for i in range(5):
+            b = QToolButton(w)
+            b.setObjectName("Seg")
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda checked=False, i=i: self._set_kit_variant_index(i))
+            h.addWidget(b)
+            self.kit_variant_btns.append(b)
+        # Compact density: one chip that steps through the variants.
+        self.kit_variant_chip = ChipButton(w, "")
+        self.kit_variant_chip.setFixedWidth(96)
+        self.kit_variant_chip.clicked.connect(self._next_kit_variant)
+        h.addWidget(self.kit_variant_chip)
+        w, h = section("kit_text")
+        self.kit_text_field = QLineEdit(w)
+        self.kit_text_field.setPlaceholderText("Label")
+        self.kit_text_field.setFixedWidth(120)
+        self.kit_text_field.setToolTip("A short label (Enter to apply). Empty for none")
+        self.kit_text_field.editingFinished.connect(lambda: self._set_kit_text(self.kit_text_field.text()))
+        self.kit_text_field.returnPressed.connect(self._return_focus)
+        h.addWidget(self.kit_text_field)
+        w, h = section("kit_parts")
+
+        def parse_parts(text):
+            try:
+                return int(round(float("".join(ch for ch in text if ch in "0123456789.") or "x")))
+            except ValueError:
+                return None
+        self.kit_parts_field = ScrubField("Parts", 1, library_mod.MAX_SEGMENTS, lambda v: int(round(v)),
+                                          lambda p: int(p), lambda v: f"{int(v)}", parse_parts,
+                                          lambda v, s: int(round(v)) + s,
+                                          "Proportion: divide into equal parts (drag, scroll or click)", w,
+                                          width=150, track=True)
+        self.kit_parts_field.valueChanged.connect(lambda v: self._set_kit_parts(int(v)))
+        h.addWidget(self.kit_parts_field)
 
         w, h = section("line_style")
         self.line_style_btns = {}
@@ -1543,7 +1614,8 @@ class Overlay(QWidget):
 
     _TRACK_WIDTHS = {"size_value_label": (176, 88), "opacity_value_label": (196, 110),
                      "text_size_label": (168, 88), "outline_field": (164, 88), "angle_field": (180, 96), "callout_zoom_field": (150, 84),
-                     "spot_dim_field": (150, 84), "marker_size_field": (150, 84), "marker_next_field": (124, 76)}
+                     "spot_dim_field": (150, 84), "marker_size_field": (150, 84), "marker_next_field": (124, 76),
+                     "kit_parts_field": (150, 84)}
 
     def _set_density(self, density):
         """full: the reference layout; no_brand: without wordmark and
@@ -1554,7 +1626,20 @@ class Overlay(QWidget):
         self.history_strip.setVisible(not compact)   # the undo/redo buttons stay
         self.brand.layout().invalidate()  # its cached hint still counts hidden text
         self.brand.updateGeometry()
-        self.panel.layout().itemAt(0).layout().setSpacing(1 if compact else 6)
+        top = self.panel.layout().itemAt(0).layout()
+        top.setSpacing(1 if compact else 6)
+        # The space either side of each separator: tighter in compact, so
+        # every tool still fits a 1280-wide monitor at 200%.
+        gap = 3 if compact else theme.M.sm
+        for i in range(top.count()):
+            w = top.itemAt(i).widget()
+            if w is None or type(w).__name__ != "_DotSep":
+                continue
+            for j in (i - 1, i + 1):
+                spacer = top.itemAt(j).spacerItem() if 0 <= j < top.count() else None
+                if spacer is not None and spacer.sizeHint().height() == 0:
+                    spacer.changeSize(gap, 0)
+        top.invalidate()
         m = self.panel.layout().contentsMargins()
         left, _, right, _ = ChromeFrame.pads(tab=True)
         inner = 8 if compact else 12
@@ -1567,6 +1652,7 @@ class Overlay(QWidget):
             f.setFixedWidth(narrow if compact else wide)
             f.update()
         self._density = density
+        self._sync_kit_widgets()   # variants: segments, or one stepping chip in compact
 
     def _props_for(self, ctx):
         """The sections a context shows: the fill only for rectangles and
@@ -1580,6 +1666,10 @@ class Overlay(QWidget):
         names = self._PROPS.get(ctx, ())
         if ctx == "shape" and self.mode not in brush.FILLABLE:
             names = tuple(n for n in names if n != "fill")
+        if ctx in ("kit", "select_kit"):
+            kind = crit_kinds.get(self._kit_tool())
+            names = tuple(n for n in names if (n != "kit_text" or (kind is not None and kind.text_field))
+                          and (n != "kit_parts" or self._kit_tool() == "measure"))
         return names
 
     def _row_widths(self):
@@ -1608,6 +1698,8 @@ class Overlay(QWidget):
             return "select_none" if self.selection is None else self._stroke_context(self.selection)
         if self.mode in SHAPES:
             return "shape"
+        if self.mode in crit_kinds.KINDS:
+            return "kit"
         return self.mode
 
     @staticmethod
@@ -1615,6 +1707,8 @@ class Overlay(QWidget):
         """The properties context of one selected stroke."""
         if s.shape is None:
             return "select_freehand"
+        if s.shape in crit_kinds.KINDS:
+            return "select_kit"
         if s.shape == "text":
             return "select_text"
         if s.shape in CRITIQUE:
@@ -1673,6 +1767,7 @@ class Overlay(QWidget):
             for shape, b in self.shape_type_btns.items():
                 b.setChecked(shape == self.mode)
             self._sync_critique_widgets()
+            self._sync_kit_widgets()
             self._sync_outline_field()
             self._sync_fill()
             self._sync_angle_field(self.selection)
@@ -2134,6 +2229,8 @@ class Overlay(QWidget):
         if self.mode == "select":
             self._select_press(pos, bool(modifiers & Qt.KeyboardModifier.ShiftModifier))
             return True
+        if self.mode in crit_kinds.KINDS:
+            return self._kit_press(pos)
         if self.mode != "text":
             return False
         if self.pass_through or not self._in_drawable(pos):
@@ -2787,6 +2884,7 @@ class Overlay(QWidget):
         add("E", lambda: self._set_mode("eraser"))
         add("U", self._cycle_shape)
         add("K", self._cycle_critique)
+        add("L", self._on_library_button)
         add("Shift+N", self.restart_numbering)
         add("T", lambda: self._set_mode("text"))
         add("V", lambda: self._set_mode("select"))
@@ -2909,6 +3007,12 @@ class Overlay(QWidget):
             popup.sync()
         if mode in CRITIQUE:
             self.setCursor(Qt.CursorShape.CrossCursor)
+        if hasattr(self, "library_btn"):
+            self.library_btn.setChecked(mode in crit_kinds.KINDS)
+        if mode in crit_kinds.KINDS:
+            self._last_kit = mode
+            self.setCursor(Qt.CursorShape.CrossCursor)
+            self._sync_text_bar()
         if getattr(self, "size_slider", None) is not None:
             self._sync_size_slider()
         self.update()
@@ -3054,6 +3158,269 @@ class Overlay(QWidget):
         if self._critique_popup is None:
             self._critique_popup = CritiquePopup(self)
         self._critique_popup.show_below(anchor)
+
+    # -- Crit Library (experimental, #37) ---------------------------------------
+    #
+    # Canvas instruments (crit_kinds) are shapes with a few control points.
+    # Their presets come from the library (library.py): built in, the user's
+    # own and shared files. With an instrument tool active, a press on an
+    # instrument's handle adjusts it, on the instrument moves it, and
+    # anywhere else places a new one; the new one is selected at once.
+
+    KIT_WIDTH = 1.5   # on-screen px: the instruments' hairline
+    _KIT_DEFAULTS = {"measure": "figure-8", "angle": "tilt", "flow": "flow-chevrons", "gradient": "gradient-value",
+                     "zone": "zone-hatch", "push": "push-form", "align": "align-through", "tag": "tag-soften"}
+
+    def library(self):
+        """The Crit Library, loaded on first use."""
+        if self._library is None:
+            folder = None
+            try:
+                folder = paths.current().settings_path.parent / "Library"
+            except Exception:
+                logger.exception("No folder for the Crit Library; built-in entries only")
+            self._library = library_mod.Library(library_builtin.ENTRIES, folder)
+        return self._library
+
+    def _kit_tool(self):
+        """The instrument the properties row edits: the selected one's, or
+        the active tool, or the last one used."""
+        s = self.selection
+        if s is not None and s.shape in crit_kinds.KINDS:
+            return s.shape
+        return self.mode if self.mode in crit_kinds.KINDS else self._last_kit
+
+    def kit_preset(self, tool):
+        entry = self.kit_presets.get(tool)
+        if entry is None:
+            entry = self.library().get(self._KIT_DEFAULTS[tool]) or {
+                "kind": "instrument", "tool": tool, "name": crit_kinds.KINDS[tool].name}
+        return entry
+
+    def _kit_settings(self, tool):
+        """(variant, extra) the next instrument of `tool` gets."""
+        _tool, variant, extra = crit_kinds.preset_settings(self.kit_preset(tool))
+        extra = dict(extra)
+        variant = self.kit_variants.get(tool, variant)
+        if tool in self.kit_texts:
+            extra["text"] = self.kit_texts[tool]
+        if tool == "measure" and self.kit_parts:
+            extra["seg"] = tuple(library_mod.equal(self.kit_parts))
+            extra["marks"] = ()
+        return variant, extra
+
+    def use_preset(self, entry):
+        """Arm the instrument a library entry sets up."""
+        tool, _variant, _extra = crit_kinds.preset_settings(entry)
+        self.kit_presets[tool] = entry
+        self.kit_variants.pop(tool, None)
+        self.kit_texts.pop(tool, None)
+        if tool == "measure":
+            self.kit_parts = None
+        if self.mode != tool:
+            self._set_mode(tool)
+        else:
+            self._set_selection(None)
+            self._sync_text_bar()
+        self._toast(crit_kinds.KINDS[tool].hint)
+
+    def _on_library_button(self):
+        if self.mode in crit_kinds.KINDS:
+            self._show_library_panel(self.library_btn)
+        else:
+            self._set_mode(self._last_kit)
+            self._toast(crit_kinds.KINDS[self.mode].hint)
+        self.library_btn.setChecked(self.mode in crit_kinds.KINDS)
+
+    def _show_library_panel(self, anchor):
+        if self._library_panel is None:
+            from .library_panel import LibraryPanel
+            self._library_panel = LibraryPanel(self)
+        self._library_panel.show_at(anchor)
+
+    def _begin_kit(self, pos):
+        tool = self.mode
+        kind = crit_kinds.KINDS[tool]
+        variant, extra = self._kit_settings(tool)
+        st = Stroke(self.color, self.KIT_WIDTH / self._view_scale(), self.opacity, shape=tool)
+        st.variant = variant if variant in kind.variants else kind.variants[0]
+        st.extra = dict(extra, outline=True)
+        reach = QRectF(self.capture.image_rect()) if self.capture is not None else QRectF(self.rect())
+        kind.create(st, QPointF(pos), {"reach": reach})
+        self._set_selection(None)
+        self.current = st
+        self._live_layer = None
+        self._live_layer_origin = None
+        self.lazy_pos = None
+        self._shape_raw_end = QPointF(pos)
+        self.history.redo_stack.clear()
+        self._refresh_history_buttons()
+        self._update_shape_end()
+
+    def _kit_press(self, pos):
+        """A press with an instrument tool. The selected instrument's
+        handles adjust it and its body moves it; anywhere else a drag makes
+        a new one (returns False), so instruments can be drawn over each
+        other. A click without a drag selects what it lands on
+        (_end_stroke)."""
+        if self.pass_through:
+            return True
+        tol = self._select_tolerance()
+        sel = self.selection
+        if sel is not None and sel.shape in crit_kinds.KINDS and self.history.contains(sel):
+            handle = sel_mod.handle_at(sel, pos, tol)
+            if handle is not None:
+                grip = sel_mod.handles(sel)[handle]
+                self._drag = {"kind": "resize", "handle": handle, "start": QPointF(pos),
+                              "offset": QPointF(grip.x() - pos.x(), grip.y() - pos.y()), "orig": sel, "moved": False}
+                return True
+            if sel_mod.hit(sel, pos, tol):
+                self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": sel, "moved": False,
+                              "part": None}
+                return True
+        return False
+
+    def _kit_at(self, pos):
+        tol = self._select_tolerance()
+        return next((st for st in reversed(list(self.history))
+                     if st.shape in crit_kinds.KINDS and sel_mod.hit(st, pos, tol)), None)
+
+    def _kit_target(self, tool):
+        s = self.selection
+        return s if s is not None and s.shape == tool and self.history.contains(s) else None
+
+    def _set_kit_variant_index(self, i):
+        tool = self._kit_tool()
+        kind = crit_kinds.KINDS[tool]
+        if i >= len(kind.variants):
+            return
+        v = kind.variants[i]
+        target = self._kit_target(tool)
+        if target is not None and target.variant != v:
+            self._modify_selection(lambda st: setattr(st, "variant", v))
+        self.kit_variants[tool] = v
+        self._sync_text_bar()
+        self.update()
+
+    def _next_kit_variant(self):
+        tool = self._kit_tool()
+        kind = crit_kinds.KINDS[tool]
+        target = self._kit_target(tool)
+        current = target.variant if target is not None else self._kit_settings(tool)[0]
+        i = kind.variants.index(current) if current in kind.variants else -1
+        self._set_kit_variant_index((i + 1) % len(kind.variants))
+
+    def _set_kit_text(self, text):
+        tool = self._kit_tool()
+        text = text.strip()[:60]
+        target = self._kit_target(tool)
+        if target is not None:
+            if target.extra.get("text", "") != text:
+                self._modify_selection(lambda st: setattr(st, "extra", dict(st.extra, text=text)))
+        else:
+            self.kit_texts[tool] = text
+        self.update()
+
+    def _set_kit_parts(self, n):
+        n = max(1, min(library_mod.MAX_SEGMENTS, int(n)))
+        self.kit_parts = n
+        target = self._kit_target("measure")
+        if target is not None and len(crit_kinds.Measure.segs(target)) != n:
+            seg = tuple(library_mod.equal(n))
+            self._modify_selection(lambda st: setattr(st, "extra", dict(st.extra, seg=seg, marks=())),
+                                   merge_key="kit_parts")
+        self.update()
+
+    def _set_kit_plates(self, on):
+        self.kit_plates = bool(on)
+        self.update()
+
+    def _sync_kit_widgets(self):
+        if not hasattr(self, "kit_chip"):
+            return
+        tool = self._kit_tool()
+        kind = crit_kinds.KINDS.get(tool)
+        if kind is None:
+            return
+        entry = self.kit_preset(tool)
+        self.kit_chip.setText(entry.get("name", kind.name))
+        self.kit_chip.setIcon(icons.build_icon(kind.glyph))
+        target = self._kit_target(tool)
+        variant, extra = self._kit_settings(tool)
+        if target is not None:
+            variant, extra = target.variant, target.extra
+        compact = getattr(self, "_density", "full") == "compact"
+        for i, b in enumerate(self.kit_variant_btns):
+            b.setVisible(not compact and i < len(kind.variants))
+            if i < len(kind.variants):
+                v = kind.variants[i]
+                b.setText(kind.variant_labels.get(v, v.title()))
+                b.setChecked(v == variant)
+        self.kit_variant_chip.setVisible(compact)
+        self.kit_variant_chip.setText(kind.variant_labels.get(variant, variant.title()))
+        self.kit_variant_chip.setToolTip("Click for the next: " + ", ".join(kind.variant_labels.get(v, v)
+                                                                          for v in kind.variants))
+        if not self.kit_text_field.hasFocus():
+            self.kit_text_field.setText(extra.get("text", ""))
+        if tool == "measure":
+            seg = extra.get("seg") or ()
+            self.kit_parts_field.setValue(len(seg) if seg else 4, emit=False)
+
+    def _kit_strokes(self):
+        """The instruments on screen now: committed (less any being moved),
+        the one being drawn, and the ones being dragged."""
+        hidden = getattr(self, "_hidden_stroke", None)
+        out = [st for st in self.history if st.shape in crit_kinds.KINDS and st is not hidden
+               and id(st) not in self._hidden_ids]
+        for st in (self.current, self._floating, *self._floating_group):
+            if st is not None and st.shape in crit_kinds.KINDS:
+                out.append(st)
+        return out
+
+    def _paint_kit_labels(self, painter):
+        items = crit_kinds.all_labels(self._kit_strokes())
+        if not items:
+            return
+        transform = self.capture.transform() if self.capture is not None else QTransform()
+        crit_kinds.paint_labels(painter, items, transform, 1.0, self.kit_plates)
+
+    def _export_kit_labels(self, out, shown):
+        """Instrument labels on an export, after its mirroring (so they read
+        forwards), at their on-screen size relative to the image; then the
+        notes legend below the image when it is on."""
+        kits = [st for st in self.history if st.shape in crit_kinds.KINDS]
+        if not kits:
+            return out
+        dpr = out.devicePixelRatio() or 1.0
+        top, _r, _b, left = (self.capture.margin_px(self._margin_px()) if self.margin_enabled else (0, 0, 0, 0))
+        size = QSizeF(out.width() / dpr, out.height() / dpr)
+        transform = crit_kinds.label_transform_for_export(
+            self.capture, left / self.capture.dpr, top / self.capture.dpr,
+            shown and self.analysis.flip_h, shown and self.analysis.flip_v, size)
+        scale = 1.0 / max(1e-6, self._view_scale())
+        painter = QPainter(out)
+        try:
+            crit_kinds.paint_labels(painter, crit_kinds.all_labels(kits), transform, scale, self.kit_plates,
+                                    bounds=QRectF(0, 0, size.width(), size.height()))
+        finally:
+            painter.end()
+        entries = crit_kinds.legend_entries(kits) if self.kit_legend else []
+        if not entries:
+            return out
+        pad = 24 * scale
+        inner = size.width() - 2 * pad
+        lh = crit_kinds.legend_height(entries, inner, scale)
+        band = lh + 2 * pad
+        full = QPixmap(round(size.width() * dpr), round((size.height() + band) * dpr))
+        full.setDevicePixelRatio(dpr)
+        full.fill(QColor("#F3F1EC"))
+        painter = QPainter(full)
+        try:
+            painter.drawPixmap(0, 0, out)
+            crit_kinds.paint_legend(painter, QRectF(pad, size.height() + pad, inner, lh), entries, scale)
+        finally:
+            painter.end()
+        return full
 
     def critique_tool(self):
         """The critique tool the panel shows: the selected critique
@@ -4180,7 +4547,7 @@ class Overlay(QWidget):
             dpr = out.devicePixelRatio()
             out = QPixmap.fromImage(analysis.mirrored(out.toImage(), self.analysis.flip_h, self.analysis.flip_v))
             out.setDevicePixelRatio(dpr)
-        return out
+        return self._export_kit_labels(out, shown)
 
     def _stop_panning(self):
         """Forget Space and any drag in progress. Called when the key or
@@ -4800,6 +5167,9 @@ class Overlay(QWidget):
         if self.mode in CRITIQUE and not use_eraser:
             self._begin_critique(QPointF(pos))
             return
+        if self.mode in crit_kinds.KINDS and not use_eraser:
+            self._begin_kit(QPointF(pos))
+            return
         # Brush size is on-screen size; a fitted (shrunk) capture gets a
         # proportionally larger stroke in image pixels.
         shape = self.mode if self.mode in SHAPES and not use_eraser else None
@@ -4951,12 +5321,17 @@ class Overlay(QWidget):
         old = self._shape_dirty_rect()
         start = stroke.points[0][0]
         end = self._shape_raw_end
-        if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier:
-            end = brush.constrain_end(stroke.shape, start, end)
-        stroke.points[-1] = (QPointF(end), brush.SHAPE_PRESSURE)
+        shift = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier)
+        kind = crit_kinds.get(stroke.shape)
+        if kind is not None:
+            kind.drag(stroke, QPointF(end), shift)
+        else:
+            if shift:
+                end = brush.constrain_end(stroke.shape, start, end)
+            stroke.points[-1] = (QPointF(end), brush.SHAPE_PRESSURE)
         layer = brush.render_shape_layer(stroke, self._canvas_dpr())
         self._live_layer, self._live_layer_origin = layer if layer else (None, None)
-        if stroke.shape == "spotlight":
+        if stroke.shape == "spotlight" or kind is not None:   # labels reach past the shape
             self.update()  # the dimming covers the whole image
         else:
             self.update(old.united(self._shape_dirty_rect()))
@@ -5045,7 +5420,15 @@ class Overlay(QWidget):
                 self._mp.close()
                 self._mp = None
             shape_rect = self._shape_dirty_rect()
+            raw_end = self._shape_raw_end
             self._shape_raw_end = None
+            if (finished.shape in crit_kinds.KINDS and raw_end is not None and finished.points
+                    and QLineF(finished.points[0][0], raw_end).length() * self._view_scale() < 4):
+                # A click with an instrument tool on an instrument selects it.
+                hit = self._kit_at(finished.points[0][0])
+                if hit is not None:
+                    finished.points = []
+                    self._set_selection(hit)
             if finished.shape == "callout":
                 self._finish_callout(finished)
             elif finished.shape is not None and brush.shape_is_degenerate(finished, 2.0 / self._view_scale()):
@@ -5086,6 +5469,12 @@ class Overlay(QWidget):
                     self._sync_critique_widgets()
                     self._sync_line_style()
                     self._sync_size_slider()
+                if finished.shape in crit_kinds.KINDS:
+                    # Selected at once, so its handles can be adjusted
+                    # without changing tools.
+                    self._last_made = finished
+                    self._set_selection(finished)
+                    self.update()
                 self._mark_dirty(*(p for p, _ in finished.points))
                 if finished.shape is not None:
                     # The finished shape's own bounds, not just the live
@@ -5789,6 +6178,10 @@ class Overlay(QWidget):
 
             if clipped:
                 painter.restore()
+            if not self._peek:
+                # Instrument labels: upright and readable in any view, so a
+                # separate pass in window coordinates (crit_kinds).
+                self._paint_kit_labels(painter)
             if (self.selection is not None and self._text_edit is None and not self._capturing
                     and not self.pass_through and not self._peek and not self._floating_group):
                 self._paint_selection(painter)
@@ -5813,7 +6206,7 @@ class Overlay(QWidget):
             # sets cursor_pos again and would put the ring in the screenshot.
             self._cursor_drawn = None
             if (not self.pass_through and self.cursor_pos and not self._selecting and not self._capturing
-                    and not self._wants_pan() and self.mode not in ("text", "select") + CRITIQUE
+                    and not self._wants_pan() and self.mode not in ("text", "select") + CRITIQUE + crit_kinds.ORDER
                     and self.brush_cursor != "hidden"):
                 self._cursor_drawn = self._cursor_rect()
                 painter.save()

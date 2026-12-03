@@ -1123,6 +1123,54 @@ def plate_legend_option(p, r, pal):
              mono(8, QFont.Weight.DemiBold, 0.8), pal.ink_subtle)
 
 
+def _kit_cell(p, box, tool, variant, plates, art):
+    """One production instrument (crit_kinds) in `box` over artwork."""
+    from crit_overlay import crit_kinds as ck
+    from crit_overlay.library_panel import _demo_points
+    from crit_overlay.models import Stroke
+    from PySide6.QtGui import QTransform
+    p.save()
+    p.setClipRect(box)
+    p.drawImage(box, art)
+    kind = ck.KINDS[tool]
+    st = Stroke(QColor(MARK), 1.5, 1.0, shape=tool)
+    st.variant = variant
+    extra = {"outline": True}
+    if tool == "measure":
+        extra.update(seg=(1.0,) * 6, marks=((1.0, "Chin"), (3.0, "Navel"), (6.0, "Soles")), unit="head")
+    if kind.text_field and tool != "flow":
+        extra["text"] = {"zone": variant.upper() if variant != "stipple" else "WEAR", "push": "PUSH",
+                         "tag": "SOFTEN"}.get(tool, "")
+    if tool == "tag":
+        extra["code"] = "TX-02" if variant == "pin" else ""
+    st.extra = extra
+    a, b = _demo_points(tool, variant, box.adjusted(24, 22, -24, -22))
+    kind.create(st, a, {"reach": box})
+    kind.drag(st, b, False)
+    kind.paint(p, st, QColor(MARK))
+    ck.paint_labels(p, ck.all_labels([st]), QTransform(), 1.0, plates, bounds=box)
+    p.restore()
+
+
+def plate_kits(p, r, pal):
+    """Every production instrument and variant, as the running app draws
+    it (crit_kinds), halo labels above and plates below."""
+    from crit_overlay import crit_kinds as ck
+    cw, chh = 196, 150
+    art, *_ = prop_art(cw, chh)
+    y = r.top() + 14
+    for tool in ck.ORDER:
+        kind = ck.KINDS[tool]
+        text(p, r.left() + 18, y + 12, kind.name.upper(), mono(9, QFont.Weight.DemiBold, 0.8), pal.ink_muted)
+        for i, variant in enumerate(kind.variants):
+            x = r.left() + 130 + i * (cw + 10)
+            box = QRectF(x, y, cw, chh)
+            _kit_cell(p, box, tool, variant, plates=(i % 2 == 1), art=art)
+            text(p, x, y + chh + 13, kind.variant_labels.get(variant, variant).upper() + (
+                "  ·  PLATES" if i % 2 == 1 else ""), mono(8, QFont.Weight.DemiBold, 0.6), pal.ink_subtle)
+        y += chh + 26
+
+
 def plate_props(p, r, pal):
     """The properties row for each new tool, in the production rhythm."""
     s = applied.Instrument(pal)
@@ -1219,6 +1267,11 @@ def plate_toolbar(p, r, pal):
 
 
 PLATES = (
+    ("Instruments in the prototype", "Drawn by the running app's own code (crit_kinds): proportion (caliper by "
+     "default, rod, frame), angle and tilt, flow, gradients, zones (hatch, cross-hatch, wear stipple, material "
+     "breakup, edge wear), form correction, alignment and shorthand tags. Hairline and dotted geometry; labels in "
+     "the annotation color with a thin halo, or on paper plates (every second column). Edit crit_kinds.py and "
+     "this page reloads.", plate_kits, 1180, 1420),
     ("Glyphs", "The Library tool, the Proportion instrument, the crit note and the five disciplines, in the 11 x 11 "
      "family: enlarged, then at 22 px off and on, and at 16 px. Proportion has three candidates: the rod alone, "
      "the banded rod with lines across, and the rod beside a figure (recommended: it reads at 16 px).", plate_glyphs, 1240, 172),

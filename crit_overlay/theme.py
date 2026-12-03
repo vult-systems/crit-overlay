@@ -275,6 +275,7 @@ PANEL_IDS = {
     "critique": "001.4",
     "color": "001.5",
     "prefs": "001.6",
+    "library": "003.1",
     "fill": "001.3.1",
     "text": "001.7",
     "hud": "002",

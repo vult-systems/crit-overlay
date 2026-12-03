@@ -1,0 +1,264 @@
+"""Crit Library instruments (experimental, #37): geometry, labels, presets,
+and the real overlay placing, adjusting and exporting them."""
+
+import math
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests import qt_env  # must come before other PySide6 imports
+
+from PySide6.QtCore import QPointF, QRectF  # noqa: E402
+from PySide6.QtGui import QColor, QImage, QPainter, QTransform  # noqa: E402
+
+from crit_overlay import crit_kinds as ck  # noqa: E402
+from crit_overlay import library as lib  # noqa: E402
+from crit_overlay import library_builtin  # noqa: E402
+from crit_overlay import selection as sel_mod  # noqa: E402
+from crit_overlay.models import Stroke  # noqa: E402
+from tests.test_critique import CritiqueCase  # noqa: E402
+
+APP = qt_env.app
+
+
+def make(tool, a, b, variant=None, **extra):
+    kind = ck.KINDS[tool]
+    st = Stroke(QColor(255, 0, 0), 1.5, 1.0, shape=tool)
+    st.variant = variant or kind.variants[0]
+    st.extra = dict(extra, outline=True)
+    kind.create(st, QPointF(*a), {"reach": QRectF(0, 0, 1000, 800)})
+    kind.drag(st, QPointF(*b), False)
+    return st
+
+
+class GeometryTests(unittest.TestCase):
+    def test_every_kind_creates_paints_and_labels(self):
+        img = QImage(400, 300, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p = QPainter(img)
+        try:
+            for tool, kind in ck.KINDS.items():
+                for variant in kind.variants:
+                    st = make(tool, (50, 60), (300, 240), variant, seg=(1.0,) * 8, text="LABEL")
+                    self.assertEqual(len(st.points), kind.npoints, tool)
+                    kind.paint(p, st, QColor(255, 0, 0))
+                    self.assertFalse(kind.path(st).isEmpty(), tool)
+                    self.assertTrue(kind.handles(st), tool)
+                    kind.labels(st)
+        finally:
+            p.end()
+
+    def test_measure_divides_by_its_segments(self):
+        st = make("measure", (100, 0), (100, 800), seg=(1.0,) * 8, marks=((4.0, "Crotch"),), unit="head")
+        labels = ck.KINDS["measure"].labels(st)
+        nums = [lb.text for lb in labels if lb.role == "num"]
+        self.assertEqual(nums, [f"{i:02d}" for i in range(1, 9)])
+        crotch = next(lb for lb in labels if lb.text == "Crotch")
+        self.assertAlmostEqual(crotch.at.y(), 400.0)
+        self.assertIn("8 HEADS", [lb.text for lb in labels])
+
+    def test_frame_and_zone_resize_by_corner(self):
+        for tool, variant in (("measure", "frame"), ("zone", "hatch")):
+            st = make(tool, (10, 10), (110, 60), variant)
+            kind = ck.KINDS[tool]
+            self.assertEqual(set(kind.handles(st)), {"tl", "tr", "bl", "br"})
+            moved = sel_mod.resized(st, "br", QPointF(210, 160))
+            self.assertEqual(QRectF(moved.points[0][0], moved.points[1][0]).normalized(), QRectF(10, 10, 200, 150))
+            self.assertEqual(st.points[1][0], QPointF(110, 60), "the original is untouched")
+
+    def test_rod_side_flips_when_its_lines_are_dragged_across(self):
+        st = make("measure", (100, 0), (100, 400), "rod")
+        h = ck.KINDS["measure"].handles(st)["ext"]
+        across = QPointF(2 * 100 - h.x() - 60, h.y())
+        moved = sel_mod.resized(st, "ext", across)
+        self.assertEqual(moved.extra.get("side"), -st.extra.get("side", 1))
+
+    def test_angles(self):
+        right = make("angle", (0, 0), (0, -100), "angle")
+        ck.set_pt(right, 2, QPointF(100, 0))
+        self.assertAlmostEqual(ck.KINDS["angle"].degrees(right), 90.0)
+        tilt = make("angle", (0, 0), (100, -100 * math.tan(math.radians(12))), "tilt")
+        self.assertAlmostEqual(ck.KINDS["angle"].degrees(tilt), 12.0, places=4)
+        level = make("align", (0, 0), (-100, 0), "segment")
+        self.assertAlmostEqual(ck.KINDS["align"].degrees(level), 0.0)
+
+    def test_alignment_reaches_across_the_image_only(self):
+        st = make("align", (100, 100), (200, 100), "through")
+        r = ck.KINDS["align"].path(st).boundingRect()
+        self.assertAlmostEqual(r.left(), 0.0, places=3)
+        self.assertAlmostEqual(r.right(), 1000.0, places=3)
+
+    def test_tag_click_without_drag_still_places_a_label(self):
+        st = make("tag", (100, 100), (100, 100), text="SOFTEN")
+        self.assertFalse(ck.KINDS["tag"].degenerate(st, 2.0))
+        self.assertNotEqual(st.points[1][0], st.points[0][0])
+
+    def test_copies_never_share_settings(self):
+        st = make("measure", (0, 0), (0, 100), seg=(1.0, 1.0))
+        dup = sel_mod.translated(st, 5, 5)
+        dup.extra["seg"] = (3.0,)
+        self.assertEqual(st.extra["seg"], (1.0, 1.0))
+
+
+class LabelTests(unittest.TestCase):
+    def _ink_span(self, transform, label):
+        img = QImage(400, 100, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p = QPainter(img)
+        ck.paint_labels(p, [(label, QColor(255, 0, 0), 1.0)], transform, 1.0, plates=False)
+        p.end()
+        xs = [x for x in range(img.width()) for y in range(img.height()) if QColor(img.pixel(x, y)).red() > 200
+              and QColor(img.pixelColor(x, y)).alpha() > 200]
+        return min(xs), max(xs)
+
+    def test_mirrored_labels_move_to_the_facing_side_and_read_forwards(self):
+        label = ck.Label(QPointF(100, 50), "Knee", (1, 0), 8, "title")
+        left, right = self._ink_span(QTransform(), label)
+        self.assertGreater(left, 100, "right of the anchor in the normal view")
+        flip = QTransform(-1, 0, 0, 1, 400, 0)   # mirrored about x = 200: the anchor lands at 300
+        m_left, m_right = self._ink_span(flip, label)
+        self.assertLess(m_right, 300, "left of the flipped anchor")
+        self.assertAlmostEqual(m_right - m_left, right - left, delta=2, msg="same text, same width")
+
+    def test_mirrored_text_is_not_flipped(self):
+        """The glyphs read the same way: the ink of 'L' (a vertical stroke on
+        its left) stays on the left of its box in a mirrored view."""
+        label = ck.Label(QPointF(100, 50), "L", (1, 0), 8, "title")
+        def stem_side(transform):
+            img = QImage(400, 100, QImage.Format.Format_ARGB32_Premultiplied)
+            img.fill(0)
+            p = QPainter(img)
+            ck.paint_labels(p, [(label, QColor(255, 0, 0), 1.0)], transform, 1.0, plates=False)
+            p.end()
+            cols = {}
+            for x in range(400):
+                for y in range(100):
+                    c = img.pixelColor(x, y)
+                    if c.red() > 200 and c.alpha() > 200:
+                        cols[x] = cols.get(x, 0) + 1
+            xs = sorted(cols)
+            tallest = max(cols, key=cols.get)
+            return (tallest - xs[0]) < (xs[-1] - tallest)
+        self.assertTrue(stem_side(QTransform()))
+        self.assertTrue(stem_side(QTransform(-1, 0, 0, 1, 400, 0)))
+
+
+class PresetTests(unittest.TestCase):
+    def test_every_builtin_sets_up_a_known_instrument(self):
+        for e in library_builtin.ENTRIES:
+            tool, variant, extra = ck.preset_settings(lib.normalize(e))
+            self.assertIn(tool, ck.KINDS, e["id"])
+            self.assertIn(variant, ck.KINDS[tool].variants, e["id"])
+            for v in extra.values():
+                hash(v)   # immutable: copies of a stroke share their extra values
+
+    def test_a_placed_instrument_becomes_a_valid_preset(self):
+        st = make("zone", (0, 0), (50, 50), "breakup", text="BREAK UP", form="rect")
+        entry = ck.preset_from_stroke(st, "My breakup")
+        entry["id"] = "my-breakup"
+        e = lib.normalize(entry)
+        tool, variant, extra = ck.preset_settings(e)
+        self.assertEqual((tool, variant, extra["text"], extra["form"]), ("zone", "breakup", "BREAK UP", "rect"))
+
+
+class OverlayTests(CritiqueCase):
+    def setUp(self):
+        super().setUp()
+        self._lib_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._lib_tmp.cleanup)
+        self.o._library = lib.Library(library_builtin.ENTRIES, Path(self._lib_tmp.name) / "Library")
+
+    def test_place_select_adjust_and_undo(self):
+        o = self.o
+        o._set_mode("measure")
+        self.drag_doc((100, 40), (100, 360))
+        self.assertEqual(len(o.history), 1)
+        st = o.history.strokes[0]
+        self.assertEqual((st.shape, st.variant), ("measure", "caliper"))
+        self.assertIs(o.selection, st, "selected at once, handles ready")
+        self.assertEqual(o._props_context(), "kit")
+        # Drag its lower handle without changing tools.
+        self.drag_doc((100, 360), (100, 300))
+        adjusted = o.history.strokes[0]
+        self.assertAlmostEqual(adjusted.points[1][0].y(), 300, delta=1.5)
+        self.assertEqual(len(o.history), 1)
+        o.undo()
+        self.assertAlmostEqual(o.history.strokes[0].points[1][0].y(), 360, delta=1.5)
+
+    def test_click_selects_and_drag_over_makes_a_new_one(self):
+        o = self.o
+        o._set_mode("align")
+        self.drag_doc((50, 100), (450, 100))
+        first = o.history.strokes[0]
+        o._set_mode("measure")
+        self.assertIsNone(o.selection)
+        self.click_doc(250, 100)              # on the alignment line: selects it
+        self.assertIs(o.selection, first)
+        self.assertEqual(len(o.history), 1)
+        self.drag_doc((300, 40), (300, 300))  # a drag across it: a new instrument
+        self.assertEqual([s.shape for s in o.history], ["align", "measure"])
+
+    def test_a_press_away_places_another(self):
+        o = self.o
+        o.use_preset(o.library().get("tag-tangent"))
+        self.click_doc(200, 200)
+        self.click_doc(400, 250)
+        self.assertEqual([s.extra.get("text") for s in o.history], ["TANGENT", "TANGENT"])
+
+    def test_variant_text_and_parts_edit_the_selection(self):
+        o = self.o
+        o._set_mode("measure")
+        self.drag_doc((100, 40), (100, 360))
+        o._set_kit_variant_index(1)
+        self.assertEqual(o.selection.variant, "rod")
+        o._set_kit_parts(5)
+        self.assertEqual(len(ck.Measure.segs(o.selection)), 5)
+        o._set_mode("zone")
+        self.drag_doc((200, 100), (300, 200))
+        o._set_kit_text("WEAR")
+        self.assertEqual(o.selection.extra["text"], "WEAR")
+
+    def test_renders_on_screen_mirrored_and_in_the_export(self):
+        o = self.o
+        o.use_preset(o.library().get("an-proportion"))   # a note: a tag with an explanation
+        self.drag_doc((300, 200), (380, 150))
+        o._set_mode("measure")
+        self.drag_doc((100, 40), (100, 360))
+        self.assertTrue(o.grab().toImage().width() > 0)
+        o.set_analysis(flip_h=True)
+        self.assertTrue(o.grab().toImage().width() > 0)
+        plain = o.capture_export()
+        o.kit_legend = True
+        with_legend = o.capture_export()
+        self.assertEqual(with_legend.width(), plain.width())
+        self.assertGreater(with_legend.height(), plain.height(), "the legend goes below the image")
+
+    def test_every_instrument_fits_the_compact_toolbar(self):
+        """A 1280-wide monitor at 200% (see test_ui_polish)."""
+        o = self.o
+        for tool in ck.ORDER:
+            o._set_mode(tool)
+            o._set_density("compact")
+            top, row = o._row_widths()
+            m = o.panel.layout().contentsMargins()
+            self.assertLessEqual(max(top, row) + m.left() + m.right(), 640, tool)
+        o._set_density("full")
+
+    def test_save_the_selection_as_a_preset(self):
+        o = self.o
+        o._set_mode("flow")
+        self.drag_doc((100, 300), (400, 200))
+        o._set_kit_variant_index(1)
+        o._show_library_panel(o.library_btn)
+        panel = o._library_panel
+        self.addCleanup(panel.popup.close)
+        panel.name_field.setText("Lead to the face")
+        panel._save_selected()
+        saved = o.library().get("lead-to-the-face")
+        self.assertIsNotNone(saved)
+        self.assertEqual((saved["tool"], saved["variant"]), ("flow", "arrow"))
+        self.assertTrue((Path(self._lib_tmp.name) / "Library" / lib.USER_FILE).is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

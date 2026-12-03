@@ -60,7 +60,9 @@ FORMAT_VERSION = 1
 USER_FILE = "My library.json"
 USER_NAME = "My library"
 
-KINDS = ("proportion", "note")
+KINDS = ("proportion", "note", "instrument")
+# The canvas instruments an "instrument" preset can configure (crit_kinds).
+TOOLS = ("measure", "angle", "flow", "gradient", "zone", "push", "align", "tag")
 DISCIPLINES = ("anatomy", "modeling", "texturing", "lighting", "composition", "general")
 DISCIPLINE_LABELS = {"anatomy": "Anatomy", "modeling": "Modeling", "texturing": "Texturing", "lighting": "Lighting",
                      "composition": "Composition", "general": "General"}
@@ -72,7 +74,7 @@ NOTE_GLYPHS = ("note", "anatomy", "modeling", "texturing", "lighting", "composit
 
 MAX_SEGMENTS = 64
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_TEXT_LIMITS = {"name": 80, "code": 12, "body": 4000, "unit": 24}
+_TEXT_LIMITS = {"name": 80, "code": 12, "body": 4000, "unit": 24, "text": 60}
 
 
 class EntryError(ValueError):
@@ -152,10 +154,37 @@ def normalize(raw):
             marks.append({"at": float(at), "label": label.strip()})
         e["marks"] = sorted(marks, key=lambda m: m["at"])
         e["unit"] = _text(raw, "unit")
+    elif kind == "instrument":
+        tool = raw.get("tool")
+        if tool not in TOOLS:
+            raise EntryError(f"tool must be one of {', '.join(TOOLS)}")
+        variant = raw.get("variant", "")
+        if not isinstance(variant, str) or len(variant) > 24:
+            raise EntryError("variant must be a short name")
+        params = raw.get("params", {}) or {}
+        if not isinstance(params, dict) or len(params) > 24 or not _plain(params):
+            raise EntryError("params must be an object of plain values")
+        e["text"] = _text(raw, "text")
+        e["params"] = params
     else:
         glyph = raw.get("glyph", e["discipline"])
         e["glyph"] = glyph if glyph in NOTE_GLYPHS else "note"
     return e
+
+
+def _plain(value, depth=0):
+    """JSON-style values only (no deep nesting), so presets round-trip."""
+    if depth > 3:
+        return False
+    if value is None or isinstance(value, (bool, int, float)):
+        return True
+    if isinstance(value, str):
+        return len(value) <= 400
+    if isinstance(value, (list, tuple)):
+        return len(value) <= 64 and all(_plain(v, depth + 1) for v in value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _plain(v, depth + 1) for k, v in value.items())
+    return False
 
 
 def boundaries(segments):
