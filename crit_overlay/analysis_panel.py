@@ -5,8 +5,8 @@ One view mode at a time, picked from D's designed previews of each mode
 count), with the group count under them while Value groups is on.
 Adjustments (squint, exposure, contrast) apply in every mode and have their
 own section and reset. Mirroring flips the whole view; its check boxes say
-whether it is on. Hold to see the original, Include in export, and Reset
-everything. A frameless panel like the toolbar's menus
+whether it is on. Hold to see the original, and Reset everything (whether
+it goes into the saved image is the Canvas HUD's Export panel's switch). A frameless panel like the toolbar's menus
 (ui_widgets.popup_frame)."""
 
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
@@ -112,16 +112,12 @@ class AnalysisPanel:
             row.clicked.connect(lambda checked=False, n=name: o.set_analysis(**{n: not getattr(o.analysis, n)}))
             v.addWidget(row)
 
-        _heading(pop, v, "COMPARE AND EXPORT")
+        _heading(pop, v, "COMPARE")
         self.compare = MenuRow(pop, icons.build_icon("compare"), "Hold to see the original", "O")
         self.compare.setToolTip("Press and hold: the original image while held")
         self.compare.pressed.connect(lambda: o.set_compare_original(True))
         self.compare.released.connect(lambda: o.set_compare_original(False))
         v.addWidget(self.compare)
-        self.export_row = MenuRow(pop, None, "Include in export")
-        self.export_row.setToolTip("Save the analysis view (and mirroring) with F9 instead of the original")
-        self.export_row.clicked.connect(lambda: o.set_analysis(include_in_export=not o.analysis.include_in_export))
-        v.addWidget(self.export_row)
         self.reset_row = MenuRow(pop, None, "Reset everything")
         self.reset_row.setToolTip("Original view, no adjustments, not mirrored")
         self.reset_row.clicked.connect(o.reset_analysis)
@@ -140,7 +136,6 @@ class AnalysisPanel:
         self.reset_adjust_row.setEnabled(bool(a.blur or a.exposure or a.contrast))
         self.mirror_h.set_indicator("check", a.flip_h)
         self.mirror_v.set_indicator("check", a.flip_v)
-        self.export_row.set_indicator("check", a.include_in_export)
         self.reset_row.setEnabled(a.is_active())
         self.popup.adjustSize()
 

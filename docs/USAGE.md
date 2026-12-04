@@ -351,8 +351,9 @@ to the artwork, so a stylized character is measured as it is drawn.
 
 The legend lists the notes on the canvas with their codes, discipline
 glyphs, titles and full explanations. It updates as you place, edit or
-remove notes. In the panel, **Show in the margin**, the **Right** or
-**Bottom** margin, and **Include in export** are independent settings.
+remove notes. **Show in the margin** and the **Right** or **Bottom**
+margin are in the library's Crit notes drawer; whether it goes into the
+saved image is the Canvas HUD's **Export** panel. They are independent.
 
 - Every note shows in full. The legend picks its columns and grows its
   margin side to fit.
@@ -380,8 +381,13 @@ Both are in the Canvas HUD and need a capture. Neither changes the image.
 - **Image analysis:** one view at a time (original, grayscale, value groups,
   saturation), plus squint, exposure and contrast adjustments and a
   mirrored view. Hold **O** to compare with the original.
-- Guides and analysis show on screen only, unless you tick *Include in
-  export*. Their settings last until you quit.
+- Guides and analysis show on screen only, unless you tick them in the
+  **Export** panel. Their settings last until you quit.
+- **Export** (the last chip in the Canvas HUD) is the one place for what
+  the saved image includes beyond the capture and its annotations: the
+  composition guides and the view mode while they are shown, and the Crit
+  notes legend. The margin and backdrop are saved as shown. **Save image**
+  (F9) is there too.
 
 ## Capture and margin
 

@@ -5,8 +5,8 @@ under a larger preview of it over the capture: picking another replaces
 it, picking the one that is on turns it off. Its own setting sits right under it and
 only while it is on (grid size under Grid, the turn under Golden spiral).
 Color, width and opacity are a section below. Show guides (G) hides the
-guide without forgetting which one it is. Include in export is on by
-default and applies only while a guide is shown."""
+guide without forgetting which one it is. Whether a shown guide goes into
+the saved image is the Canvas HUD's Export panel's switch."""
 
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -127,10 +127,6 @@ class GuidesPanel:
             h.addWidget(f)
             v.addWidget(row)
 
-        self.export_row = MenuRow(pop, None, "Include in export")
-        self.export_row.setToolTip("Save the guide with F9 while it is shown (on screen only otherwise)")
-        self.export_row.clicked.connect(lambda: o.set_guides(include_in_export=not o.guides.include_in_export))
-        v.addWidget(self.export_row)
         pop.setFixedWidth(PANEL_WIDTH)
 
     def sync(self):
@@ -150,8 +146,6 @@ class GuidesPanel:
         self.spacing.parentWidget().setVisible(g.style == "dotted")
         self.opacity.setValue(round(g.opacity * 100), emit=False)
         self.color_row.setIcon(swatch_icon(g.color, 16))
-        self.export_row.set_indicator("check", g.include_in_export)
-        self.export_row.setEnabled(g.shown())
         self.popup.adjustSize()
 
     def show_at(self, anchor):

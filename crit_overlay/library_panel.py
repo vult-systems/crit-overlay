@@ -267,12 +267,7 @@ class LibraryPanel:
             side.addWidget(b)
             self.side_btns[key] = b
         v.addLayout(side)
-        self.legend_side = side
-        self.legend_row = MenuRow(pop, None, "Include in export")
-        self.legend_row.setToolTip("Save the legend with the image (F9): in its margin, or below the image when "
-                                   "there is no margin for it. Independent of showing it")
-        self.legend_row.clicked.connect(lambda: (o.set_kit_legend(export=not o.kit_legend), self.sync()))
-        v.addWidget(self.legend_row)
+        self.legend_side = side   # (in the saved image: the Canvas HUD's Export panel)
         self.status = QLabel("", pop)
         self.status.setObjectName("MenuHeading")
         self.status.setWordWrap(True)   # a reason for not saving shows in full
@@ -487,7 +482,7 @@ class LibraryPanel:
         for w in (self.name_field, self.save_btn):
             _show(w, drawer in ("presets", None))
         _show(self.plates_row, drawer in ("instruments", None))
-        for w in (self.legend_cap, self.legend_shown_row, self.legend_row, *self.side_btns.values()):
+        for w in (self.legend_cap, self.legend_shown_row, *self.side_btns.values()):
             _show(w, drawer == "notes")
         target = self._save_target()
         can_save = target is not None and lib.user.writable
@@ -502,7 +497,6 @@ class LibraryPanel:
         if not lib.user.writable and not self.status.text():
             self.status.setText(f"SAVING IS OFF: {lib.not_writable}".upper())
         self.plates_row.set_indicator("check", o.kit_plates)
-        self.legend_row.set_indicator("check", o.kit_legend)
         self.legend_shown_row.set_indicator("check", o.kit_legend_shown)
         for key, b in self.side_btns.items():
             b.setChecked(key == o.kit_legend_side)

@@ -284,6 +284,7 @@ PANEL_IDS = {
     "backdrop": "002.2",
     "guides": "002.3",
     "analysis": "002.4",
+    "export": "002.5",
 }
 
 

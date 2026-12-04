@@ -185,10 +185,18 @@ class CanvasStrip(ChromeFrame):
                                  on_style="inset")
         self.analysis_btn.clicked.connect(self._show_analysis)
         self.analysis_panel = AnalysisPanel(overlay)
+
+        # -- export: what goes into the saved image, in one place ---------------------
+        self.sep3 = divider()
+        self.export_row, g = group()
+        self.export_btn = chip(self.export_row, g, "EXPORT", "save",
+                               "What the saved image (F9) includes: guides, view mode, the notes legend")
+        self.export_btn.clicked.connect(self._show_export_menu)
         h.addStretch(1)
 
         self._build_dims_panel()
         self._build_backdrop_menu()
+        self._build_export_menu()
         self.sync()
 
     # -- constrained displays -----------------------------------------------------
@@ -206,8 +214,15 @@ class CanvasStrip(ChromeFrame):
         self._compact = compact
         for b in self._chips:
             b.set_compact(compact)
+            b.updateGeometry()
         self.meta.setVisible(not compact)
+        # Each group keeps its own layout: re-measure them, or the HUD keeps
+        # its full width with the captions gone.
+        for row in (self.margin_row, self.backdrop_row, self.view_row, self.export_row):
+            row.layout().invalidate()
+            row.updateGeometry()
         self.layout().invalidate()
+        self.layout().activate()
         self.adjustSize()
 
     # -- the margin caret's panel: exact widths, link and Reset ---------------------
@@ -405,6 +420,62 @@ class CanvasStrip(ChromeFrame):
         v.addWidget(pick)
         self.backdrop_btns["color"] = self.backdrop_margin_row   # disabled with the others in pass-through
         pop.setFixedWidth(170)
+
+    def _build_export_menu(self):
+        """Everything that can go into the saved image beyond the capture and
+        its annotations, each switch once: composition guides and the view
+        mode (the analysis view and mirroring) while they are shown, and the
+        Crit notes legend. The margin and backdrop are saved as shown."""
+        o = self._overlay
+        pop = self.export_menu = popup_frame()
+        theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
+        v = QVBoxLayout(pop)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(1)
+        v.addWidget(PanelHeader(pop, "Export", "export", level="minimal"))
+        v.addSpacing(2)
+        cap = QLabel("IN THE SAVED IMAGE", pop)
+        cap.setObjectName("MenuHeading")
+        v.addWidget(cap)
+        self.export_rows = {}
+        for key, label, tip, toggle in (
+                ("guides", "Composition guides", "The guide, while it is shown (on screen only otherwise)",
+                 lambda: o.set_guides(include_in_export=not o.guides.include_in_export)),
+                ("analysis", "View mode and mirroring", "The analysis view and mirroring instead of the original",
+                 lambda: o.set_analysis(include_in_export=not o.analysis.include_in_export)),
+                ("legend", "Crit notes legend", "The notes legend: in its margin, or below the image when there is "
+                 "no margin for it. Independent of showing it",
+                 lambda: o.set_kit_legend(export=not o.kit_legend))):
+            row = MenuRow(pop, None, label)
+            row.setToolTip(tip)
+            row.clicked.connect(lambda checked=False, t=toggle: (t(), self.sync_export()))
+            v.addWidget(row)
+            self.export_rows[key] = row
+        note = MenuRow(pop, None, "Margin and backdrop: as shown")
+        note.setEnabled(False)
+        v.addWidget(note)
+        v.addSpacing(4)
+        save = MenuRow(pop, icons.build_icon("save"), "Save image", "F9")
+        save.setToolTip("Save the capture with its annotations, as set here")
+        save.clicked.connect(lambda: (pop.close(), o.capture_annotated()))
+        v.addWidget(save)
+        self.export_save_row = save
+        pop.setFixedWidth(250)
+
+    def sync_export(self):
+        o = self._overlay
+        state = {"guides": o.guides.include_in_export, "analysis": o.analysis.include_in_export,
+                 "legend": o.kit_legend}
+        for key, row in self.export_rows.items():
+            row.set_indicator("check", bool(state[key]))
+        # A guide or the view mode goes in only while it is shown.
+        self.export_rows["guides"].setEnabled(o.guides.shown())
+        self.export_rows["analysis"].setEnabled(o.analysis.is_active())
+        self.export_save_row.setEnabled(o.capture is not None)
+
+    def _show_export_menu(self):
+        self.sync_export()
+        place_popup(self.export_menu, self.export_btn)
 
     def _show_guides(self):
         self.guides_btn.setChecked(self._overlay.guides.shown())

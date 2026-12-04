@@ -4,6 +4,10 @@
 
 **Changed**
 
+- Export settings in one place: the Canvas HUD's **Export** panel holds
+  what the saved image includes (composition guides, view mode and
+  mirroring, the Crit notes legend) and Save image. The guides, view mode
+  and library panels no longer repeat their own "Include in export".
 - The Crit Library panel has three drawers and one search: Instruments
   (one row per instrument, by family; its variant in the properties row),
   Crit notes (shorthand, then notes by discipline) and Presets (built-in
@@ -107,6 +111,9 @@
 
 **Fixed**
 
+- The Canvas HUD's compact layout on small or high-scale monitors kept
+  its full width with the captions gone; it now narrows (the groups are
+  re-measured).
 - Long critiques stay responsive. On a canvas of 300 annotations, a brush
   stroke costs about 1.2 ms per pen event (was 3.1), moving a selection
   2.1 ms (was 5.5), and undo or the end of a drag about 35 ms (was 115 to
