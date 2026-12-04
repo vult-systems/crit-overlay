@@ -224,8 +224,12 @@ class Bench(OverlayTests):
         st = o.selection
         h = ck.KINDS["rhythm"].handles(st)["d1"]
         self.gesture("drag_handle", [(h.x() + i, h.y()) for i in range(120)])
-        self.gesture("drag_move", [(700 + i, 1100) for i in range(120)])
+        # Moving is Select's (in a tool, a drag over an instrument draws a
+        # new one): select it, then drag its body.
+        moved = o.selection
         o._set_mode("select")
+        o._set_selection(moved)
+        self.gesture("drag_move", [(700 + i, 1100) for i in range(120)])
         self.idle_repaint("full_repaint")
 
     def test_populated(self):
