@@ -488,18 +488,6 @@ def px_field(caption, lo, hi, tooltip, parent=None, width=88, **kw):
                       parse, lambda v, s: int(round(v)) + s * 2, tooltip, parent, width=width, **kw)
 
 
-def angle_field(tooltip, parent=None):
-    """Rotation in whole degrees, -180 to 180."""
-    def parse(text):
-        try:
-            return int(round(float(text.replace("\u00b0", "").strip())))
-        except ValueError:
-            return None
-    return ScrubField("Rotation", -180, 180, lambda v: int(round(v)), lambda p: int(p),
-                      lambda v: f"{int(round(v))}\u00b0", parse, lambda v, s: int(round(v)) + s * 15,
-                      tooltip, parent, width=72, title="Rotation", reset_label="Reset to 0\u00b0", icon="rotation")
-
-
 # -- collapsible section -------------------------------------------------------
 
 class Collapsible(QWidget):

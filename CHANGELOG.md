@@ -154,9 +154,11 @@
 - `python -m ui_lab.docs_graphics` re-renders both graphics from their
   source page (`docs/images/src/`) and the real toolbar, measuring where
   each control sits so the callouts follow toolbar changes.
-- UI Lab: an Interaction model study (#37), built from production widgets
-  and rendering: one tool rule, regions with treatments, the library as
-  instruments, Crit notes and presets, and one Export panel.
+- UI Lab: production components only. The painted studies (palettes,
+  margin, micrographics, applied A-D, Crit Library studies and organization,
+  the interaction model) are retired, kept on the
+  `archive/ui-lab-studies-2026-12` branch; the Panels page shows the
+  Treatments and Export panels. The lab-only palettes left `theme.py`.
 - UI Lab: the real Crit Library panel and every instrument are in the
   lab, its sandbox keeps its own library (it used the user's), and the
   Crit Library studies no longer crash.

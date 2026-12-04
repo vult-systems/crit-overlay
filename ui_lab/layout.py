@@ -11,7 +11,6 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLayout, QSizePoli
 from crit_overlay import theme
 from crit_overlay.ui_widgets import ChromeFrame, paint_caret
 
-from . import studies
 
 
 class FlowLayout(QLayout):
@@ -147,8 +146,7 @@ class LabCombo(QComboBox):
 
 
 # -- palette plates -----------------------------------------------------------------
-# Painted studies shown on the light and the dark variant of the palette in use
-# (studies.variants: the approved theme, a palette study, its role overrides).
+# Painted plates shown on the light and the dark variant of the theme.
 # A plate is drawn once per (study, palette, size, pixel ratio) and kept as a
 # pixmap: scrolling, partial repaints and the lab's refresh only blit it, and a
 # palette change re-renders exactly the plates whose palette changed (Palette is
@@ -196,7 +194,7 @@ class Plate(QWidget):
         self.setFixedSize(w, h)
 
     def palette_in_use(self):
-        return theme.P if self._slot is None else studies.variants()[self._slot]
+        return theme.P if self._slot is None else theme.PALETTES[("light", "dark")[self._slot]]
 
     def paintEvent(self, e):
         pm = plate_pixmap(self._key, self._paint, self.palette_in_use(), self.width(), self.height(),
