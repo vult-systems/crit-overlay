@@ -201,6 +201,30 @@ screen-mode decisions, path fallbacks with simulated unwritable/redirected
 folders, settings validation, crash-marker bookkeeping, and HiDPI layer
 sizing.
 
+## Performance benchmark
+
+```
+python -m tests.perf_bench              # compare with tests/perf_baseline.json
+python -m tests.perf_bench --save       # record a new baseline
+python -m tests.perf_bench --split      # native (Qt, libmypaint) vs Python share
+python -m tests.perf_bench --profile shape_negative   # cProfile one scenario
+```
+
+Times what one pen event costs while drawing (brush, lasso, freehand
+instruments), placing instruments and dragging, plus a full repaint, on a
+1920x1200 capture. Events arrive at pen rate with a repaint every second
+event; above about 4.2 ms per event a 240 Hz pen outruns the overlay. It
+exits 1 when a scenario is both 1.5x and 1 ms slower than the baseline.
+Run it before and after rendering or input work and before a release;
+record a new baseline with `--save` when a change is meant to alter the
+numbers, and say why in the commit.
+
+It is not part of the unit tests or CI: timings depend on the machine, and
+the baseline records which one. It runs on Qt's offscreen platform, so it
+leaves out the Windows compositor, real pen event timing and on-screen
+presentation. Use it to catch regressions and compare approaches, not as
+the latency a user feels.
+
 ## Running from source
 
 ```

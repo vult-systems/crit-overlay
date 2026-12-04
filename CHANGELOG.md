@@ -99,6 +99,9 @@
 - `python -m ui_lab.docs_graphics` re-renders both graphics from their
   source page (`docs/images/src/`) and the real toolbar, measuring where
   each control sits so the callouts follow toolbar changes.
+- `python -m tests.perf_bench` times drawing, placing and dragging per pen
+  event against a recorded baseline (`tests/perf_baseline.json`), to catch
+  performance regressions.
 
 ## v2.1.0 (pre-release)
 

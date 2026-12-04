@@ -1,0 +1,83 @@
+{
+  "app_version": "2.1.0",
+  "recorded": "2026-12-04",
+  "repeat": 3,
+  "machine": {
+    "cpu": "Intel64 Family 6 Model 141 Stepping 1, GenuineIntel",
+    "node_hash": 61772,
+    "python": "3.13.17",
+    "pyside6": "6.8.3",
+    "os": "Windows-11-10.0.26300-SP0"
+  },
+  "scenarios": {
+    "brush": {
+      "ms_event": 0.559,
+      "handler_med": 0.192,
+      "paint_med": 0.561,
+      "release": 6.485
+    },
+    "lasso_shape": {
+      "ms_event": 5.01,
+      "handler_med": 0.556,
+      "paint_med": 8.352,
+      "release": 17.82
+    },
+    "shape_silhouette": {
+      "ms_event": 3.658,
+      "handler_med": 0.652,
+      "paint_med": 6.407,
+      "release": 22.141
+    },
+    "shape_negative": {
+      "ms_event": 5.657,
+      "handler_med": 0.811,
+      "paint_med": 10.545,
+      "release": 60.294
+    },
+    "place_proportion": {
+      "ms_event": 1.091,
+      "handler_med": 0.226,
+      "paint_med": 1.592,
+      "release": 18.556
+    },
+    "place_taper": {
+      "ms_event": 2.087,
+      "handler_med": 0.543,
+      "paint_med": 2.78,
+      "release": 18.963
+    },
+    "place_plane": {
+      "ms_event": 2.346,
+      "handler_med": 0.175,
+      "paint_med": 4.05,
+      "release": 28.597
+    },
+    "place_light": {
+      "ms_event": 1.735,
+      "handler_med": 0.179,
+      "paint_med": 2.822,
+      "release": 17.941
+    },
+    "place_rhythm": {
+      "ms_event": 2.439,
+      "handler_med": 0.244,
+      "paint_med": 3.801,
+      "release": 28.948
+    },
+    "drag_handle": {
+      "ms_event": 4.267,
+      "handler_med": 0.275,
+      "paint_med": 7.017,
+      "release": 40.15
+    },
+    "drag_move": {
+      "ms_event": 3.96,
+      "handler_med": 0.218,
+      "paint_med": 6.972,
+      "release": 39.9
+    },
+    "full_repaint": {
+      "ms_event": 14.999
+    }
+  }
+}
