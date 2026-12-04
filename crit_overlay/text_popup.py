@@ -12,7 +12,7 @@ Every control calls the overlay's own text setters, the same ones as the
 properties row, so the panel, the row and the text being edited show one
 state."""
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QToolButton,
                                QVBoxLayout, QWidget)
@@ -24,7 +24,8 @@ from . import theme
 from .color_popup import swatch_icon
 from .critique_popup import PANEL_WIDTH, _labelled, _style, _track
 from .instrument import mono
-from .ui_widgets import Collapsible, MenuRow, PanelFrame, PanelHeader, ScrubField, percent_field, place_popup, px_field
+from .ui_widgets import (Collapsible, MenuRow, PanelFrame, PanelHeader, ScrubField, percent_field, place_popup, px_field,
+                         seg_button)
 
 ALIGN_NAMES = {"left": "Align left", "center": "Align center", "right": "Align right"}
 
@@ -216,16 +217,9 @@ class TypographyPopup(PanelFrame):
         align.setSpacing(3)
         self.align_btns = {}
         for a in C.TEXT_ALIGNS:
-            b = QToolButton(self)
-            b.setObjectName("Seg")
-            b.setIcon(icons.build_icon(f"align_{a}", "ink"))
-            b.setIconSize(QSize(16, 16))
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            b.setToolTip(ALIGN_NAMES[a])
+            b = seg_button(self, "", ALIGN_NAMES[a], lambda checked=False, al=a: self._do(o._set_text_align, al),
+                           checkable=True, icon=icons.build_icon(f"align_{a}", "ink"), fill=True)
             b.setAccessibleName(ALIGN_NAMES[a])
-            b.clicked.connect(lambda checked=False, al=a: self._do(o._set_text_align, al))
             align.addWidget(b)
             self.align_btns[a] = b
         v.addLayout(_labelled(self, "ALIGN", align))
@@ -281,15 +275,9 @@ class TypographyPopup(PanelFrame):
             row = QHBoxLayout()
             row.setSpacing(3)
             for w in weights[start:start + 4]:
-                b = QToolButton(self.style_host)
-                b.setObjectName("Seg")
-                b.setText(text_fonts.WEIGHT_SHORT.get(w, str(w)))
-                b.setToolTip(text_fonts.WEIGHT_NAMES.get(w, str(w)))
-                b.setCheckable(True)
-                b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-                b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                b.setMinimumWidth(0)
-                b.clicked.connect(lambda checked=False, wt=w: self._do(o._set_text_weight, wt))
+                b = seg_button(self.style_host, text_fonts.WEIGHT_SHORT.get(w, str(w)),
+                               text_fonts.WEIGHT_NAMES.get(w, str(w)),
+                               lambda checked=False, wt=w: self._do(o._set_text_weight, wt), checkable=True, fill=True)
                 row.addWidget(b)
                 self.style_btns[w] = b
             self.style_layout.addLayout(row)

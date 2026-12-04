@@ -171,6 +171,10 @@ class MigrationTests(unittest.TestCase):
             "line_styles": {"shape": "dotted", "callout": "dotted", "spotlight": "dotted"},
             "outlines": {"shape": 1.5, "callout": 1.5, "spotlight": 1.5, "marker": 1.5},
             "marker_look": "dotted",
+            "backdrop_color": C.DEFAULT_BACKDROP_COLOR,
+            # Crit Library (#37): new keys, so defaults.
+            "library": {"kit_presets": {}, "kit_plates": False, "kit_legend_shown": False,
+                        "kit_legend_side": "right", "kit_legend": False},
         })
         q = QSettings(str(self.path), QSettings.Format.IniFormat)
         self.assertEqual(int(q.value("meta/settings_version")), SETTINGS_VERSION)

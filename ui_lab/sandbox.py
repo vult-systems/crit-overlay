@@ -11,12 +11,18 @@ from unittest import mock
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSettings, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPixmap, QRadialGradient
+from crit_overlay import crit_kinds
+from crit_overlay import library as library_mod
+from crit_overlay import library_builtin
 from crit_overlay import overlay as overlay_module
 from crit_overlay import ui_widgets
 from crit_overlay.capture import Capture
 from crit_overlay.config import AppConfig
 
-MODES = ("select", "brush", "eraser", "rect", "ellipse", "line", "arrow", "text", "marker", "spotlight", "callout")
+MODES = ("select", "brush", "eraser", "rect", "ellipse", "lasso", "line", "arrow", "text", "marker", "spotlight",
+         "callout")
+# The Crit Library instruments, in the library's order.
+KIT_MODES = tuple(crit_kinds.ORDER)
 
 # Simulated monitor widths (logical px) for constrained layouts. None is
 # the real monitor the lab runs on.
@@ -48,6 +54,9 @@ class Sandbox:
         for name in ("_place_chrome", "_place_canvas_strip", "_position_toast", "_position_pass_through_badge"):
             setattr(o, name, lambda *a, **k: None)
         o._settings_save_timer.stop()
+        # The lab's own Crit Library, so presets and disciplines saved here
+        # stay out of the user's library.
+        o._library = library_mod.Library(library_builtin.ENTRIES, Path(self._tmp.name) / "Library")
         self.width = None
         self._monitor_rect = o._anchor_local_rect
 

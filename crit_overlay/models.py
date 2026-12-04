@@ -77,7 +77,7 @@ class TextStyle:
         self.align = align
 
 
-SHAPES = ("rect", "ellipse", "line", "arrow")
+SHAPES = ("rect", "ellipse", "lasso", "line", "arrow")
 # Critique annotations: numbered markers, spotlights (the image dims around
 # them) and magnified detail callouts.
 CRITIQUE = ("callout", "spotlight", "marker")   # toolbar order and K's cycle; the first is the default

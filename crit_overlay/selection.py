@@ -14,6 +14,7 @@ from PySide6.QtGui import QPainterPath, QPainterPathStroker, QPolygonF, QTransfo
 
 from . import brush
 from . import brushes
+from . import crit_kinds
 
 
 def selectable(stroke):
@@ -72,7 +73,7 @@ def rotatable(stroke):
     return stroke is not None and stroke.shape in brush.ROTATABLE
 
 
-FILLED = ("marker", "spotlight", "callout")  # hit anywhere inside, not only on the outline
+FILLED = ("marker", "callout")  # hit anywhere inside, not only on the outline (and regions shown inside)
 
 
 def hit(stroke, pos, tolerance):
@@ -87,9 +88,15 @@ def hit(stroke, pos, tolerance):
         stroker.setWidth(2 * (freehand_radius(stroke) + tolerance))
         return stroker.createStroke(path).contains(QPointF(pos))
     pos = to_local(stroke, pos)
+    kind = crit_kinds.get(stroke.shape)
+    if kind is not None:
+        if kind.filled:
+            return _filled_hit(kind.path(stroke), pos, tolerance)
+        return crit_kinds.hit_path(kind, stroke, tolerance).contains(pos)
     if stroke.shape == "callout":
         return callout_part_at(stroke, pos, tolerance) is not None
-    if stroke.shape in FILLED or brush.fill_color(stroke) is not None:   # a filled shape: anywhere inside
+    if (stroke.shape in FILLED or brush.fill_color(stroke) is not None or brush.hatch_of(stroke) is not None
+            or brush.dims(stroke)):   # shown inside (a fill, hatch, a spotlight): anywhere inside
         return _filled_hit(brush.shape_path(stroke), pos, tolerance)
     if stroke.shape == "text":
         return brush.text_rect(stroke).adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos)
@@ -169,6 +176,9 @@ def handles(stroke, rotate_distance=None):
     direction."""
     if stroke.shape is None:
         return {}   # a drawing moves; it doesn't resize or rotate
+    kind = crit_kinds.get(stroke.shape)
+    if kind is not None:
+        return kind.handles(stroke)
     if stroke.shape in ("line", "arrow"):
         return {"p0": stroke.points[0][0], "p1": stroke.points[-1][0]}
     if stroke.shape == "callout":
@@ -360,6 +370,12 @@ def resized(orig, handle, pos, constrain=False, centered=False):
     edge, or the center) stays where it was on the canvas."""
     if orig.shape == "callout":
         return _resized_callout(orig, handle, pos, constrain)
+    kind = crit_kinds.get(orig.shape)
+    if kind is not None:
+        # Each handle moves its own control point; the kind keeps the rest.
+        dup = orig.copy()
+        kind.move_handle(dup, handle, QPointF(pos), constrain)
+        return dup
     if orig.shape == "marker":
         constrain = True  # markers stay round (or square)
     before = brush.local_transform(orig)
@@ -438,7 +454,8 @@ def _resized_local(orig, handle, pos, constrain, centered):
         a = (orig.points[0][0], orig.points[-1][0])
         b = (dup.points[0][0], dup.points[-1][0])
         return dup, _similarity(a[0], a[1], b[0], b[1])
-    r = QRectF(orig.points[0][0], orig.points[-1][0]).normalized()
+    lasso = brush.is_lasso(orig)
+    r = brush.points_rect(orig) if lasso else QRectF(orig.points[0][0], orig.points[-1][0]).normalized()
     left, top, right, bottom = r.left(), r.top(), r.right(), r.bottom()
     c = r.center()
     if "l" in handle:
@@ -478,7 +495,11 @@ def _resized_local(orig, handle, pos, constrain, centered):
         else:
             nw = w * abs(bottom - top) / h
             left, right = c.x() - nw / 2, c.x() + nw / 2
-    dup.points = [(QPointF(left, top), dup.points[0][1]), (QPointF(right, bottom), dup.points[-1][1])]
     sx = (right - left) / w if w > 1e-6 else 1.0
     sy = (bottom - top) / h if h > 1e-6 else 1.0
-    return dup, QTransform(sx, 0, 0, sy, left - r.left() * sx, top - r.top() * sy)
+    m = QTransform(sx, 0, 0, sy, left - r.left() * sx, top - r.top() * sy)
+    if lasso:   # every point scales with the box
+        dup.points = [(m.map(p), pr) for p, pr in dup.points]
+        return dup, m
+    dup.points = [(QPointF(left, top), dup.points[0][1]), (QPointF(right, bottom), dup.points[-1][1])]
+    return dup, m

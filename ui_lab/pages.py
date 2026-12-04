@@ -4,14 +4,15 @@ it is shown (shown). To add one, subclass Page and append it to PAGES."""
 
 from dataclasses import fields
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QSlider,
-                               QToolButton, QToolTip, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QToolButton, QVBoxLayout,
+                               QWidget)
 
 from crit_overlay import constants as C
+from crit_overlay import crit_kinds
 from crit_overlay import guides as guides_mod
-from crit_overlay import icons, palettes, text_fonts, theme
+from crit_overlay import icons, theme
 from crit_overlay.analysis_panel import AnalysisPanel
 from crit_overlay.brush_popup import BrushPopup, EraserPopup
 from crit_overlay.canvas_strip import CanvasStrip
@@ -20,14 +21,14 @@ from crit_overlay.critique_popup import CritiquePopup
 from crit_overlay.fill_popup import FillPopup
 from crit_overlay.text_popup import TypographyPopup
 from crit_overlay.guides_panel import GuidesPanel
+from crit_overlay.library_panel import LibraryPanel
 from crit_overlay.shape_popup import ShapePopup
 from crit_overlay.ui_widgets import (ChipButton, Collapsible, HatchRule, HexValidator, IntField,
-                                     MenuRow, PanelHeader, ToolbarGrip, angle_field, percent_field, px_field,
+                                     MenuRow, PanelHeader, ToolbarGrip, percent_field, px_field, seg_row,
                                      size_field)
 
-from .layout import FlowLayout, LabCombo, Plate, card, row, specimen
-from . import applied, margin_studies, micrographics, studies
-from .sandbox import MODES, embed, fresh, sample_image
+from .layout import FlowLayout, Plate, card, row, specimen
+from .sandbox import KIT_MODES, MODES, embed, fresh, sample_image
 
 
 class Page(QWidget):
@@ -321,9 +322,13 @@ class ControlsPage(Page):
                         spacing=24))
         self.body.addWidget(frame)
 
-        frame, v = card(self, "Segmented")
-        v.addWidget(seg_group(frame, (("soft", "Soft"), ("normal", "Normal"), ("firm", "Firm")), lambda v: None,
-                              "normal"))
+        frame, v = card(self, "Segmented (seg_row, seg_button)")
+        segs, buttons = seg_row(frame, (("soft", "Soft"), ("normal", "Normal"), ("firm", "Firm")), lambda k: None)
+        buttons["normal"].setChecked(True)
+        host = QWidget(frame)
+        host.setLayout(segs)
+        host.setFixedWidth(300)
+        v.addWidget(host)
         self.body.addWidget(frame)
 
         frame, v = card(self, "Chips (ChipButton)")
@@ -376,25 +381,15 @@ class ControlsPage(Page):
         flat.setValue(120, emit=False)
         disabled = percent_field("Strength", 10, 100, "Disabled", frame, track=True, width=176)
         disabled.setEnabled(False)
-        slider = QSlider(Qt.Orientation.Horizontal, frame)
-        slider.setFixedWidth(160)
-        slider.setValue(40)
         v.addWidget(row(specimen(frame, "track", track), specimen(frame, "track, disabled", disabled),
-                        specimen(frame, "boxed (size)", boxed), specimen(frame, "flat", flat),
-                        specimen(frame, "angle", angle_field("Rotation", frame)),
-                        specimen(frame, "QSlider", slider), spacing=20))
+                        specimen(frame, "boxed (size)", boxed), specimen(frame, "flat", flat), spacing=20))
         self.body.addWidget(frame)
 
-        frame, v = card(self, "Dropdowns, text fields and disclosure")
-        text_fonts.load()
-        # The Text tool's row: the font chip (it opens the typography panel)
-        # and rotation as a dot track.
-        from crit_overlay.text_popup import font_chip_label, rotation_track
-        font = ChipButton(frame, font_chip_label(text_fonts.DEFAULT_FAMILY, 400))
-        font.setFixedWidth(200)
+        frame, v = card(self, "Text fields and disclosure")
+        # Rotation as a dot track (the font chip is the overlay's own: Main
+        # toolbar, Text tool).
+        from crit_overlay.text_popup import rotation_track
         weight = rotation_track(frame, 180)
-        combo = QComboBox(frame)
-        combo.addItems(["Plain QComboBox", "Second"])
         hex_field = QLineEdit("#E83232", frame)
         hex_field.setValidator(HexValidator(hex_field))
         hex_field.setFixedWidth(92)
@@ -403,8 +398,7 @@ class ControlsPage(Page):
         body = QLabel("Collapsed content", frame)
         coll = Collapsible("Advanced", body, expanded=True)
         coll.setFixedWidth(200)
-        v.addWidget(row(specimen(frame, "font chip", font), specimen(frame, "rotation track", weight),
-                        specimen(frame, "QComboBox", combo), specimen(frame, "HEX", hex_field),
+        v.addWidget(row(specimen(frame, "rotation track", weight), specimen(frame, "HEX", hex_field),
                         specimen(frame, "IntField", intf), specimen(frame, "Collapsible", coll), spacing=20))
         self.body.addWidget(frame)
 
@@ -439,6 +433,8 @@ class ToolbarPage(Page):
         frame, v = card(self, "State")
         v.addWidget(row(QLabel("Tool"), seg_group(frame, [(m, m.capitalize()) for m in MODES],
                                                     self.sandbox.set_mode, state=lambda: o.mode), spacing=12))
+        v.addWidget(row(QLabel("Instrument"), seg_group(frame, [(m, crit_kinds.KINDS[m].name) for m in KIT_MODES],
+                                                          self.sandbox.set_mode, state=lambda: o.mode), spacing=12))
         v.addWidget(row(QLabel("Capture"), seg_group(frame, ((False, "None"), (True, "Sample capture")),
                                                        self.sandbox.set_capture,
                                                        state=lambda: o.capture is not None), spacing=12))
@@ -469,7 +465,8 @@ class HudPage(Page):
         control("Capture", ((False, "None"), (True, "Sample capture")), self.sandbox.set_capture,
                 lambda: o.capture is not None)
         control("Margin", ((False, "Off"), (True, "On")), o.set_margin_enabled, lambda: o.margin_enabled)
-        control("Backdrop", ((None, "Off"), ("white", "White"), ("black", "Black")), o._set_backdrop,
+        control("Backdrop", ((None, "Off"), ("white", "White"), ("black", "Black"), ("color", "Color")),
+                o._set_backdrop,
                 lambda: o.backdrop)
         # Guides and view mode have more states than these switches; any
         # other combination shows as neither (set in the real panels).
@@ -517,7 +514,7 @@ class PanelsPage(Page):
         add("Eraser  001.2", eraser, lambda p: [b.setChecked(s == o.eraser_style) for s, b in p.buttons.items()])
         add("Shapes  001.3", ShapePopup(o), lambda p: [b.setChecked(s == o.mode) for s, b in p.buttons.items()])
         add("Critique  001.4", CritiquePopup(o), lambda p: p.sync())
-        add("Fill  001.3.1", FillPopup(o), lambda p: p.sync())
+        add("Treatments  001.3.1", FillPopup(o), lambda p: p.sync())
         add("Typography  001.7", TypographyPopup(o), lambda p: p.sync())
         for target, caption in (("brush", "Color  001.5"), ("margin", "Margin color"), ("guides", "Guide color")):
             add(caption, ColorPopup(o, target), lambda p: p.sync(), live=False)
@@ -527,6 +524,9 @@ class PanelsPage(Page):
         add("View mode  002.4", analysis.popup, lambda p, a=analysis: a.sync())
         add("Margin  002.1", self._strip.dims_popup, lambda p: self._strip.sync_dims())
         add("Backdrop  002.2", self._strip.backdrop_menu, lambda p: self._strip.sync())
+        add("Export  002.5", self._strip.export_menu, lambda p: self._strip.sync_export())
+        library = LibraryPanel(o)
+        add("Crit Library  003", library.popup, lambda p, lp=library: lp.refresh())
         add("Preferences  001.6", fresh(o, o._build_prefs))
         add("More menu", fresh(o, o._build_more_menu))
 
@@ -575,366 +575,5 @@ class LayoutPage(Page):
 
 # -- palette studies --------------------------------------------------------------------
 
-class StudyCard(QWidget):
-    """A study at a glance, painted in its own palette: surface, hatch, ink
-    levels, an inset, the accent with its text. Click to apply it."""
 
-    def __init__(self, parent, key, on_pick):
-        super().__init__(parent)
-        self.key = key
-        self.title, self.note, self.palette = studies.BY_KEY[key]
-        self._on_pick = on_pick
-        self.selected = False
-        self.setFixedSize(212, 104)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(f"{self.title} ({self.note}): click to preview on the real components")
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
-            self._on_pick(self.key)
-
-    def paintEvent(self, e):
-        P = self.palette
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        r = QRectF(self.rect()).adjusted(3.5, 3.5, -3.5, -3.5)
-        if self.selected:
-            p.setPen(QPen(QColor(theme.P.focus), 2))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
-        p.setPen(QPen(QColor(P.border), 1))
-        p.setBrush(QColor(P.surface))
-        p.drawRoundedRect(r, 8, 8)
-        f = QFont(theme.FONT_FAMILY)
-        f.setPixelSize(12)
-        f.setWeight(QFont.Weight.DemiBold)
-        p.setFont(f)
-        p.setPen(QColor(P.ink))
-        p.drawText(QRectF(r.left() + 10, r.top() + 6, r.width() - 20, 18), Qt.AlignmentFlag.AlignVCenter,
-                   self.title)
-        f.setPixelSize(10)
-        f.setWeight(QFont.Weight.Normal)
-        p.setFont(f)
-        p.setPen(QColor(P.ink_muted))
-        p.drawText(QRectF(r.left() + 10, r.top() + 23, r.width() - 20, 14), Qt.AlignmentFlag.AlignVCenter,
-                   self.note)
-        theme.paint_hatch(p, QRectF(r.left() + 10, r.top() + 42, r.width() - 20, 5), P.hatch)
-        y = r.top() + 56
-        p.setPen(QPen(QColor(P.border), 1))
-        p.setBrush(QColor(P.surface_inset))
-        p.drawRoundedRect(QRectF(r.left() + 10, y, 64, 26), 5, 5)
-        p.setPen(QColor(P.ink_subtle))
-        p.drawText(QRectF(r.left() + 10, y, 64, 26), Qt.AlignmentFlag.AlignCenter, "inset")
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(P.active))
-        p.drawRoundedRect(QRectF(r.left() + 80, y, 64, 26), 5, 5)
-        f.setWeight(QFont.Weight.DemiBold)
-        p.setFont(f)
-        p.setPen(QColor(P.active_ink))
-        p.drawText(QRectF(r.left() + 80, y, 64, 26), Qt.AlignmentFlag.AlignCenter, "Active")
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(P.track))
-        p.drawRoundedRect(QRectF(r.left() + 152, y + 11.5, r.right() - 10 - r.left() - 152, 3), 1.5, 1.5)
-        p.setBrush(QColor(P.ink))
-        p.drawEllipse(QPointF(r.left() + 168, y + 13), 5, 5)
-        p.end()
-
-
-class RampRow(QWidget):
-    """One palette family: its name and role, then the ten tones with their
-    identifiers and HEX; the signature tone is ringed. Hover for the full
-    label, click to copy the HEX."""
-
-    CHIP, GAP, LEAD = 58, 4, 116
-
-    def __init__(self, parent, family):
-        super().__init__(parent)
-        self.family = family
-        self.setFixedSize(self.LEAD + 10 * self.CHIP + 9 * self.GAP + 4, 50)
-        self.setMouseTracking(True)
-
-    def _chip(self, x):
-        i = int((x - self.LEAD) // (self.CHIP + self.GAP))
-        return i if 0 <= i < 10 and x >= self.LEAD else None
-
-    def event(self, e):
-        if e.type() == QEvent.Type.ToolTip:
-            i = self._chip(e.pos().x())
-            if i is None:
-                QToolTip.hideText()
-            else:
-                t = palettes.TONES[i]
-                sig = "  (signature)" if t == self.family.signature else ""
-                QToolTip.showText(e.globalPos(), f"{self.family.label(t)}{sig}  ·  click to copy", self)
-            return True
-        return super().event(e)
-
-    def mousePressEvent(self, e):
-        i = self._chip(e.position().x())
-        if i is not None:
-            QApplication.clipboard().setText(self.family.colors[i])
-
-    def paintEvent(self, e):
-        P, fam = theme.P, self.family
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        f = QFont(theme.FONT_FAMILY)
-        f.setPixelSize(12)
-        f.setWeight(QFont.Weight.DemiBold)
-        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.6)
-        p.setFont(f)
-        p.setPen(QColor(P.ink))
-        p.drawText(QRectF(0, 6, self.LEAD, 18), Qt.AlignmentFlag.AlignVCenter, fam.name)
-        f.setPixelSize(10)
-        f.setWeight(QFont.Weight.Normal)
-        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.2)
-        p.setFont(f)
-        p.setPen(QColor(P.ink_muted))
-        p.drawText(QRectF(0, 24, self.LEAD, 16), Qt.AlignmentFlag.AlignVCenter,
-                   f"{fam.role}   ·   {fam.signature}")
-        for i, (t, c) in enumerate(zip(palettes.TONES, fam.colors)):
-            r = QRectF(self.LEAD + i * (self.CHIP + self.GAP) + 1, 2, self.CHIP, 44)
-            if t == fam.signature:
-                p.setPen(QPen(QColor(P.ink), 2))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 7, 7)
-            p.setPen(QPen(QColor(P.border), 1) if t != fam.signature else Qt.PenStyle.NoPen)
-            p.setBrush(QColor(c))
-            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 5, 5)
-            p.setPen(QColor(studies.on(c, "#1F1E1C", "#F8F7F4")))
-            f.setWeight(QFont.Weight.DemiBold)
-            p.setFont(f)
-            p.drawText(r.adjusted(6, 4, -4, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, str(t))
-            f.setWeight(QFont.Weight.Normal)
-            p.setFont(f)
-            p.drawText(r.adjusted(6, 0, -4, -4), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, c[1:])
-        p.end()
-
-
-class PaletteStudiesPage(Page):
-    title, group = "Palette studies", "Foundations"
-    blurb = ("The ten curated palettes, and interface colorways built from them, applied live to the real "
-             "components below (and on every other page). Lab only: nothing is saved, and Reset returns to the "
-             "approved theme. Annotation colors never follow the theme.")
-
-    def build(self):
-        frame, v = card(self, "Interface studies")
-        host = QWidget(frame)
-        flow = FlowLayout(host, 10)
-        self.cards = {}
-        for key, *_rest in studies.STUDIES:
-            c = StudyCard(host, key, self.apply)
-            flow.addWidget(c)
-            self.cards[key] = c
-        v.addWidget(host)
-
-        # Role overrides: one palette tone per role, on top of the study.
-        roles = QHBoxLayout()
-        roles.setSpacing(8)
-        self.role_pickers = {}
-        for role in studies.ROLES:
-            fam = LabCombo(frame)
-            fam.addItem("Study", None)
-            for f in palettes.FAMILIES:
-                fam.addItem(f.name.capitalize(), f.name)
-            tone = LabCombo(frame)
-            for t in palettes.TONES:
-                tone.addItem(str(t), t)
-            tone.setCurrentIndex(5)
-            fam.currentIndexChanged.connect(self._overrides_changed)
-            tone.currentIndexChanged.connect(self._overrides_changed)
-            cap = QLabel(role.upper(), frame)
-            cap.setObjectName("SliderCaption")
-            roles.addWidget(cap)
-            roles.addWidget(fam)
-            roles.addWidget(tone)
-            roles.addSpacing(10)
-            self.role_pickers[role] = (fam, tone)
-        roles.addStretch(1)
-        v.addLayout(roles)
-        actions = QHBoxLayout()
-        actions.setSpacing(8)
-        for text, slot, tip in (("Reset to approved", self.reset, "Back to the approved theme (the lab's appearance)"),
-                                ("Copy tokens", self.copy_tokens, "Copy the previewed semantic tokens as a Palette")):
-            b = QToolButton(frame)
-            b.setObjectName("Seg")   # the app's bordered button, inside the card's chrome
-            b.setText(text)
-            b.setToolTip(tip)
-            b.clicked.connect(slot)
-            actions.addWidget(b)
-        self.status = QLabel("Approved theme", frame)
-        self.status.setObjectName("LabCaption")
-        actions.addWidget(self.status)
-        actions.addStretch(1)
-        v.addLayout(actions)
-        self.body.addWidget(frame)
-
-        # The real components, in whatever is applied.
-        self.top = QVBoxLayout()
-        self.body.addLayout(self.top)
-        self.bottom = QVBoxLayout()
-        self.body.addLayout(self.bottom)
-        host, f = self.flow(18)
-        self.color = ColorPopup(self.o, "brush")
-        self.color.sync()
-        f.addWidget(specimen(host, "Color  001.5", embed(self.color, host)))
-        self.brushes = BrushPopup(self.o)
-        f.addWidget(specimen(host, "Brushes  001.1", embed(self.brushes, host)))
-        frame, v = card(host, "Controls")
-        v.addWidget(PanelHeader(frame, "Preferences", "prefs", icons.build_icon("settings", size=16),
-                                descriptor="Input, display and capture", level="full"))
-        v.addWidget(row(tool_button("select"), tool_button("brush", True), tool_button("rect"),
-                        tool_button("undo", enabled=False), spacing=4))
-        v.addWidget(seg_group(frame, (("soft", "Soft"), ("normal", "Normal"), ("firm", "Firm")), lambda _v: None,
-                              "normal"))
-        op = percent_field("Opacity", 0, 100, "Opacity", frame, track=True, width=220)
-        op.setValue(80, emit=False)
-        v.addWidget(op)
-        v.addWidget(row(size_field("Size", frame), angle_field("Rotation", frame), spacing=8))
-        tip = QLabel("Readout  ·  45°", frame)
-        theme.style(tip, theme.toast_style)
-        v.addWidget(row(tip, spacing=8))
-        f.addWidget(frame)
-
-        frame, v = card(self, "Palettes")
-        for fam in palettes.FAMILIES:
-            v.addWidget(RampRow(frame, fam))
-        credit = QLabel("Palette reference: x.com/volkanakielle/status/2127090722142892328", frame)
-        credit.setObjectName("LabCaption")
-        v.addWidget(credit)
-        self.body.addWidget(frame)
-        if studies.current:
-            self.apply(studies.current)
-
-    def shown(self):
-        self.sandbox.claim(self.o.panel, self.top, 0, Qt.AlignmentFlag.AlignLeft)
-        self.o._sync_canvas_strip()
-        self.sandbox.claim(self.o.canvas_strip, self.bottom, 0, Qt.AlignmentFlag.AlignLeft)
-        self.brushes.sync()
-
-    def refresh(self):
-        super().refresh()
-        for k, c in self.cards.items():
-            if c.selected != (k == studies.current):
-                c.selected = not c.selected
-                c.update()
-
-    def _base(self):
-        key = studies.current
-        return studies.BY_KEY[key][2] if key else theme.PALETTES[theme.resolve(self.o.appearance)]
-
-    def _clear_overrides(self):
-        for fam, _tone in self.role_pickers.values():
-            fam.blockSignals(True)
-            fam.setCurrentIndex(0)
-            fam.blockSignals(False)
-
-    def _show(self, palette):
-        if palette != theme.P:   # the same palette again: nothing to restyle
-            theme.set_palette(palette)
-            theme.refresh_widgets()
-        for k, c in self.cards.items():
-            c.selected = k == studies.current
-            c.update()
-
-    def apply(self, key):
-        studies.current = key
-        self._clear_overrides()
-        self._show(self._base())
-        self.status.setText(f"Previewing {studies.BY_KEY[key][0]} ({key})")
-
-    def _overrides_changed(self, *_):
-        p = self._base()
-        changed = []
-        for role, (fam, tone) in self.role_pickers.items():
-            name = fam.currentData()
-            if name:
-                t = tone.currentData()
-                p = studies.override(p, role, palettes.get(name, t))
-                changed.append(f"{role} {name.capitalize()} {t}")
-        self._show(p)
-        self.status.setText("Overrides: " + ", ".join(changed) if changed else "")
-
-    def reset(self):
-        studies.current = None
-        self._clear_overrides()
-        theme.use_appearance(self.o.appearance)
-        self._show(theme.P)
-        self.status.setText("Approved theme")
-
-    def copy_tokens(self):
-        QApplication.clipboard().setText(studies.as_code(theme.P))
-        self.status.setText(f"Copied the {theme.P.name} tokens")
-
-
-class MarginStudiesPage(Page):
-    title, group = "Margin studies (archived)", "Archive · historical studies"
-    blurb = ("Three ways the margin control and its panel could work, built from the production widgets and "
-             "acting on the sandbox's real margin, so they stay in step with each other, the preview and the "
-             "production Canvas HUD below. Panels are shown open for review. Lab only: production is unchanged.")
-
-    def build(self):
-        frame, v = card(self, "Live preview and the production HUD")
-        self.preview = margin_studies.MarginPreview(frame, self.o)
-        v.addWidget(self.preview)
-        self.slot = QVBoxLayout()
-        v.addLayout(self.slot)
-        self.body.addWidget(frame)
-        host, f = self.flow(18)
-        self.studies = []
-        for cls in margin_studies.STUDIES:
-            study = cls(self)
-            study.frame.setParent(host)
-            f.addWidget(study.frame)
-            self.studies.append(study)
-
-    def shown(self):
-        self.sandbox.set_capture(True)
-        self.o._sync_canvas_strip()
-        self.sandbox.claim(self.o.canvas_strip, self.slot, 0, Qt.AlignmentFlag.AlignLeft)
-        self.refresh()
-
-    def refresh(self):
-        super().refresh()
-        for study in self.studies:
-            study.refresh()
-        self.preview.update()
-
-
-class MicrographicsPage(Page):
-    title, group = "Micrographics studies (archived)", "Archive · historical studies"
-    blurb = ("Art direction experiments from the micrographic references: dot-matrix and stippled icons, "
-             "halftone, dot meters, technical illustrations, spec sheets and identifiers, rules and status. "
-             "Each study is drawn on a Light and a Dark plate; the first card uses real production widgets in the "
-             "lab's appearance. Lab only: nothing here is in the app.")
-
-    def build(self):
-        micrographics.build(self)
-
-
-class AppliedPage(Page):
-    title, group = "Applied design studies A–D (archived)", "Archive · historical studies"
-    blurb = ("D / Technical Instrument, the converged direction, first; then the three directions it draws on "
-             "(Refined Instrument, Micrographic System, Technical Specimen), each as a whole interface, in context, "
-             "and with the controls that matter working live. Lab only.")
-
-    def build(self):
-        applied.build(self)
-
-    def shown(self):
-        # The real production toolbar and HUD, for comparison with D.
-        if self.applied_slots:
-            slot = self.applied_slots[0].layout()
-            self.sandbox.claim(self.o.panel, slot, 0, Qt.AlignmentFlag.AlignLeft)
-            self.o._sync_canvas_strip()
-            self.sandbox.claim(self.o.canvas_strip, slot, 0, Qt.AlignmentFlag.AlignLeft)
-
-    def refresh(self):
-        super().refresh()
-        for w in self.live_widgets:
-            w.update()
-
-
-PAGES = (TokensPage, PaletteStudiesPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage,
-         PanelsPage, LayoutPage, MarginStudiesPage, MicrographicsPage,
-         AppliedPage)
+PAGES = (TokensPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage, PanelsPage, LayoutPage)

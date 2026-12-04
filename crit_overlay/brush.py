@@ -17,6 +17,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QFontMetricsF, QPainter, QPainterPath,
                            QPalette, QPen, QPixmap, QTextDocument, QTextOption, QTransform)
 
+from . import crit_kinds
 from . import strokes
 
 MIN_WIDTH_FACTOR = 0.35
@@ -109,13 +110,18 @@ def constrain_end(shape, start, end):
 
 def shape_path(stroke):
     """The shape's outline as a QPainterPath, in stroke coordinates."""
+    kind = crit_kinds.get(stroke.shape)
+    if kind is not None:
+        return kind.path(stroke)
     if stroke.shape == "callout":
         path = QPainterPath()
         if stroke.extra.get("dest") is not None:
             path.addPath(_region_path(stroke.variant, stroke.extra["dest"]))
         path.addPath(_region_path(stroke.variant, callout_source_rect(stroke)))
         return path
-    if stroke.shape in ("marker", "spotlight"):
+    if is_lasso(stroke):   # freehand, closed: the freehand instrument's smoothing
+        return crit_kinds.stroke_smooth_path(stroke, True)
+    if stroke.shape == "marker":
         (a, _), (b, _) = stroke.points[0], stroke.points[-1]
         kind = "ellipse" if stroke.variant in ("circle", "ellipse") else "rect"
         return _region_path(kind, QRectF(a, b).normalized())
@@ -142,15 +148,17 @@ def shape_path(stroke):
     return path
 
 
-ROTATABLE = ("rect", "ellipse", "text", "spotlight")
+ROTATABLE = ("rect", "ellipse", "text")
 
 
 def local_rect(stroke):
     """The annotation's unrotated box, in local coordinates."""
     if stroke.shape == "text":
         return text_rect(stroke)
-    if stroke.shape in ("line", "arrow"):
+    if stroke.shape in ("line", "arrow") or crit_kinds.get(stroke.shape) is not None:
         return shape_path(stroke).boundingRect()
+    if is_lasso(stroke):   # its points' box: the curve stays inside it
+        return points_rect(stroke)
     if stroke.shape == "callout":
         return callout_bounds(stroke)
     return QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
@@ -186,6 +194,9 @@ def shape_bounds(stroke, margin=3.0):
         local = text_rect(stroke).adjusted(-margin, -margin, margin, margin)
     else:
         pad = line_width(stroke) / 2 + margin
+        kind = crit_kinds.get(stroke.shape)
+        if kind is not None:
+            pad += kind.pad(stroke)
         local = shape_path(stroke).boundingRect().adjusted(-pad, -pad, pad, pad)
     return local_transform(stroke).mapRect(local).toAlignedRect()
 
@@ -193,6 +204,12 @@ def shape_bounds(stroke, margin=3.0):
 def shape_is_degenerate(stroke, min_extent):
     if stroke.shape == "text":
         return not stroke.text.strip()
+    kind = crit_kinds.get(stroke.shape)
+    if kind is not None:
+        return len(stroke.points) < kind.npoints or kind.degenerate(stroke, min_extent)
+    if is_lasso(stroke):   # ends where it began: its size, not its ends
+        r = points_rect(stroke)
+        return len(stroke.points) < 3 or max(r.width(), r.height()) < min_extent
     (a, _), (b, _) = stroke.points[0], stroke.points[-1]
     return max(abs(b.x() - a.x()), abs(b.y() - a.y())) < min_extent
 
@@ -218,13 +235,10 @@ def render_shape_layer(stroke, dpr=1.0):
             paint_text(painter, stroke, color)
         elif stroke.shape == "marker":
             paint_marker(painter, stroke, color)
-        elif stroke.shape == "spotlight":
-            if stroke.extra.get("edge", True):
-                painter.setPen(stroke_pen(stroke, color))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(shape_path(stroke))
         elif stroke.shape == "callout":
             paint_callout(painter, stroke, color)
+        elif crit_kinds.get(stroke.shape) is not None:
+            crit_kinds.get(stroke.shape).paint(painter, stroke, color)
         else:
             paint_styled_shape(painter, stroke, color)
         painter.restore()
@@ -504,11 +518,86 @@ def stroke_pen(stroke, color, style=None, width=None):
                       line_style(stroke) if style is None else style, dot_weight(stroke))
 
 
-FILLABLE = ("rect", "ellipse")
+# -- regions -------------------------------------------------------------------------------
+#
+# A rectangle, ellipse or lasso is a region; what it does is its treatments,
+# changed at any time without redrawing it: an outline, a fill, a hatch and
+# dimming everything outside it (the spotlight). They live in its extra:
+# "outline_on", "fill" with "fill_opacity", "hatch", "dim".
+
+REGIONS = ("rect", "ellipse", "lasso")
+FILLABLE = REGIONS
+HATCHES = ("hatch", "cross")
+
+
+def is_region(stroke):
+    return stroke is not None and stroke.shape in REGIONS
+
+
+def dims(stroke):
+    """A region that dims everything outside it (a spotlight)."""
+    return is_region(stroke) and bool(stroke.extra.get("dim"))
+
+
+def hatch_of(stroke):
+    h = stroke.extra.get("hatch") if is_region(stroke) else None
+    return h if h in HATCHES else None
+
+
+def treatments(stroke, defaults):
+    """A region's treatments as one dict (on: the fill), `defaults` for what
+    it doesn't set."""
+    fill = stroke.extra.get("fill")
+    return {"on": bool(fill), "color": fill or defaults["color"],
+            "opacity": float(stroke.extra.get("fill_opacity", defaults["opacity"])),
+            "outline": has_outline(stroke), "hatch": hatch_of(stroke) or "none", "dim": dims(stroke)}
+
+
+def apply_treatments(extra, t):
+    """Write treatments `t` into a region's extra. The outline turns off
+    only while something else shows the region (a fill, hatch or dim)."""
+    for key in ("fill", "fill_opacity", "outline_on", "hatch", "dim"):
+        extra.pop(key, None)
+    if t.get("on"):
+        extra.update(fill=QColor(t["color"]).name(), fill_opacity=float(t["opacity"]))
+    if t.get("hatch") in HATCHES:
+        extra["hatch"] = t["hatch"]
+    if t.get("dim"):
+        extra["dim"] = True
+    if not t.get("outline", True) and (t.get("on") or t.get("hatch") in HATCHES or t.get("dim")):
+        extra["outline_on"] = False
+
+
+def reshape(stroke, shape):
+    """The same region as another geometry, about the same place: a lasso
+    takes the rectangle's or ellipse's outline as its points, a rectangle or
+    ellipse the lasso's box. In place, on a copy."""
+    if shape == stroke.shape or shape not in REGIONS or not stroke.points:
+        return
+    if shape == "lasso":
+        # Where it is drawn, rotation included: a lasso doesn't rotate.
+        poly = local_transform(stroke).map(shape_path(stroke)).toFillPolygon()
+        stroke.points = [(QPointF(p), SHAPE_PRESSURE) for p in list(poly)[:-1]]
+        stroke.rotation = 0.0
+    elif stroke.shape == "lasso":
+        r = points_rect(stroke)
+        stroke.points = [(r.topLeft(), SHAPE_PRESSURE), (r.bottomRight(), SHAPE_PRESSURE)]
+    stroke.shape = shape
+
+
+def is_lasso(stroke):
+    """A freehand region."""
+    return stroke.shape == "lasso"
+
+
+def points_rect(stroke):
+    xs = [p.x() for p, _ in stroke.points]
+    ys = [p.y() for p, _ in stroke.points]
+    return QRectF(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
 
 
 def fill_color(stroke):
-    """A rectangle's or ellipse's fill, its own color and opacity, or None."""
+    """A region's fill, its own color and opacity, or None."""
     fill = stroke.extra.get("fill") if stroke.shape in FILLABLE else None
     if not fill:
         return None
@@ -518,8 +607,9 @@ def fill_color(stroke):
 
 
 def has_outline(stroke):
-    """False only for a fill-only shape."""
-    return stroke.extra.get("outline_on", True) or fill_color(stroke) is None
+    """False only for a region shown another way (a fill, hatch or dim)."""
+    return (stroke.extra.get("outline_on", True)
+            or (fill_color(stroke) is None and hatch_of(stroke) is None and not dims(stroke)))
 
 
 def composite_opacity(stroke):
@@ -530,23 +620,32 @@ def composite_opacity(stroke):
 
 
 def paint_styled_shape(painter, stroke, color):
-    """Rectangles, ellipses, lines and arrows in their line style. An arrow's
-    head stays solid, so it always reads as a head. A filled rectangle or
-    ellipse: the fill, then its outline (if any) over it, each at
-    its own opacity."""
+    """Rectangles, ellipses, lassos, lines and arrows in their line style.
+    An arrow's head stays solid, so it always reads as a head. A region:
+    its fill, its hatch, then its outline (if any) over them; a filled one
+    carries each part's opacity in the layer (composite_opacity)."""
     style = line_style(stroke)
-    fill = fill_color(stroke)
-    if fill is not None:
+    if is_region(stroke):
         path = shape_path(stroke)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.fillPath(path, fill)
-        if not has_outline(stroke):
-            return
-        color = QColor(color)
-        color.setAlphaF(max(0.01, min(1.0, stroke.opacity)))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(stroke_pen(stroke, color))
-        painter.drawPath(path)
+        fill = fill_color(stroke)
+        ink = QColor(color)
+        if fill is not None:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.fillPath(path, fill)
+            ink.setAlphaF(max(0.01, min(1.0, stroke.opacity)))
+        hatch = hatch_of(stroke)
+        if hatch is not None:
+            w = line_width(stroke)
+            painter.save()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(crit_kinds.hatch_brush(painter, ink, max(4.0 * w, 1.0) * 1.6, w * 0.8,
+                                                    cross=hatch == "cross"))
+            painter.drawPath(path)
+            painter.restore()
+        if has_outline(stroke):
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(stroke_pen(stroke, ink))
+            strokes.draw_path(painter, path)
         return
     painter.setBrush(Qt.BrushStyle.NoBrush)
     if stroke.shape == "arrow" and style != "solid":
@@ -557,7 +656,7 @@ def paint_styled_shape(painter, stroke, color):
         painter.drawPath(_arrow_head(stroke))
         return
     painter.setPen(stroke_pen(stroke, color))
-    painter.drawPath(shape_path(stroke))
+    strokes.draw_path(painter, shape_path(stroke))
 
 
 def _arrow_head(stroke):
@@ -584,7 +683,7 @@ def paint_callout(painter, stroke, color):
     painter.setBrush(Qt.BrushStyle.NoBrush)
     if dest is None:  # being drawn: the source region only
         painter.setPen(pen)
-        painter.drawPath(_region_path(kind, src))
+        strokes.draw_path(painter, _region_path(kind, src))
         return
     if stroke.extra.get("lines", True):
         # Outlined callouts join with the outline's own dots; older ones
@@ -595,7 +694,7 @@ def paint_callout(painter, stroke, color):
         for a, b in callout_lines(stroke):
             painter.drawLine(a, b)
     painter.setPen(pen)
-    painter.drawPath(_region_path(kind, src))
+    strokes.draw_path(painter, _region_path(kind, src))
     image = _callout_source
     painter.save()
     painter.setClipPath(_region_path(kind, dest), Qt.ClipOperation.IntersectClip)
@@ -606,7 +705,7 @@ def paint_callout(painter, stroke, color):
         painter.drawImage(dest, image, QRectF(src.x() * d, src.y() * d, src.width() * d, src.height() * d))
     painter.restore()
     painter.setPen(pen)
-    painter.drawPath(_region_path(kind, dest))
+    strokes.draw_path(painter, _region_path(kind, dest))
 
 
 MARKER_LOOKS = ("dotted", "solid", "filled")   # outline dotted (the default), outline solid, filled
@@ -653,11 +752,13 @@ def paint_marker(painter, stroke, color):
         painter.setPen(stroke_pen(stroke, color, look))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         shape = marker_outline_rect(stroke)
+    outline = QPainterPath()
     if stroke.variant == "square":
         r = shape.height() * 0.2
-        painter.drawRoundedRect(shape, r, r)
+        outline.addRoundedRect(shape, r, r)
     else:
-        painter.drawEllipse(shape)
+        outline.addEllipse(shape)
+    strokes.draw_path(painter, outline)
     text = stroke.text or ""
     if not text:
         return

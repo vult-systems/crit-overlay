@@ -27,7 +27,6 @@ from crit_overlay import icons, theme
 from crit_overlay.ui_widgets import HatchRule
 
 from .layout import LabCombo
-from . import studies
 from .pages import PAGES
 from .sandbox import WIDTHS, Sandbox, sample_image
 
@@ -320,7 +319,6 @@ class LabWindow(QMainWindow):
     def _set_appearance(self, name):
         """Switch live, through the app's own Preferences path."""
         self.appearance = name
-        studies.current = None   # an approved appearance ends a study preview
         self.sandbox.overlay._set_appearance(name)
         self.appearance_buttons[name].setChecked(True)
         page = self.current_page()
@@ -336,8 +334,6 @@ class LabWindow(QMainWindow):
             args.append("--auto")
         if self._width:
             args += ["--width", str(self._width)]
-        if studies.current:
-            args += ["--study", studies.current]
         subprocess.Popen(args, cwd=str(ROOT))
         self.close()
 

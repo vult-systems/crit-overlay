@@ -39,7 +39,7 @@ from .analysis_panel import AnalysisPanel
 from .guides_panel import GuidesPanel
 from .instrument import MarginDiagram
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, MenuRow, PanelHeader, percent_field, place_popup,
-                         popup_frame, px_field, vsep)
+                         popup_frame, px_field, seg_button, vsep)
 
 
 def guides_labels(g):
@@ -60,7 +60,7 @@ def analysis_label(a):
 
 
 _SIDE_CAPTION = {"top": "Top", "right": "Right", "bottom": "Bottom", "left": "Left"}
-_BACKDROP_LABEL = {None: "Off", "white": "White", "black": "Black"}
+_BACKDROP_LABEL = {None: "Off", "white": "White", "black": "Black", "color": "Color"}
 ICON = theme.M.icon_hud
 _PAD = ChromeFrame.pads()
 _INNER = (12, 8, 12, 8)
@@ -185,10 +185,18 @@ class CanvasStrip(ChromeFrame):
                                  on_style="inset")
         self.analysis_btn.clicked.connect(self._show_analysis)
         self.analysis_panel = AnalysisPanel(overlay)
+
+        # -- export: what goes into the saved image, in one place ---------------------
+        self.sep3 = divider()
+        self.export_row, g = group()
+        self.export_btn = chip(self.export_row, g, "EXPORT", "save",
+                               "What the saved image (F9) includes: guides, view mode, the notes legend")
+        self.export_btn.clicked.connect(self._show_export_menu)
         h.addStretch(1)
 
         self._build_dims_panel()
         self._build_backdrop_menu()
+        self._build_export_menu()
         self.sync()
 
     # -- constrained displays -----------------------------------------------------
@@ -206,8 +214,15 @@ class CanvasStrip(ChromeFrame):
         self._compact = compact
         for b in self._chips:
             b.set_compact(compact)
+            b.updateGeometry()
         self.meta.setVisible(not compact)
+        # Each group keeps its own layout: re-measure them, or the HUD keeps
+        # its full width with the captions gone.
+        for row in (self.margin_row, self.backdrop_row, self.view_row, self.export_row):
+            row.layout().invalidate()
+            row.updateGeometry()
         self.layout().invalidate()
+        self.layout().activate()
         self.adjustSize()
 
     # -- the margin caret's panel: exact widths, link and Reset ---------------------
@@ -268,14 +283,10 @@ class CanvasStrip(ChromeFrame):
         presets.setSpacing(3)
         self.preset_btns = {}
         for key, label, width in self.PRESETS:
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(label)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip({"off": "No margin (its widths are kept)", "custom": "Your own widths, each side on its own"}
-                         .get(key, f"{label}: {width}px on every side"))
-            b.clicked.connect(lambda checked=False, k=key: self._pick_preset(k))
+            b = seg_button(pop, label, {"off": "No margin (its widths are kept)",
+                                        "custom": "Your own widths, each side on its own"}
+                           .get(key, f"{label}: {width}px on every side"),
+                           lambda checked=False, k=key: self._pick_preset(k), checkable=True)
             # Content-aware: each button at least as wide as its text needs,
             # so Custom keeps its padding; the short ones share the rest.
             b.setMinimumWidth(b.fontMetrics().horizontalAdvance(label) + 24)
@@ -380,12 +391,91 @@ class CanvasStrip(ChromeFrame):
         v.addSpacing(2)
         self.backdrop_btns = {}
         for value, label in _BACKDROP_LABEL.items():
+            if value == "color":
+                continue
             b = MenuRow(pop, o._backdrop_icon(value), label)
             b.setCheckable(True)
             b.clicked.connect(lambda checked=False, val=value: (o._set_backdrop(val), pop.close()))
             v.addWidget(b)
             self.backdrop_btns[value] = b
-        pop.setFixedWidth(150)
+        # The capture fading toward a color of your choosing instead of a
+        # white or black wash: presets, the margin's color, or any color.
+        cap = QLabel("FADE TOWARD", pop)
+        cap.setObjectName("MenuHeading")
+        v.addSpacing(4)
+        v.addWidget(cap)
+        self.backdrop_color_rows = []
+        for label, color in C.BACKDROP_PRESETS:
+            b = MenuRow(pop, swatch_icon(color, 16), label)
+            b.setCheckable(True)
+            b.clicked.connect(lambda checked=False, c=color: (o.set_backdrop_color(c), pop.close()))
+            v.addWidget(b)
+            self.backdrop_color_rows.append((color, b))
+        self.backdrop_margin_row = MenuRow(pop, None, "Margin color")
+        self.backdrop_margin_row.setCheckable(True)
+        self.backdrop_margin_row.clicked.connect(lambda: (o.set_backdrop_color(o.margin_color), pop.close()))
+        v.addWidget(self.backdrop_margin_row)
+        pick = MenuRow(pop, None, "Choose color\u2026")
+        pick.clicked.connect(lambda: (pop.close(), o._show_backdrop_color_popup(self.backdrop_btn)))
+        v.addWidget(pick)
+        self.backdrop_btns["color"] = self.backdrop_margin_row   # disabled with the others in pass-through
+        pop.setFixedWidth(170)
+
+    def _build_export_menu(self):
+        """Everything that can go into the saved image beyond the capture and
+        its annotations, each switch once: composition guides and the view
+        mode (the analysis view and mirroring) while they are shown, and the
+        Crit notes legend. The margin and backdrop are saved as shown."""
+        o = self._overlay
+        pop = self.export_menu = popup_frame()
+        theme.style(pop, theme.toolbar_style, theme.field_style, theme.menu_style)
+        v = QVBoxLayout(pop)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(1)
+        v.addWidget(PanelHeader(pop, "Export", "export", level="minimal"))
+        v.addSpacing(2)
+        cap = QLabel("IN THE SAVED IMAGE", pop)
+        cap.setObjectName("MenuHeading")
+        v.addWidget(cap)
+        self.export_rows = {}
+        for key, label, tip, toggle in (
+                ("guides", "Composition guides", "The guide, while it is shown (on screen only otherwise)",
+                 lambda: o.set_guides(include_in_export=not o.guides.include_in_export)),
+                ("analysis", "View mode and mirroring", "The analysis view and mirroring instead of the original",
+                 lambda: o.set_analysis(include_in_export=not o.analysis.include_in_export)),
+                ("legend", "Crit notes legend", "The notes legend: in its margin, or below the image when there is "
+                 "no margin for it. Independent of showing it",
+                 lambda: o.set_kit_legend(export=not o.kit_legend))):
+            row = MenuRow(pop, None, label)
+            row.setToolTip(tip)
+            row.clicked.connect(lambda checked=False, t=toggle: (t(), self.sync_export()))
+            v.addWidget(row)
+            self.export_rows[key] = row
+        note = MenuRow(pop, None, "Margin and backdrop: as shown")
+        note.setEnabled(False)
+        v.addWidget(note)
+        v.addSpacing(4)
+        save = MenuRow(pop, icons.build_icon("save"), "Save image", "F9")
+        save.setToolTip("Save the capture with its annotations, as set here")
+        save.clicked.connect(lambda: (pop.close(), o.capture_annotated()))
+        v.addWidget(save)
+        self.export_save_row = save
+        pop.setFixedWidth(250)
+
+    def sync_export(self):
+        o = self._overlay
+        state = {"guides": o.guides.include_in_export, "analysis": o.analysis.include_in_export,
+                 "legend": o.kit_legend}
+        for key, row in self.export_rows.items():
+            row.set_indicator("check", bool(state[key]))
+        # A guide or the view mode goes in only while it is shown.
+        self.export_rows["guides"].setEnabled(o.guides.shown())
+        self.export_rows["analysis"].setEnabled(o.analysis.is_active())
+        self.export_save_row.setEnabled(o.capture is not None)
+
+    def _show_export_menu(self):
+        self.sync_export()
+        place_popup(self.export_menu, self.export_btn)
 
     def _show_guides(self):
         self.guides_btn.setChecked(self._overlay.guides.shown())
@@ -443,12 +533,19 @@ class CanvasStrip(ChromeFrame):
         self.color_btn.setIcon(swatch_icon(o.margin_color, 16))
         self.opacity_field.setValue(int(round(o.margin_opacity * 100)), emit=False)
         for value, b in self.backdrop_btns.items():
-            b.setChecked(value == o.backdrop)
+            if value != "color":
+                b.setChecked(value == o.backdrop)
+        is_color = o.backdrop == "color"
+        for color, b in self.backdrop_color_rows:
+            b.setChecked(is_color and o.backdrop_color == color)
+        self.backdrop_margin_row.setIcon(swatch_icon(o.margin_color, 16))
+        self.backdrop_margin_row.setChecked(is_color and o.backdrop_color == o.margin_color
+                                            and all(o.backdrop_color != c for c, _b in self.backdrop_color_rows))
         label = _BACKDROP_LABEL.get(o.backdrop, "Off")
         self.backdrop_btn.setIcon(o._backdrop_icon(o.backdrop))
         self.backdrop_btn.setChecked(o.backdrop is not None)
-        self.backdrop_btn.setToolTip(f"Backdrop: {label}. A wash over the image so notes stand out "
-                                     "(click to choose Off, White or Black)")
+        self.backdrop_btn.setToolTip(f"Backdrop: {label}. The capture fades toward white, black or a color "
+                                     "of your choosing, so notes stand out (click to choose)")
         self.backdrop_opacity_field.setValue(int(round(o.backdrop_opacity * 100)), emit=False)
         self.backdrop_opacity_field.setEnabled(o.backdrop is not None)
         # Strength only matters while a backdrop is on.
@@ -459,6 +556,10 @@ class CanvasStrip(ChromeFrame):
         self.sync_meta()
         self.view_row.setVisible(has_capture)
         self.sep2.setVisible(has_capture)
+        self.export_row.setVisible(has_capture)
+        self.sep3.setVisible(has_capture)
+        if getattr(self, "export_menu", None) is not None and self.export_menu.isVisible():
+            self.sync_export()
         a = o.analysis
         self.analysis_btn.setChecked(a.is_active())
         self.analysis_btn.setToolTip(

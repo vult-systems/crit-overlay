@@ -18,7 +18,7 @@ from .ui_widgets import Collapsible, HexValidator, PanelFrame, PanelHeader, plac
 
 # Header title and panel ID for each target.
 _HEADERS = {"brush": ("Color", "color"), "margin": ("Margin color", "margin"), "guides": ("Guide color", "guides"),
-            "fill": ("Fill color", "fill")}
+            "fill": ("Fill color", "fill"), "backdrop": ("Backdrop color", "backdrop")}
 
 _COLUMNS = 6
 SWATCH = 18
@@ -365,6 +365,8 @@ class ColorPopup(PanelFrame):
             return QColor(o.guides.color)
         if self._target == "fill":
             return QColor(o.fill_state()["color"])
+        if self._target == "backdrop":
+            return QColor(o.backdrop_color)
         return QColor(o.margin_color if self._target == "margin" else o.color)
 
     def _set(self, color, remember=True):
@@ -381,6 +383,8 @@ class ColorPopup(PanelFrame):
             o._set_fill(color=QColor(color).name(), on=True)
             if remember:
                 o._remember_color(QColor(color))
+        elif self._target == "backdrop":
+            o.set_backdrop_color(QColor(color).name())
         else:
             o._set_color(color, remember=remember)
 

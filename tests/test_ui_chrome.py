@@ -29,7 +29,7 @@ class ChromeTests(CaptureCase):
         o = self.o
         buttons = [w for w in o.panel.findChildren(QToolButton) if not w.isHidden()]
         expected = [o.select_btn, o.brush_btn, o.eraser_btn, o.shape_btn, o.text_btn, o.critique_btn,
-                    o.undo_btn, o.redo_btn, o.clear_btn, o.capture_btn, o.full_capture_btn, o.snap_btn,
+                    o.library_btn, o.undo_btn, o.redo_btn, o.clear_btn, o.capture_btn, o.full_capture_btn, o.snap_btn,
                     o.more_btn]
         buttons = [b for b in buttons if not o.props_bar.isAncestorOf(b)]
         self.assertEqual(set(buttons), set(expected))
@@ -46,7 +46,7 @@ class ChromeTests(CaptureCase):
             "rect": {"shape_type", "line_style", "outline", "opacity", "color", "fill"},
             "line": {"shape_type", "line_style", "outline", "opacity", "color"},
             "text": {"text", "text_size", "opacity", "color"},
-            "select": {"hint"},
+            "select": {"select_shape", "hint"},
         }
         for mode, sections in cases.items():
             o._set_mode(mode)

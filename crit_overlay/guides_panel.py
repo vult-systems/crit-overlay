@@ -5,11 +5,10 @@ under a larger preview of it over the capture: picking another replaces
 it, picking the one that is on turns it off. Its own setting sits right under it and
 only while it is on (grid size under Grid, the turn under Golden spiral).
 Color, width and opacity are a section below. Show guides (G) hides the
-guide without forgetting which one it is. Include in export is on by
-default and applies only while a guide is shown."""
+guide without forgetting which one it is. Whether a shown guide goes into
+the saved image is the Canvas HUD's Export panel's switch."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import theme
 from . import guides
@@ -18,7 +17,7 @@ from . import icons
 from .analysis_panel import CAPTION_WIDTH, PANEL_WIDTH, SUB_WIDTH, TRACK_WIDTH, VALUE_WIDTH, _int_field
 from .color_popup import swatch_icon
 from .instrument import GuidePreview, GuideThumb
-from .ui_widgets import MenuRow, PanelHeader, ScrubField, percent_field, place_popup, popup_frame
+from .ui_widgets import MenuRow, PanelHeader, ScrubField, percent_field, place_popup, popup_frame, seg_button
 
 
 def _heading(pop, v, text):
@@ -97,13 +96,8 @@ class GuidesPanel:
         line.setSpacing(2)
         self.style_btns = {}
         for style in ("dotted", "solid"):
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(strokes.LABELS[style])
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(f"{strokes.LABELS[style]} guide lines")
-            b.clicked.connect(lambda checked=False, st=style: o.set_guides(style=st))
+            b = seg_button(pop, strokes.LABELS[style], f"{strokes.LABELS[style]} guide lines",
+                           lambda checked=False, st=style: o.set_guides(style=st), checkable=True)
             line.addWidget(b)
             self.style_btns[style] = b
         line.addStretch(1)
@@ -133,10 +127,6 @@ class GuidesPanel:
             h.addWidget(f)
             v.addWidget(row)
 
-        self.export_row = MenuRow(pop, None, "Include in export")
-        self.export_row.setToolTip("Save the guide with F9 while it is shown (on screen only otherwise)")
-        self.export_row.clicked.connect(lambda: o.set_guides(include_in_export=not o.guides.include_in_export))
-        v.addWidget(self.export_row)
         pop.setFixedWidth(PANEL_WIDTH)
 
     def sync(self):
@@ -156,8 +146,6 @@ class GuidesPanel:
         self.spacing.parentWidget().setVisible(g.style == "dotted")
         self.opacity.setValue(round(g.opacity * 100), emit=False)
         self.color_row.setIcon(swatch_icon(g.color, 16))
-        self.export_row.set_indicator("check", g.include_in_export)
-        self.export_row.setEnabled(g.shown())
         self.popup.adjustSize()
 
     def show_at(self, anchor):

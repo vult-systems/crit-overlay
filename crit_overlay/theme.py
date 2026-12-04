@@ -77,74 +77,6 @@ def rgba(hex_color, alpha):
     return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
 
 
-# The first redesign's palettes: warm off-white or graphite with amber.
-# Superseded by Study D below; kept as reference baselines (UI Lab).
-CLASSIC_LIGHT = Palette(
-    name="classic-light",
-    surface="#f6f3f2",
-    surface_alt="#efecea",
-    surface_inset="#e7e3e1",
-    border="#d5d5d5",
-    border_strong="#b9b6b4",
-    hatch="#bcbcbb",
-    ink="#252525",
-    ink_muted="#5d5c5b",
-    ink_subtle="#8b8987",
-    ink_disabled="#bdbab8",
-    active="#ffd06b",
-    active_hover="#f8c552",
-    active_ink="#252525",
-    accent="#e83232",
-    track="#8f8d8b",
-    focus="#c9932a",
-    shadow="#000000",
-    tooltip_bg="#252525",
-    tooltip_ink="#f6f3f2",
-    hover_a=14,
-    pressed_a=24,
-)
-
-# The same roles over deep graphite, each set for its job rather than
-# inverted:
-# - Surfaces are near-neutral graphite with a trace of the light theme's
-#   warmth. Hover lifts (surface_alt, lighter); inset and selected sink
-#   (surface_inset, darker than the panel), as pressing does in the light
-#   theme.
-# - Ink is the light theme's warm off-white, not pure white, so text is
-#   crisp without glare; muted and subtle step down evenly, and the hatch
-#   sits between border and subtle so the technical rules stay readable
-#   but quiet.
-# - Amber stays the product's active color, a touch deeper so it doesn't
-#   glow; it still carries dark ink, as in the light theme.
-# - Tooltips and canvas readouts stay dark pills (as in the light theme),
-#   lifted above the panels with a lighter graphite.
-# - Shadows are stronger: on dark surfaces a light-theme shadow vanishes.
-CLASSIC_DARK = replace(
-    CLASSIC_LIGHT,
-    name="classic-dark",
-    surface="#1e1e1f",
-    surface_alt="#28282a",
-    surface_inset="#151516",
-    border="#353537",
-    border_strong="#4d4d50",
-    hatch="#4a4a4d",
-    ink="#ecebe8",
-    ink_muted="#a9a7a4",
-    ink_subtle="#7d7c7a",
-    ink_disabled="#4c4c4d",
-    active="#f0c060",
-    active_hover="#f6cc74",
-    active_ink="#1e1e1f",
-    accent="#ec3d3d",
-    track="#5a5a5d",
-    focus="#f0c060",
-    tooltip_bg="#38383b",
-    tooltip_ink="#f1f0ed",
-    hover_a=20,
-    pressed_a=34,
-    shadow_scale=2.6,
-)
-
 # Production: Study D, Graphite / Stone / Sage, from the curated palettes
 # (palettes.py). Light is Stone paper with Graphite ink; dark is Graphite
 # with Stone ink. Sage marks what is active and carries Graphite ink (the
@@ -275,6 +207,8 @@ PANEL_IDS = {
     "critique": "001.4",
     "color": "001.5",
     "prefs": "001.6",
+    "library": "003.1",
+    "note": "003.2",
     "fill": "001.3.1",
     "text": "001.7",
     "hud": "002",
@@ -282,6 +216,7 @@ PANEL_IDS = {
     "backdrop": "002.2",
     "guides": "002.3",
     "analysis": "002.4",
+    "export": "002.5",
 }
 
 
@@ -506,6 +441,26 @@ def menu_style(p=None):
     QPushButton#MenuRow[indicator="true"]:checked {{ background: transparent; color: {p.ink}; }}
     QPushButton#MenuRow[indicator="true"]:checked:hover {{ background: {hover}; }}
     QPushButton#MenuRow[sub="true"] {{ padding-left: 34px; color: {p.ink_muted}; }}
+    /* A foldable group heading in a list (the Crit Library's disciplines). */
+    QPushButton#MenuRow[heading="true"] {{ color: {p.ink_muted}; padding: 4px 10px; }}
+"""
+
+
+def scroll_style(p=None):
+    """A list that scrolls inside a panel: the panel's surface and a slim
+    bar. Set on the QScrollArea itself (theme.style): a panel's own sheet
+    doesn't reach its scroll bars."""
+    p = p or P
+    return f"""
+    QScrollArea {{ background: transparent; border: none; }}
+    QScrollBar:vertical {{ background: transparent; border: none; width: 8px; margin: 0; }}
+    QScrollBar::handle:vertical {{
+        background: {p.border_strong}; border-radius: 3px; min-height: 24px; margin: 0 2px;
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+        background: none; height: 0;
+    }}
 """
 
 
@@ -513,7 +468,7 @@ def field_style(p=None):
     p = p or P
     hover = p.ink_rgba(p.hover_a)
     return f"""
-    QAbstractSpinBox, QLineEdit {{
+    QAbstractSpinBox, QLineEdit, QPlainTextEdit {{
         color: {p.ink};
         background: {p.surface};
         border: 1px solid {p.border};
@@ -523,7 +478,7 @@ def field_style(p=None):
         selection-background-color: {p.active};
         selection-color: {p.active_ink};
     }}
-    QAbstractSpinBox:focus, QLineEdit:focus {{ border: 1px solid {p.focus}; }}
+    QAbstractSpinBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border: 1px solid {p.focus}; }}
     QComboBox {{ color: {p.ink}; background: {p.surface}; border: 1px solid {p.border};
                 border-radius: {M.radius_chip}px; padding: 3px 8px; min-width: 120px; min-height: 22px; }}
     QComboBox:hover {{ border-color: {p.border_strong}; }}

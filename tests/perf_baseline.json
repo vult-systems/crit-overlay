@@ -1,0 +1,136 @@
+{
+  "app_version": "2.1.0",
+  "recorded": "2026-12-04",
+  "repeat": 3,
+  "machine": {
+    "cpu": "Intel64 Family 6 Model 141 Stepping 1, GenuineIntel",
+    "node_hash": 61772,
+    "python": "3.13.17",
+    "pyside6": "6.8.3",
+    "os": "Windows-11-10.0.26300-SP0"
+  },
+  "scenarios": {
+    "brush": {
+      "ms_event": 0.545,
+      "unit": "ms/event",
+      "handler_med": 0.189,
+      "paint_med": 0.553,
+      "release": 5.186
+    },
+    "lasso_shape": {
+      "ms_event": 4.355,
+      "unit": "ms/event",
+      "handler_med": 0.364,
+      "paint_med": 8.16,
+      "release": 15.331
+    },
+    "shape_silhouette": {
+      "ms_event": 2.787,
+      "unit": "ms/event",
+      "handler_med": 0.372,
+      "paint_med": 5.104,
+      "release": 19.479
+    },
+    "shape_negative": {
+      "ms_event": 4.715,
+      "unit": "ms/event",
+      "handler_med": 0.382,
+      "paint_med": 8.653,
+      "release": 30.955
+    },
+    "place_proportion": {
+      "ms_event": 0.809,
+      "unit": "ms/event",
+      "handler_med": 0.221,
+      "paint_med": 1.047,
+      "release": 19.325
+    },
+    "place_taper": {
+      "ms_event": 1.734,
+      "unit": "ms/event",
+      "handler_med": 0.515,
+      "paint_med": 2.291,
+      "release": 18.25
+    },
+    "place_plane": {
+      "ms_event": 1.846,
+      "unit": "ms/event",
+      "handler_med": 0.155,
+      "paint_med": 3.216,
+      "release": 20.082
+    },
+    "place_light": {
+      "ms_event": 1.392,
+      "unit": "ms/event",
+      "handler_med": 0.179,
+      "paint_med": 2.209,
+      "release": 16.949
+    },
+    "place_rhythm": {
+      "ms_event": 2.009,
+      "unit": "ms/event",
+      "handler_med": 0.234,
+      "paint_med": 3.237,
+      "release": 19.479
+    },
+    "drag_handle": {
+      "ms_event": 3.808,
+      "unit": "ms/event",
+      "handler_med": 0.365,
+      "paint_med": 6.337,
+      "release": 25.735
+    },
+    "drag_move": {
+      "ms_event": 3.278,
+      "unit": "ms/event",
+      "handler_med": 0.201,
+      "paint_med": 6.183,
+      "release": 25.244
+    },
+    "full_repaint": {
+      "ms_event": 14.004,
+      "unit": "ms"
+    },
+    "full_brush": {
+      "ms_event": 1.169,
+      "unit": "ms/event",
+      "handler_med": 0.198,
+      "paint_med": 1.86,
+      "release": 5.974
+    },
+    "full_lasso": {
+      "ms_event": 4.019,
+      "unit": "ms/event",
+      "handler_med": 0.261,
+      "paint_med": 7.835,
+      "release": 11.65
+    },
+    "full_move": {
+      "ms_event": 2.051,
+      "unit": "ms/event",
+      "handler_med": 0.213,
+      "paint_med": 2.914,
+      "release": 36.632
+    },
+    "full_release": {
+      "ms_event": 36.632,
+      "unit": "ms"
+    },
+    "full_repaint_n": {
+      "ms_event": 16.887,
+      "unit": "ms"
+    },
+    "full_undo": {
+      "ms_event": 34.867,
+      "unit": "ms"
+    },
+    "full_export": {
+      "ms_event": 178.712,
+      "unit": "ms"
+    },
+    "sessions_mb": {
+      "ms_event": 29.93,
+      "unit": "MB"
+    }
+  }
+}

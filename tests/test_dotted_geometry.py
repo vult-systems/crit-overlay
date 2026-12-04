@@ -32,7 +32,7 @@ class DefaultsTests(CritiqueCase):
         for mode in SHAPES + CRITIQUE:
             with self.subTest(mode=mode):
                 st = self.made(mode)
-                self.assertEqual(st.shape, mode)
+                self.assertEqual(o._tool_of(st), mode)
                 self.assertTrue(brush.is_outlined(st))
                 self.assertAlmostEqual(brush.line_width(st) * o._view_scale(), 1.5, places=6)
                 if mode == "marker":
@@ -253,14 +253,15 @@ class CritiqueRowTests(CritiqueCase):
         pop = o._critique_popup
         self.addCleanup(pop.close)
         self.assertEqual({n for n, w in o._props_sections.items() if not w.isHidden()},
-                         {"critique", "callout_zoom", "outline", "color"})
+                         {"critique", "callout_zoom", "line_style", "outline", "color"})
         o.callout_zoom_field.setValue(350)
         self.assertEqual((o.callout_mag, pop.callout_zoom.value()), (3.5, 350))
-        pop.callout_outline.setValue(4.0)
-        self.assertEqual((o.outlines["callout"], o.outline_field.value()), (4.0, 4.0))
+        o.outline_field.setValue(4.0)
+        self.assertEqual(o.outlines["callout"], 4.0)
+        self.assertFalse(hasattr(pop, "callout_outline"), "one place for it: the row")
         o.critique_tool_btns["spotlight"].click()
         self.assertEqual({n for n, w in o._props_sections.items() if not w.isHidden()},
-                         {"critique", "spot_dim", "outline", "color"})
+                         {"critique", "spot_dim", "line_style", "outline", "color"})
         o.spot_dim_field.setValue(30)
         self.assertEqual((o.spot_dim, pop.spot_dim.value()), (0.3, 30))
         self.assertEqual(o.outline_field.value(), 1.5, "the spotlight's own outline")
@@ -322,9 +323,8 @@ class EditRuleTests(CritiqueCase):
         o = self.o
         o._set_mode("spotlight")
         self.drag_doc((100, 100), (220, 200))
-        pop = self.panel()
-        pop.spot_style["dashed"].click()
-        pop.spot_outline.setValue(3)
+        o.line_style_btns["dashed"].click()        # the properties row
+        o.outline_field.setValue(3)
         sp = o.history.strokes[-1]
         self.assertEqual(brush.line_style(sp), "dashed")
         self.assertAlmostEqual(brush.line_width(sp) * o._view_scale(), 3, places=6)

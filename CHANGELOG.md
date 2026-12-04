@@ -2,17 +2,171 @@
 
 ## Unreleased
 
+**Changed**
+
+- Export settings in one place: the Canvas HUD's **Export** panel holds
+  what the saved image includes (composition guides, view mode and
+  mirroring, the Crit notes legend) and Save image. The guides, view mode
+  and library panels no longer repeat their own "Include in export".
+- The Crit Library panel has three drawers and one search: Instruments
+  (one row per instrument, by family; its variant in the properties row),
+  Crit notes (shorthand, then notes by discipline) and Presets (built-in
+  starting points, then yours). Built-in presets that only set a variant
+  are no longer listed (ids saved in settings or shared files still
+  work).
+- Regions and treatments: rectangles, ellipses and lassos are regions
+  whose treatments (outline, fill, hatch, dim the rest) change at any time
+  without redrawing them, in the Treatments panel (was the Fill panel).
+  A spotlight is a region that dims, so it can be filled or hatched, and
+  any region can become a spotlight; switching a spotlight's shape keeps
+  it in place.
+- Line style and outline width for callouts and spotlights live in the
+  properties row only, as for shapes; the critique panel keeps each tool's
+  own settings.
+- One tool rule for every drawing tool: a drag always draws something new,
+  even over other annotations (an instrument tool used to move the
+  instrument under the press instead), and a click on an annotation of the
+  tool's own kind selects it without changing tools, its handles adjusting
+  it. Holding Ctrl is Select until you let go, in any tool.
+- Color and opacity follow the editing rule every other setting does.
+  Recoloring a selection changes only the selection, not the color of
+  your next brush stroke or shape; and right after drawing a shape, its
+  tool still active, a new color or opacity applies to it as width and
+  line style already did. A painted brush stroke keeps its color.
+- [ and ] step the size the properties row shows: text size with Text,
+  marker size with markers, outline width with shapes, spotlights and
+  callouts. They no longer change the hidden brush size in those tools,
+  and do nothing for instruments, whose line is fixed.
+- Spotlights and callouts have the line style (solid, dotted, dashed) in
+  the properties row, like shapes; a selection mixing them keeps it.
+- On the compact toolbar, Proportion and Rhythm keep their opacity; their
+  naming controls wait for a wider toolbar instead.
+- Rhythm's even variant is called Equal, so it isn't confused with the
+  Even button that re-spaces the marks.
+
 **Added**
 
 - A labelled diagram of the toolbar and a one-page map of the keys worth
   learning first, each in light and dark, on the README and at the top
   of the usage guide.
+- Crit Library (experimental prototype, #37). The Library tool (L)
+  places critique instruments, browsed by kind and by discipline.
+
+  Proportion is a few live instruments (Ticks, Rod, Frame and Heads)
+  instead of fixed canons, so it adapts to stylized art:
+  - every division is its own handle; double-click the span to add one,
+    a division to remove it; Parts adds or removes without moving the
+    others, Even spaces them again;
+  - the ends resize the whole instrument and keep the divisions in place;
+  - parts read in units of the first part once they differ;
+  - landmark names are optional (Names shows or hides them, never the
+    measurements);
+  - Heads mode keeps the head from the concept art, repeated down the
+    body, with a handle on every landmark; Shift on an end fits a saved
+    canon over a sculpt at another scale.
+
+  More instruments: Rhythm (spacing against the average or a
+  progression), Taper (taper, swell or even thickness), Shape (negative
+  space, silhouette mass or a contour drawn freehand), Plane break (hard,
+  soft or ridge), Bevel (chamfer, round or support loops), Light (key,
+  rim or fill, with the shadow side), Flow's edge Loops and a Gradient
+  falloff with its half-way handle. Also angle and tilt, alignment, flow,
+  value, temperature and focus gradients, zones, form correction and
+  shorthand tags.
+
+  Any instrument on the canvas can be saved as your own preset. Labels
+  stay upright and readable in a mirrored view.
+
+  Notes are organized by discipline: Anatomy, Character Design, Box
+  Modeling, Sculpting, Texturing, Materials, Lighting and Composition,
+  plus disciplines of your own (saved in My library). A placed note's
+  code, title, discipline and explanation can be rewritten on that note
+  alone (double-click it or use Note). The library entry stays as it
+  was, and Reset to library brings its words back.
+
+  The notes legend (codes, discipline glyphs, titles and explanations)
+  is drawn live in the right or bottom margin and follows the notes as
+  you place, edit or remove them. Every note shows in full: the legend
+  picks its columns, the margin side grows to fit, and past the
+  margin's maximum the legend extends it on screen and in exports.
+  Showing it and including it in exports are separate settings. It's
+  never part of the drawing.
+
+  The preset each instrument uses, label plates and the legend settings
+  are saved between sessions.
+
+  Library files from earlier builds still load: fixed proportions become
+  live ones. Files are now written as format 2.
+
+- Lasso selection: Rect or Lasso in the Select tool's properties row (Alt
+  for the other one while dragging).
+- Lasso shapes: a freehand outline in Shapes, with a fill and outline of
+  its own like rectangles and ellipses.
+- Lasso spotlights: dim everything outside a freehand region.
+- Color backdrop: the capture fades toward a color of your choosing
+  (Paper, Gray, Slate, the margin's color or any color) instead of only a
+  white or black wash. The color is saved.
+- UI Lab: Crit Library organization studies (three ways to separate
+  instruments, notes and presets).
+
+**Fixed**
+
+- The Canvas HUD's compact layout on small or high-scale monitors kept
+  its full width with the captions gone; it now narrows (the groups are
+  re-measured).
+- Long critiques stay responsive. On a canvas of 300 annotations, a brush
+  stroke costs about 1.2 ms per pen event (was 3.1), moving a selection
+  2.1 ms (was 5.5), and undo or the end of a drag about 35 ms (was 115 to
+  140): every annotation's rendered layer is kept while it is unchanged,
+  instrument labels are worked out once instead of on every frame and only
+  those near the repaint are drawn, and a freehand outline is smoothed once
+  per frame. Replaced captures no longer stay in memory (about 30 MB kept
+  over eight captures, was 67 MB: the one kept for Ctrl+Z).
+- Crit Library panel: the list of entries was unreadable with the dark
+  appearance (a light background behind light text).
+- A capture with annotations is never discarded by accident. R and
+  Shift+R are ignored mid-stroke (they cleared the canvas while painting),
+  and a new capture, or a tap after R, keeps the previous one: Ctrl+Z
+  brings it back. Replacements are logged with their annotation count.
+- Drawing and adjusting feel much faster:
+  - Dotted lines are drawn as placed dots: about 4x faster on long
+    curves, where Qt's dasher took around 40 ms per freehand outline.
+  - Hatched fills use a texture: a negative-space shape took 670 ms per
+    pen event, now about 1 ms.
+  - Instruments render once per frame instead of per pen event, and
+    repaint only the area they and their labels cover.
+  - Rendered instruments are reused when the canvas is rebuilt, so
+    letting go of a drag no longer pauses.
+- Crit Library: saving a preset no longer fails now and then on Windows
+  with "Access is denied". Windows refuses to replace a file while another
+  process has it open for a moment, such as an antivirus scan of the file
+  just written. Saving now retries for about a second. It failed about one
+  save in 130 on a development machine.
+- Crit Library: Save preset stays available after opening the library
+  from the Select tool (L) or picking an entry to look at it. When saving
+  is off, the panel says why.
+- Crit Library: instruments and the notes legend redraw about three times
+  faster. Labels and the legend are drawn once and reused instead of
+  being laid out on every repaint.
 
 **Build**
 
 - `python -m ui_lab.docs_graphics` re-renders both graphics from their
   source page (`docs/images/src/`) and the real toolbar, measuring where
   each control sits so the callouts follow toolbar changes.
+- UI Lab: production components only. The painted studies (palettes,
+  margin, micrographics, applied A-D, Crit Library studies and organization,
+  the interaction model) are retired, kept on the
+  `archive/ui-lab-studies-2026-12` branch; the Panels page shows the
+  Treatments and Export panels. The lab-only palettes left `theme.py`.
+- UI Lab: the real Crit Library panel and every instrument are in the
+  lab, its sandbox keeps its own library (it used the user's), and the
+  Crit Library studies no longer crash.
+- One segmented-button component (`ui_widgets.seg_button`) replaces 22
+  hand-built copies across seven modules; every panel renders the same.
+- `python -m tests.perf_bench` times drawing, placing and dragging per pen
+  event against a recorded baseline (`tests/perf_baseline.json`), to catch
+  performance regressions.
 
 ## v2.1.0 (pre-release)
 

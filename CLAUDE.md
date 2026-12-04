@@ -12,6 +12,7 @@ python -m pyflakes crit_overlay packaging tests ui_lab      # lint, as CI runs i
 python -W error -m compileall -q -f crit_overlay packaging tests ui_lab
 python packaging/check_docs.py                              # Markdown links and anchors
 python -m crit_overlay --selftest                           # real run from source; exit 0 = pass
+python -m tests.perf_bench                                  # input/repaint benchmark vs tests/perf_baseline.json (offscreen)
 python -m ui_lab                                            # UI Lab: live gallery of the real widgets (dev only, not shipped)
 python -m ui_lab.docs_graphics                              # re-render the usage guide's toolbar diagram and key map (needs Edge or Chrome)
 packaging\build.bat                                         # locked build + verification + zip + SHA256SUMS
@@ -47,10 +48,17 @@ Don't change these without an issue that discusses the trade-off:
 - **Lives in the tray.** Esc backs out one step (text edit, manipulation, selection) and otherwise hides, keeping the capture and history; it never discards a capture or switches to full-monitor drawing. Only the tray's Exit quits (Esc exits only when there's no tray). A saved F9 screenshot also hides, and the next show resumes that session. One copy per session. Start with Windows is a Startup-folder shortcut, not a registry value (#14).
 - **Captures are pixel-aligned.** A capture is cropped from a full-monitor grab at its device-pixel edges (`QScreen.grabWindow` with a sub-rect rounds the size up at fractional scales), the margin is snapped to whole image pixels, and image and margin are painted into integer device rects from one edge-rounding rule in `capture.py`. Strokes are stored in the image's own coordinates, so fit scaling never lowers export resolution.
 - **Settings carry over.** Bump `SETTINGS_VERSION` and add a migration in `config.py` rather than resetting user settings.
+- **The interaction model (#37, approved 2026-12-04).**
+  - **One tool rule:** in every drawing tool a drag draws something new, even over other annotations; a click on an annotation of the tool's own kind selects it without changing tools (handles adjust it, the row edits it alone); Ctrl held is Select until it is let go.
+  - **One editing rule** for every setting, color and opacity included: the next annotation, the one just made with the active tool, or a selection alone. A painted brush stroke is never recolored.
+  - **Regions and treatments:** rectangles, ellipses and lassos are regions whose treatments (outline, fill, hatch, dim the rest) change without redrawing them. A spotlight is a region that dims; there is no separate spotlight stroke.
+  - **Crit Library drawers:** Instruments (one per instrument; its variant in the properties row), Crit notes, Presets (built-in starting points, then the user's). Variant-only built-ins stay resolvable but unlisted.
+  - **Shared settings live in one place:** line style and width in the properties row; what goes into the saved image in the Canvas HUD's Export panel.
 
 ## Project rules
 
 - **Dependencies:** prefer a mature, well-maintained open-source library to reinventing established functionality when it meaningfully improves quality, performance or maintainability. Judge each one on licensing, portability (it must ship inside the portable build), security, maintenance, integration complexity and practical benefit, not on keeping the dependency count low. Consequential dependency decisions still need the owner's approval.
+- **UI Lab:** production widgets and code paths only, checked in light and dark. Painted studies are retired once a direction ships; the last set is on the `archive/ui-lab-studies-2026-12` branch.
 - Docs to keep in sync: `README.md`, `docs/*.md`, `CHANGELOG.md`, `CLAUDE.md`, and `packaging/dist_extras/` (shipped to users; CRLF).
 - In `docs/COMPATIBILITY.md`, a row moves from **Assumed** to **Tested** only after someone actually runs it, and the row records the configuration.
 - Issue labels: `bug`, `enhancement`, `compatibility` (Windows/hardware/managed workstations), `documentation`, `tech-debt`, `release-blocker`, `awaiting-acceptance`.

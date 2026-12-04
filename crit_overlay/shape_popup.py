@@ -11,6 +11,7 @@ from .ui_widgets import PanelFrame, PanelHeader, place_popup
 SHAPE_LABELS = {
     "rect": "Rectangle",
     "ellipse": "Ellipse",
+    "lasso": "Lasso",
     "line": "Line",
     "arrow": "Arrow",
 }
