@@ -58,7 +58,7 @@ class LassoTests(CritiqueCase):
         o._set_spot(shape="lasso")
         self.draw(loop(300, 200, 100, 70))
         st = o.history.strokes[-1]
-        self.assertEqual((st.shape, st.variant), ("spotlight", "lasso"))
+        self.assertEqual((st.shape, brush.dims(st)), ("lasso", True), "a lasso region that dims")
         path, _strength = brush.spotlight_mask([st], o.capture.image_rect(), 0.6)
         self.assertFalse(path.contains(QPointF(300, 200)), "inside: not dimmed")
         self.assertTrue(path.contains(QPointF(300 + 95, 200 + 65)), "the box's corner, outside the line: dimmed")

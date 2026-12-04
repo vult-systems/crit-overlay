@@ -132,14 +132,18 @@ image analysis.
   These defaults are saved; Reset to factory defaults brings back dotted
   1.5 px lines.
 - **Lasso** (in Shapes, U cycles to it): draw a freehand outline. It closes
-  on its own and takes a fill and an outline like a rectangle or ellipse:
-  each with its own color and opacity, and the outline can be turned off.
-  It moves and resizes with Select, its whole outline scaling with it.
-- **Fills:** rectangles, ellipses and lassos can be filled. The fill swatch at the
-  end of the properties row opens the Fill panel: Fill on or off, its own
-  color and opacity, and Outline on or off for a fill-only shape. The
-  outline keeps the row's color, opacity, width and line style. Fills are
-  off to start.
+  on its own. It moves and resizes with Select, its whole outline scaling
+  with it.
+- **Regions and treatments.** A rectangle, ellipse or lasso is a region.
+  What it does is its treatments, changed at any time without redrawing
+  it: the chip at the end of the properties row opens the **Treatments**
+  panel. **Outline** (in the row's color, width and line style), **Fill**
+  (its own color and opacity), **Hatch** (diagonal or crossed lines, for
+  negative space or a plane) and **Dim the rest** (a spotlight: everything
+  outside dims, at the one strength all spotlights share). The outline
+  turns off only while something else shows the region. Set with nothing
+  selected, treatments apply to the next region; everything starts with
+  just the outline.
 - **One editing rule** for every setting, color and opacity included:
   with nothing to edit, a setting (color, opacity, line style, width, a
   tool's options) applies to the next annotation. Right after you draw one,
@@ -206,9 +210,12 @@ for spotlights; Size, Next, Opacity and Color for markers.
   solid outline or filled, in circles or squares. Auto numbers contrast
   with a filled marker and take an outlined marker's color.
 - **Spotlights** dim everything outside the shapes you draw: an ellipse,
-  a rectangle, or a **Lasso** drawn freehand around an irregular form. *Single* keeps
-  one spotlight; *Multiple* lets several share one dim. They can be moved,
-  resized and rotated with Select.
+  a rectangle, or a **Lasso** drawn freehand around an irregular form. A
+  spotlight is a region whose treatment is Dim the rest, so it can also be
+  filled or hatched, and any rectangle, ellipse or lasso becomes one with
+  Dim the rest. Switching its shape in the panel keeps it where it is.
+  *Single* keeps one spotlight; *Multiple* lets several share one dim.
+  They can be moved, resized and rotated with Select.
 - **Detail callouts** magnify part of the image in a separate view, with
   independent Zoom and Size. Drag the source or the view to place them.
 - **Outline** sets the line width of callout rings and connectors,

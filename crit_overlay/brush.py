@@ -121,7 +121,7 @@ def shape_path(stroke):
         return path
     if is_lasso(stroke):   # freehand, closed: the freehand instrument's smoothing
         return crit_kinds.stroke_smooth_path(stroke, True)
-    if stroke.shape in ("marker", "spotlight"):
+    if stroke.shape == "marker":
         (a, _), (b, _) = stroke.points[0], stroke.points[-1]
         kind = "ellipse" if stroke.variant in ("circle", "ellipse") else "rect"
         return _region_path(kind, QRectF(a, b).normalized())
@@ -148,7 +148,7 @@ def shape_path(stroke):
     return path
 
 
-ROTATABLE = ("rect", "ellipse", "text", "spotlight")
+ROTATABLE = ("rect", "ellipse", "text")
 
 
 def local_rect(stroke):
@@ -235,11 +235,6 @@ def render_shape_layer(stroke, dpr=1.0):
             paint_text(painter, stroke, color)
         elif stroke.shape == "marker":
             paint_marker(painter, stroke, color)
-        elif stroke.shape == "spotlight":
-            if stroke.extra.get("edge", True):
-                painter.setPen(stroke_pen(stroke, color))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                strokes.draw_path(painter, shape_path(stroke))
         elif stroke.shape == "callout":
             paint_callout(painter, stroke, color)
         elif crit_kinds.get(stroke.shape) is not None:
@@ -523,12 +518,74 @@ def stroke_pen(stroke, color, style=None, width=None):
                       line_style(stroke) if style is None else style, dot_weight(stroke))
 
 
-FILLABLE = ("rect", "ellipse", "lasso")
+# -- regions -------------------------------------------------------------------------------
+#
+# A rectangle, ellipse or lasso is a region; what it does is its treatments,
+# changed at any time without redrawing it: an outline, a fill, a hatch and
+# dimming everything outside it (the spotlight). They live in its extra:
+# "outline_on", "fill" with "fill_opacity", "hatch", "dim".
+
+REGIONS = ("rect", "ellipse", "lasso")
+FILLABLE = REGIONS
+HATCHES = ("hatch", "cross")
+
+
+def is_region(stroke):
+    return stroke is not None and stroke.shape in REGIONS
+
+
+def dims(stroke):
+    """A region that dims everything outside it (a spotlight)."""
+    return is_region(stroke) and bool(stroke.extra.get("dim"))
+
+
+def hatch_of(stroke):
+    h = stroke.extra.get("hatch") if is_region(stroke) else None
+    return h if h in HATCHES else None
+
+
+def treatments(stroke, defaults):
+    """A region's treatments as one dict (on: the fill), `defaults` for what
+    it doesn't set."""
+    fill = stroke.extra.get("fill")
+    return {"on": bool(fill), "color": fill or defaults["color"],
+            "opacity": float(stroke.extra.get("fill_opacity", defaults["opacity"])),
+            "outline": has_outline(stroke), "hatch": hatch_of(stroke) or "none", "dim": dims(stroke)}
+
+
+def apply_treatments(extra, t):
+    """Write treatments `t` into a region's extra. The outline turns off
+    only while something else shows the region (a fill, hatch or dim)."""
+    for key in ("fill", "fill_opacity", "outline_on", "hatch", "dim"):
+        extra.pop(key, None)
+    if t.get("on"):
+        extra.update(fill=QColor(t["color"]).name(), fill_opacity=float(t["opacity"]))
+    if t.get("hatch") in HATCHES:
+        extra["hatch"] = t["hatch"]
+    if t.get("dim"):
+        extra["dim"] = True
+    if not t.get("outline", True) and (t.get("on") or t.get("hatch") in HATCHES or t.get("dim")):
+        extra["outline_on"] = False
+
+
+def reshape(stroke, shape):
+    """The same region as another geometry, about the same place: a lasso
+    takes the rectangle's or ellipse's outline as its points, a rectangle or
+    ellipse the lasso's box. In place, on a copy."""
+    if shape == stroke.shape or shape not in REGIONS or not stroke.points:
+        return
+    if shape == "lasso":
+        poly = shape_path(stroke).toFillPolygon()
+        stroke.points = [(QPointF(p), SHAPE_PRESSURE) for p in list(poly)[:-1]]
+    elif stroke.shape == "lasso":
+        r = points_rect(stroke)
+        stroke.points = [(r.topLeft(), SHAPE_PRESSURE), (r.bottomRight(), SHAPE_PRESSURE)]
+    stroke.shape = shape
 
 
 def is_lasso(stroke):
-    """A freehand region: the Lasso shape, or a spotlight drawn as one."""
-    return stroke.shape == "lasso" or (stroke.shape == "spotlight" and stroke.variant == "lasso")
+    """A freehand region."""
+    return stroke.shape == "lasso"
 
 
 def points_rect(stroke):
@@ -538,7 +595,7 @@ def points_rect(stroke):
 
 
 def fill_color(stroke):
-    """A rectangle's or ellipse's fill, its own color and opacity, or None."""
+    """A region's fill, its own color and opacity, or None."""
     fill = stroke.extra.get("fill") if stroke.shape in FILLABLE else None
     if not fill:
         return None
@@ -548,8 +605,9 @@ def fill_color(stroke):
 
 
 def has_outline(stroke):
-    """False only for a fill-only shape."""
-    return stroke.extra.get("outline_on", True) or fill_color(stroke) is None
+    """False only for a region shown another way (a fill, hatch or dim)."""
+    return (stroke.extra.get("outline_on", True)
+            or (fill_color(stroke) is None and hatch_of(stroke) is None and not dims(stroke)))
 
 
 def composite_opacity(stroke):
@@ -560,23 +618,32 @@ def composite_opacity(stroke):
 
 
 def paint_styled_shape(painter, stroke, color):
-    """Rectangles, ellipses, lines and arrows in their line style. An arrow's
-    head stays solid, so it always reads as a head. A filled rectangle or
-    ellipse: the fill, then its outline (if any) over it, each at
-    its own opacity."""
+    """Rectangles, ellipses, lassos, lines and arrows in their line style.
+    An arrow's head stays solid, so it always reads as a head. A region:
+    its fill, its hatch, then its outline (if any) over them; a filled one
+    carries each part's opacity in the layer (composite_opacity)."""
     style = line_style(stroke)
-    fill = fill_color(stroke)
-    if fill is not None:
+    if is_region(stroke):
         path = shape_path(stroke)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.fillPath(path, fill)
-        if not has_outline(stroke):
-            return
-        color = QColor(color)
-        color.setAlphaF(max(0.01, min(1.0, stroke.opacity)))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(stroke_pen(stroke, color))
-        strokes.draw_path(painter, path)
+        fill = fill_color(stroke)
+        ink = QColor(color)
+        if fill is not None:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.fillPath(path, fill)
+            ink.setAlphaF(max(0.01, min(1.0, stroke.opacity)))
+        hatch = hatch_of(stroke)
+        if hatch is not None:
+            w = line_width(stroke)
+            painter.save()
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(crit_kinds.hatch_brush(painter, ink, max(4.0 * w, 1.0) * 1.6, w * 0.8,
+                                                    cross=hatch == "cross"))
+            painter.drawPath(path)
+            painter.restore()
+        if has_outline(stroke):
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(stroke_pen(stroke, ink))
+            strokes.draw_path(painter, path)
         return
     painter.setBrush(Qt.BrushStyle.NoBrush)
     if stroke.shape == "arrow" and style != "solid":

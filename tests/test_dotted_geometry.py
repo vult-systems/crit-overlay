@@ -32,7 +32,7 @@ class DefaultsTests(CritiqueCase):
         for mode in SHAPES + CRITIQUE:
             with self.subTest(mode=mode):
                 st = self.made(mode)
-                self.assertEqual(st.shape, mode)
+                self.assertEqual(o._tool_of(st), mode)
                 self.assertTrue(brush.is_outlined(st))
                 self.assertAlmostEqual(brush.line_width(st) * o._view_scale(), 1.5, places=6)
                 if mode == "marker":

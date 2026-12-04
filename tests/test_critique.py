@@ -143,7 +143,7 @@ class SpotlightTests(CritiqueCase):
         o._set_spot(dim=0.8, edge=False, multi=True)
         self.drag_doc((50, 50), (150, 150))
         self.drag_doc((400, 200), (550, 350))
-        self.assertEqual([s.shape for s in o.history], ["spotlight", "spotlight"])
+        self.assertEqual([brush.dims(s) for s in o.history], [True, True], "regions that dim")
         self.assertEqual(self.shown(100, 100)[:3], GRAB_COLOR.getRgb()[:3], "full strength inside")
         self.assertLess(self.shown(300, 100)[1], 80, "dimmed outside")
         self.assertEqual(self.shown(475, 275)[:3], GRAB_COLOR.getRgb()[:3], "every spotlight is a hole")
@@ -159,13 +159,13 @@ class SpotlightTests(CritiqueCase):
         self.drag_doc((50, 50), (150, 150))
         first = o.history.strokes[-1]
         self.drag_doc((300, 100), (400, 200))
-        self.assertEqual(len([st for st in o.history if st.shape == "spotlight"]), 1)
+        self.assertEqual(len([st for st in o.history if brush.dims(st)]), 1)
         self.assertLess(self.shown(100, 100)[1], 120, "the first one is gone")
         o.undo()
         self.assertIs(o.history.strokes[-1], first, "one undo step brings it back")
         self.panel().spot_multi[True].click()
         self.drag_doc((300, 100), (400, 200))
-        self.assertEqual(len([st for st in o.history if st.shape == "spotlight"]), 2)
+        self.assertEqual(len([st for st in o.history if brush.dims(st)]), 2)
 
     def test_overlapping_spotlights_dim_once(self):
         o = self.o
@@ -187,18 +187,18 @@ class SpotlightTests(CritiqueCase):
         pop.spot_dim.setValue(80)
         self.assertLess(self.shown(300, 100)[1], before - 40, "Dim repaints every spotlight at once")
         o._set_spot(shape="rect")
-        self.assertEqual(o.history.strokes[-1].variant, "rect", "the one just drawn changes")
+        self.assertEqual(o.history.strokes[-1].shape, "rect", "the one just drawn changes, not redrawn")
         self.assertEqual(self.shown(55, 55)[:3], GRAB_COLOR.getRgb()[:3], "its corner is lit now")
         pop.sync()
         pop.spot_edge.click()
-        self.assertTrue(o.history.strokes[-1].extra["edge"])
+        self.assertTrue(brush.has_outline(o.history.strokes[-1]))
         o._set_mode("select")
         self.click_doc(100, 100)
         pop.sync()
         self.assertEqual(pop.tool(), "spotlight")
         self.assertTrue(pop.spot_shape["rect"].isChecked(), "the panel shows the selected one")
         pop.spot_shape["ellipse"].click()
-        self.assertEqual(o.selection.variant, "ellipse", "and edits it")
+        self.assertEqual(o.selection.shape, "ellipse", "and edits it")
 
     def test_move_resize_rotate_and_undo(self):
         o = self.o
@@ -206,7 +206,7 @@ class SpotlightTests(CritiqueCase):
         self.drag_doc((50, 50), (150, 150))
         o._set_mode("select")
         self.click_doc(100, 100)
-        self.assertEqual(o.selection.shape, "spotlight")
+        self.assertTrue(brush.dims(o.selection))
         self.drag_doc((100, 100), (300, 120))
         self.assertEqual(self.shown(300, 120)[:3], GRAB_COLOR.getRgb()[:3], "the hole moved")
         o._set_rotation(30)
@@ -419,7 +419,7 @@ class CalloutSizingTests(CritiqueCase):
         o._set_mode("spotlight")
         self.drag_doc((300, 100), (380, 160))
         sp = o.history.strokes[-1]
-        self.assertEqual(sp.shape, "spotlight")
+        self.assertTrue(brush.dims(sp))
         self.assertAlmostEqual(sp.size * o._view_scale(), 1.5, places=6)
         pop.sync()
         pop.spot_outline.setValue(3.0)

@@ -999,7 +999,9 @@ class Overlay(QWidget):
         self.callout_lines = True
         # A rectangle's or ellipse's fill: off to start, its own color and
         # opacity; outline False draws the fill alone.
-        self.shape_fill = {"on": False, "color": C.DEFAULT_COLOR, "opacity": 0.3, "outline": True}
+        # The next region's treatments (Shapes tool): fill, outline, hatch, dim.
+        self.shape_fill = {"on": False, "color": C.DEFAULT_COLOR, "opacity": 0.3, "outline": True,
+                           "hatch": "none", "dim": False}
 
     @property
     def line_style(self):
@@ -1378,7 +1380,7 @@ class Overlay(QWidget):
         "spotlight": ("critique", "spot_dim", "line_style", "outline", "color"),
         "callout": ("critique", "callout_zoom", "line_style", "outline", "color"),
         "select_marker": ("critique", "marker_size", "marker_next", "opacity", "color"),
-        "select_spotlight": ("critique", "spot_dim", "line_style", "outline", "rotation", "color"),
+        "select_spotlight": ("critique", "spot_dim", "line_style", "outline", "rotation", "color", "fill"),
         "select_callout": ("critique", "callout_zoom", "line_style", "outline", "color"),
         "select_freehand": ("opacity", "color"),
         "select_none": ("select_shape", "hint"),
@@ -1631,7 +1633,7 @@ class Overlay(QWidget):
         self.fill_btn = ChipButton(w, icon_size=16)
         self.fill_btn.setFixedWidth(56)
         self.fill_btn.clicked.connect(lambda: self._show_fill_popup(self.fill_btn))
-        self._hoverable(self.fill_btn, "Fill: on or off, its own color and opacity, outline on or off")
+        self._hoverable(self.fill_btn, "Treatments: outline, fill, hatch, dim the rest (a spotlight)")
         h.addWidget(self.fill_btn)
 
         w, h = section("select_shape")
@@ -1756,7 +1758,9 @@ class Overlay(QWidget):
                 shared = names if shared is None else shared & names
             return tuple(n for n in self._GROUP_PROPS if n in (shared or ()))
         names = self._PROPS.get(ctx, ())
-        if ctx == "shape" and self.mode not in brush.FILLABLE:
+        if ctx == "shape" and self.mode not in brush.REGIONS:
+            names = tuple(n for n in names if n != "fill")
+        if ctx == "select_shape" and not brush.is_region(self.selection):
             names = tuple(n for n in names if n != "fill")
         if ctx in ("kit", "select_kit"):
             tool = self._kit_tool()
@@ -1775,6 +1779,9 @@ class Overlay(QWidget):
                 # first; naming (names, label text, the Names switch) waits
                 # for a wider toolbar.
                 names = tuple(n for n in names if n not in ("kit_marks", "kit_labels", "kit_text"))
+        if ctx == "select_spotlight" and getattr(self, "_density", "full") == "compact":
+            # Compact: its rotation handle turns it; the field waits for a wider toolbar.
+            names = tuple(n for n in names if n != "rotation")
         return names
 
     def _row_widths(self):
@@ -1816,6 +1823,8 @@ class Overlay(QWidget):
             return "select_kit"
         if s.shape == "text":
             return "select_text"
+        if brush.dims(s):
+            return "select_spotlight"   # a region that dims: the spotlight's row
         if s.shape in CRITIQUE:
             return "select_" + s.shape
         return "select_shape" if sel_mod.rotatable(s) else "select_line"
@@ -2800,7 +2809,7 @@ class Overlay(QWidget):
         kind = self._tool_kind(self.mode)
         tol = self._select_tolerance()
         return next((st for st in reversed(list(self.history))
-                     if self._tool_kind(st.shape) == kind and sel_mod.hit(st, pos, tol)), None)
+                     if self._tool_kind(self._tool_of(st)) == kind and sel_mod.hit(st, pos, tol)), None)
 
     def _pick(self, st):
         """Select `st` in its own tool: its settings edit it alone."""
@@ -2820,7 +2829,8 @@ class Overlay(QWidget):
         if self.pass_through:
             return True
         sel = self.selection
-        if sel is not None and self._tool_kind(sel.shape) == self._tool_kind(self.mode) and self._handle_press(pos):
+        if (sel is not None and self._tool_kind(self._tool_of(sel)) == self._tool_kind(self.mode)
+                and self._handle_press(pos)):
             return True
         if self.mode == "marker":
             hit = self._own_hit(pos)
@@ -2844,7 +2854,7 @@ class Overlay(QWidget):
             self._spring_from = tool   # mid-gesture: when it ends
             return
         keep = self.selection if (self.selection is not None and not self.group
-                                  and self._tool_kind(self.selection.shape) == self._tool_kind(tool)) else None
+                                  and self._tool_kind(self._tool_of(self.selection)) == self._tool_kind(tool)) else None
         self._set_mode(tool)
         if keep is not None and self.history.contains(keep):
             self._pick(keep)
@@ -2924,7 +2934,7 @@ class Overlay(QWidget):
                                              constrain=bool(mods & Qt.KeyboardModifier.ShiftModifier),
                                              centered=bool(mods & Qt.KeyboardModifier.AltModifier))
         if drag["kind"] in ("move", "resize") and self._floating is not None and self._floating.shape is not None \
-                and self._floating.shape != "spotlight":
+                and not brush.dims(self._floating):
             new = self._stroke_window_rect(self._floating)
             old = self._float_dirty_old
             if old is None:   # the first move: the original leaves its place
@@ -4067,12 +4077,22 @@ class Overlay(QWidget):
         has its own."""
         return "shape" if shape in SHAPES else shape
 
+    def _stroke_family(self, st):
+        """An annotation's settings family: a region that dims is the
+        spotlight's (its edge's line and width), the rest by shape."""
+        return "spotlight" if brush.dims(st) else self._family(st.shape)
+
+    @staticmethod
+    def _tool_of(st):
+        """The tool that makes an annotation like `st`."""
+        return "spotlight" if brush.dims(st) else st.shape
+
     def _context_family(self):
         """The family the properties row edits: the selection's, or the
         active tool's."""
         if self.mode == "select":
             s = self.selection
-            return self._family(s.shape) if s is not None and s.shape not in (None, "text") else None
+            return self._stroke_family(s) if s is not None and s.shape not in (None, "text") else None
         if self.mode in SHAPES or self.mode in CRITIQUE:
             return self._family(self.mode)
         return None
@@ -4082,9 +4102,9 @@ class Overlay(QWidget):
         family, or with its tool active, the one just made; else None."""
         s = self.selection
         if self.mode == "select" or (s is not None and self._is_selected(s)):
-            return s if s is not None and self._family(s.shape) == family and self.history.contains(s) else None
+            return s if s is not None and self._stroke_family(s) == family and self.history.contains(s) else None
         t = self._last_made
-        if (family != "marker" and t is not None and t.shape == self.mode and self._family(t.shape) == family
+        if (family != "marker" and t is not None and self._tool_of(t) == self.mode and self._stroke_family(t) == family
                 and self.history.contains(t)):
             return t
         return None
@@ -4101,7 +4121,7 @@ class Overlay(QWidget):
         or the same family), as one undo step."""
         if self.group:
             if apply is not None:
-                fits = group_filter or (lambda m: self._family(m.shape) == family)
+                fits = group_filter or (lambda m: self._stroke_family(m) == family)
                 self._modify_group(apply, fits, merge_key)
             self._sync_critique_widgets()
             self.update()
@@ -4165,8 +4185,8 @@ class Overlay(QWidget):
             "marker_size": round(brush.local_rect(m).height() * self._view_scale()) if m is not None
             else self.marker_size,
             "marker_outline": self.outline_for("marker"),
-            "spot_shape": sp.variant if sp is not None else self.spot_shape,
-            "spot_edge": sp.extra.get("edge", True) if sp is not None else self.spot_edge,
+            "spot_shape": sp.shape if sp is not None else self.spot_shape,
+            "spot_edge": brush.has_outline(sp) if sp is not None else self.spot_edge,
             "spot_line": brush.line_style(sp) if sp is not None else self.line_styles["spotlight"],
             "callout_shape": co.variant if co is not None else self.callout_shape,
             "callout_mag": brush.callout_zoom(co) if co is not None else self.callout_mag,
@@ -4268,9 +4288,11 @@ class Overlay(QWidget):
 
         def apply(st):
             if "shape" in own:
-                st.variant = own["shape"]
+                brush.reshape(st, own["shape"])   # the same place, without redrawing it
             if "edge" in own:
-                st.extra["edge"] = own["edge"]
+                t = brush.treatments(st, self.shape_fill)
+                t["outline"] = own["edge"]
+                brush.apply_treatments(st.extra, t)
         self._edit("spotlight", defaults, apply)
 
     def _set_callout(self, **values):
@@ -4331,50 +4353,60 @@ class Overlay(QWidget):
         self._edit(family, lambda: self.outlines.__setitem__(family, px), apply, "outline",
                    group_filter=lambda m: m.shape in SHAPES or m.shape in CRITIQUE)
 
+    def _region_target(self):
+        """The region the treatments edit: the selected one (with Select, or
+        picked in its tool), or the one just made with the active tool."""
+        s = self.selection
+        if brush.is_region(s) and self.history.contains(s) and (self.mode == "select" or self._is_selected(s)):
+            return s
+        t = self._last_made
+        if self.mode != "select" and brush.is_region(t) and self._tool_of(t) == self.mode and self.history.contains(t):
+            return t
+        return None
+
     def fill_state(self):
-        """The fill the Fill panel and chip show: the rectangle or ellipse
-        it edits (selected, or just made), otherwise the next one's."""
-        t = self._edit_target("shape")
+        """A region's treatments, which the Treatments panel and the row's
+        chip show: the region they edit, otherwise the next one's (the
+        Shapes tool's). Keys: on (the fill), color, opacity, outline, hatch,
+        dim."""
+        t = self._region_target()
         if self.group:
-            t = next((m for m in self.group if m.shape in brush.FILLABLE), None)
-        if t is not None and t.shape in brush.FILLABLE:
-            fill = t.extra.get("fill")
-            return {"on": bool(fill), "color": fill or self.shape_fill["color"],
-                    "opacity": float(t.extra.get("fill_opacity", self.shape_fill["opacity"])),
-                    "outline": brush.has_outline(t)}
+            t = next((m for m in self.group if brush.is_region(m)), None)
+        if t is not None:
+            return brush.treatments(t, self.shape_fill)
         return dict(self.shape_fill)
 
     def _set_fill(self, **values):
-        """Fill on or off, its color, its opacity, or the outline on or off,
-        by the rule above. A fill-only shape needs its fill: turning the
-        fill off brings the outline back, and the outline turns off only
-        with a fill."""
-        new = self.fill_state()
-        new.update(values)
-        if not new["on"]:
-            new["outline"] = True
-
-        def defaults():
-            self.shape_fill.update(new)
+        """Change a region's treatments without redrawing it, by the rule
+        above: the fill (on, color, opacity), the outline, the hatch, the
+        dim (a spotlight). The outline turns off only while something else
+        shows the region."""
+        merge = "fill_opacity" if set(values) == {"opacity"} else None
 
         def apply(s):
-            if s.shape not in brush.FILLABLE:
+            if not brush.is_region(s):
                 return
-            # Each shape keeps what wasn't changed (a multi-selection's
+            # Each region keeps what wasn't changed (a multi-selection's
             # members their own colors when only the opacity moves).
-            own = {"on": bool(s.extra.get("fill")), "color": s.extra.get("fill") or new["color"],
-                   "opacity": float(s.extra.get("fill_opacity", new["opacity"])), "outline": brush.has_outline(s)}
+            own = brush.treatments(s, self.shape_fill)
             own.update(values)
-            if not own["on"]:
-                own["outline"] = True
-            for key in ("fill", "fill_opacity", "outline_on"):
-                s.extra.pop(key, None)
-            if own["on"]:
-                s.extra.update(fill=QColor(own["color"]).name(), fill_opacity=float(own["opacity"]),
-                               outline_on=bool(own["outline"]))
-        self._edit("shape", defaults, apply, "fill_opacity" if set(values) == {"opacity"} else None,
-                   group_filter=lambda m: m.shape in brush.FILLABLE)
+            brush.apply_treatments(s.extra, own)
+
+        if self.group:
+            self._modify_group(apply, brush.is_region, merge)
+        else:
+            target = self._region_target()
+            if not self._is_selected(target):
+                new = self.fill_state()
+                new.update(values)
+                if not (new["on"] or new["hatch"] in brush.HATCHES or new["dim"]):
+                    new["outline"] = True
+                self.shape_fill.update(new)
+            if target is not None:
+                self._modify_target(target, apply, merge)
         self._sync_fill()
+        self._sync_critique_widgets()
+        self.update()
 
     def _sync_fill(self):
         btn = getattr(self, "fill_btn", None)
@@ -4527,10 +4559,10 @@ class Overlay(QWidget):
 
     def _visible_spotlights(self):
         hidden = self._hidden_stroke
-        out = [st for st in self.history if st.shape == "spotlight" and st is not hidden
+        out = [st for st in self.history if brush.dims(st) and st is not hidden
                and id(st) not in self._hidden_ids]
         for extra in (self._floating, self.current, *self._floating_group):
-            if extra is not None and extra.shape == "spotlight" and len(extra.points) >= 2:
+            if extra is not None and brush.dims(extra) and len(extra.points) >= 2:
                 out.append(extra)
         return out
 
@@ -5276,7 +5308,7 @@ class Overlay(QWidget):
                 canvas = self._build_canvas()
             finally:
                 brush.set_callout_source(self._callout_image())
-        spots = [st for st in self.history if st.shape == "spotlight"]
+        spots = [st for st in self.history if brush.dims(st)]
         dim = brush.spotlight_mask(spots, self.capture.image_rect(), self.spot_dim)
         out = capture_mod.compose_export(self.capture, canvas, self._canvas_origin, self._margin_px(),
                                          margin_fill, backdrop,
@@ -5938,9 +5970,8 @@ class Overlay(QWidget):
         self.current = Stroke(self.color, base / self._view_scale(), strength, use_eraser, shape)
         if shape is not None:
             self.current.extra = {"line": self.line_styles["shape"], "outline": True}
-            f = self.shape_fill
-            if shape in brush.FILLABLE and f["on"]:
-                self.current.extra.update(fill=f["color"], fill_opacity=f["opacity"], outline_on=f["outline"])
+            if shape in brush.REGIONS:
+                brush.apply_treatments(self.current.extra, self.shape_fill)
         self._live_layer = None
         self._live_layer_origin = None
         if shape is not None:
@@ -6005,8 +6036,10 @@ class Overlay(QWidget):
         # spotlight edge or callout ring is a frame.
         st = Stroke(self.color, self.outlines[self.mode] / self._view_scale(), 1.0, shape=self.mode)
         if self.mode == "spotlight":
-            st.variant = self.spot_shape
-            st.extra = {"edge": self.spot_edge, "line": self.line_styles["spotlight"], "outline": True}
+            # A region (its shape the tool's) whose treatment is the dimming.
+            st.shape = self.spot_shape if self.spot_shape in brush.REGIONS else "ellipse"
+            st.extra = {"line": self.line_styles["spotlight"], "outline": True}
+            brush.apply_treatments(st.extra, {"dim": True, "outline": self.spot_edge})
         else:
             st.variant = self.callout_shape
             st.extra = {"lines": self.callout_lines, "line": self.line_styles["callout"], "outline": True}
@@ -6103,7 +6136,7 @@ class Overlay(QWidget):
             return
         layer = brush.render_shape_layer(stroke, self._canvas_dpr())
         self._live_layer, self._live_layer_origin = layer if layer else (None, None)
-        if stroke.shape == "spotlight":
+        if brush.dims(stroke):
             self.update()  # the dimming covers the whole image
         else:
             self.update(old.united(self._shape_dirty_rect()))
@@ -6236,7 +6269,8 @@ class Overlay(QWidget):
                     self._set_selection(None)   # a click on nothing lets it go
             if finished.shape == "callout" and finished.points:
                 self._finish_callout(finished)
-            elif finished.shape is not None and brush.shape_is_degenerate(finished, 2.0 / self._view_scale()):
+            elif (finished.shape is not None and finished.points
+                  and brush.shape_is_degenerate(finished, 2.0 / self._view_scale())):
                 # A click without a drag: nothing to commit.
                 finished.points = []
             self.current = None
@@ -6256,8 +6290,8 @@ class Overlay(QWidget):
                 self._sync_text_bar()
                 self.update()
                 return
-            replaced = ([st for st in self.history if st.shape == "spotlight"]
-                        if finished.points and finished.shape == "spotlight" and not self.spot_multi else [])
+            replaced = ([st for st in self.history if brush.dims(st)]
+                        if finished.points and brush.dims(finished) and not self.spot_multi else [])
             if replaced:
                 self.history.change(replaced, [finished])
                 self._rebuild_canvas()

@@ -19,6 +19,10 @@ CTRL = Qt.KeyboardModifier.ControlModifier
 
 
 class ToolRuleTests(LibraryCase):
+    def tearDown(self):
+        self.assertIsNone(self.o.current, "every gesture ended cleanly")
+        super().tearDown()
+
     def ctrl_drag(self, a, b, steps=4):
         o = self.o
         va, vb = self.view(*a), self.view(*b)

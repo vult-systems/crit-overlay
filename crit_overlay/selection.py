@@ -73,7 +73,7 @@ def rotatable(stroke):
     return stroke is not None and stroke.shape in brush.ROTATABLE
 
 
-FILLED = ("marker", "spotlight", "callout")  # hit anywhere inside, not only on the outline
+FILLED = ("marker", "callout")  # hit anywhere inside, not only on the outline (and regions shown inside)
 
 
 def hit(stroke, pos, tolerance):
@@ -95,7 +95,8 @@ def hit(stroke, pos, tolerance):
         return crit_kinds.hit_path(kind, stroke, tolerance).contains(pos)
     if stroke.shape == "callout":
         return callout_part_at(stroke, pos, tolerance) is not None
-    if stroke.shape in FILLED or brush.fill_color(stroke) is not None:   # a filled shape: anywhere inside
+    if (stroke.shape in FILLED or brush.fill_color(stroke) is not None or brush.hatch_of(stroke) is not None
+            or brush.dims(stroke)):   # shown inside (a fill, hatch, a spotlight): anywhere inside
         return _filled_hit(brush.shape_path(stroke), pos, tolerance)
     if stroke.shape == "text":
         return brush.text_rect(stroke).adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(pos)

@@ -4,6 +4,12 @@
 
 **Changed**
 
+- Regions and treatments: rectangles, ellipses and lassos are regions
+  whose treatments (outline, fill, hatch, dim the rest) change at any time
+  without redrawing them, in the Treatments panel (was the Fill panel).
+  A spotlight is a region that dims, so it can be filled or hatched, and
+  any region can become a spotlight; switching a spotlight's shape keeps
+  it in place.
 - One tool rule for every drawing tool: a drag always draws something new,
   even over other annotations (an instrument tool used to move the
   instrument under the press instead), and a click on an annotation of the
