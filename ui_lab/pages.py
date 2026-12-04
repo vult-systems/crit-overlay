@@ -28,7 +28,7 @@ from crit_overlay.ui_widgets import (ChipButton, Collapsible, HatchRule, HexVali
                                      size_field)
 
 from .layout import FlowLayout, LabCombo, Plate, card, row, specimen
-from . import applied, library_studies, margin_studies, micrographics, organize_studies, studies
+from . import applied, interaction_studies, library_studies, margin_studies, micrographics, organize_studies, studies
 from .sandbox import KIT_MODES, MODES, embed, fresh, sample_image
 
 
@@ -961,6 +961,24 @@ class LibraryOrganizationPage(Page):
         organize_studies.build(self)
 
 
+class InteractionModelPage(Page):
+    title, group = "Interaction model", "Studies in progress"
+    blurb = ("One cohesive model for the product review (issue #37): one rule for what a tool does to existing "
+             "work, regions with treatments instead of overlapping region tools, the library as instruments, "
+             "Crit notes and presets, and one place for export. Built from production widgets and rendering, "
+             "acting on the sandbox. Lab only until the direction is chosen.")
+
+    def build(self):
+        interaction_studies.build(self)
+
+    def shown(self):
+        interaction_studies.shown(self)
+
+    def refresh(self):
+        super().refresh()
+        interaction_studies.refresh(self)
+
+
 PAGES = (TokensPage, PaletteStudiesPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage,
-         PanelsPage, LayoutPage, LibraryStudiesPage, LibraryOrganizationPage, MarginStudiesPage, MicrographicsPage,
-         AppliedPage)
+         PanelsPage, LayoutPage, InteractionModelPage, LibraryStudiesPage, LibraryOrganizationPage,
+         MarginStudiesPage, MicrographicsPage, AppliedPage)
