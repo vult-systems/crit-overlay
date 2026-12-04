@@ -256,8 +256,9 @@ class CritiqueRowTests(CritiqueCase):
                          {"critique", "callout_zoom", "line_style", "outline", "color"})
         o.callout_zoom_field.setValue(350)
         self.assertEqual((o.callout_mag, pop.callout_zoom.value()), (3.5, 350))
-        pop.callout_outline.setValue(4.0)
-        self.assertEqual((o.outlines["callout"], o.outline_field.value()), (4.0, 4.0))
+        o.outline_field.setValue(4.0)
+        self.assertEqual(o.outlines["callout"], 4.0)
+        self.assertFalse(hasattr(pop, "callout_outline"), "one place for it: the row")
         o.critique_tool_btns["spotlight"].click()
         self.assertEqual({n for n, w in o._props_sections.items() if not w.isHidden()},
                          {"critique", "spot_dim", "line_style", "outline", "color"})
@@ -322,9 +323,8 @@ class EditRuleTests(CritiqueCase):
         o = self.o
         o._set_mode("spotlight")
         self.drag_doc((100, 100), (220, 200))
-        pop = self.panel()
-        pop.spot_style["dashed"].click()
-        pop.spot_outline.setValue(3)
+        o.line_style_btns["dashed"].click()        # the properties row
+        o.outline_field.setValue(3)
         sp = o.history.strokes[-1]
         self.assertEqual(brush.line_style(sp), "dashed")
         self.assertAlmostEqual(brush.line_width(sp) * o._view_scale(), 3, places=6)

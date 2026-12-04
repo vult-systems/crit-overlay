@@ -31,11 +31,9 @@ from PySide6.QtWidgets import QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from . import brush
 from . import icons
-from . import strokes
 from . import theme
 from .instrument import CritiqueDiagram
-from .ui_widgets import (HatchRule, MenuRow, PanelFrame, PanelHeader, ScrubField, percent_field, place_popup, px_field,
-                         seg_row)
+from .ui_widgets import MenuRow, PanelFrame, PanelHeader, ScrubField, percent_field, place_popup, px_field, seg_row
 
 CRITIQUE_NAMES = {"callout": "Detail callout", "spotlight": "Spotlight", "marker": "Numbered marker"}
 SHORT_NAMES = {"callout": "Callout", "spotlight": "Spotlight", "marker": "Marker"}
@@ -191,15 +189,8 @@ class CritiquePopup(PanelFrame):
         self.callout_lines = _toggle(page, "Connector lines", "Lines joining the region to its magnified view",
                                      lambda: self._do(o._set_callout, lines=not o.critique_state()["callout_lines"]))
         pv.addWidget(self.callout_lines)
-        pv.addWidget(HatchRule(page))
-        row, self.callout_style = seg_row(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
-                                       lambda st: self._do(o._set_line_style, st, "callout"),
-                                       "Outline and connector lines")
-        pv.addLayout(_labelled(page, "LINE", row))
-        self.callout_outline = _track(outline_field(page, "Outline width of the region, its view and the "
-                                                    "connectors (not the view's size)"))
-        self.callout_outline.valueChanged.connect(lambda val: self._do(o._set_outline, val, "callout"))
-        pv.addWidget(self.callout_outline)
+        # Its line style and outline width are the properties row's, as for
+        # every annotation with an outline.
         self._add("callout", page)
 
         # -- spotlight ----------------------------------------------------------------------
@@ -210,15 +201,10 @@ class CritiquePopup(PanelFrame):
         self.spot_dim = _track(dim_field(page))
         self.spot_dim.valueChanged.connect(lambda val: self._do(o._set_spot, dim=val / 100.0))
         pv.addWidget(self.spot_dim)
-        self.spot_edge = _toggle(page, "Edge outline", "Outline the spotlight in the current color",
+        self.spot_edge = _toggle(page, "Edge outline", "Outline the spotlight in the current color (its line "
+                                 "style and width are in the properties row)",
                                  lambda: self._do(o._set_spot, edge=not o.critique_state()["spot_edge"]))
         pv.addWidget(self.spot_edge)
-        row, self.spot_style = seg_row(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
-                                    lambda st: self._do(o._set_line_style, st, "spotlight"), "The edge outline's line")
-        pv.addLayout(_labelled(page, "LINE", row))
-        self.spot_outline = _track(outline_field(page, "Width of the spotlight's edge outline"))
-        self.spot_outline.valueChanged.connect(lambda val: self._do(o._set_outline, val, "spotlight"))
-        pv.addWidget(self.spot_outline)
         row, self.spot_multi = seg_row(page, ((False, "Single"), (True, "Multiple")),
                                     lambda m: self._do(o._set_spot, multi=m),
                                     "Single: a new spotlight replaces the last. Multiple: they add up")
@@ -295,16 +281,9 @@ class CritiquePopup(PanelFrame):
         if st["callout_view"] is not None:
             self.callout_size.setValue(st["callout_view"], emit=False)
         self.callout_lines.set_indicator("check", bool(st["callout_lines"]))
-        check(self.callout_style, st["line_style"])
-        self.callout_outline.setValue(o.outline_for("callout"), emit=False)
         check(self.spot_shape, st["spot_shape"])
         self.spot_dim.setValue(round(o.spot_dim * 100), emit=False)
         self.spot_edge.set_indicator("check", bool(st["spot_edge"]))
-        check(self.spot_style, st["spot_line"])
-        self.spot_outline.setValue(o.outline_for("spotlight"), emit=False)
-        for b in self.spot_style.values():
-            b.setEnabled(bool(st["spot_edge"]))
-        self.spot_outline.setEnabled(bool(st["spot_edge"]))
         check(self.spot_multi, o.spot_multi)
         check(self.marker_look, st["marker_look"])
         check(self.marker_style, st["marker_style"])

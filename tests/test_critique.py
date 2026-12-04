@@ -406,8 +406,8 @@ class CalloutSizingTests(CritiqueCase):
         pop = o._critique_popup
         self.addCleanup(pop.close)
         steps = len(o.history.undo_stack)
-        pop.callout_outline.setValue(6.0)
-        pop.callout_outline.setValue(6.5)
+        o.outline_field.setValue(6.0)          # the properties row: the one place for it
+        o.outline_field.setValue(6.5)
         co = o.history.strokes[-1]
         self.assertAlmostEqual(co.size * o._view_scale(), 6.5, places=6, msg="the callout just made")
         self.assertEqual(co.extra["dest"], dest, "the outline is not the view's size")
@@ -421,8 +421,7 @@ class CalloutSizingTests(CritiqueCase):
         sp = o.history.strokes[-1]
         self.assertTrue(brush.dims(sp))
         self.assertAlmostEqual(sp.size * o._view_scale(), 1.5, places=6)
-        pop.sync()
-        pop.spot_outline.setValue(3.0)
+        o.outline_field.setValue(3.0)
         self.assertAlmostEqual(o.history.strokes[-1].size * o._view_scale(), 3.0, places=6)
 
     def test_placed_in_an_asymmetric_margin(self):

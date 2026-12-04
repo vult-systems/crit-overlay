@@ -300,7 +300,7 @@ class InstrumentTests(CaptureCase):
         self.assertAlmostEqual(o.callout_mag, 3.0)
         pop.callout_shape["rect"].click()
         self.assertEqual(o.callout_shape, "rect")
-        pop.callout_style["solid"].click()
+        o.line_style_btns["solid"].click()       # the row: a callout's line style is there
         self.assertEqual((o.line_styles["callout"], o.line_style), ("solid", "dotted"), "the callout's own")
         o.critique_tool_btns["spotlight"].click()
         self.assertEqual((o.mode, pop.name.text()), ("spotlight", "Spotlight"))

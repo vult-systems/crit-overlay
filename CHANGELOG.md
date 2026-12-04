@@ -10,6 +10,9 @@
   A spotlight is a region that dims, so it can be filled or hatched, and
   any region can become a spotlight; switching a spotlight's shape keeps
   it in place.
+- Line style and outline width for callouts and spotlights live in the
+  properties row only, as for shapes; the critique panel keeps each tool's
+  own settings.
 - One tool rule for every drawing tool: a drag always draws something new,
   even over other annotations (an instrument tool used to move the
   instrument under the press instead), and a click on an annotation of the

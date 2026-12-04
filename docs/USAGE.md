@@ -126,9 +126,10 @@ image analysis.
   anything erased across them.
 - **Geometry is dotted by default:** rectangles, ellipses, lines, arrows,
   callouts, spotlight edges, markers and composition guides start as 1.5 px
-  dots. Solid and Dashed are in the properties row (shapes) or the critique
-  panel. **Width** sets a shape's line width, apart from the brush size; a
-  dotted line's dots are exactly that wide, on screen and in the export.
+  dots. Solid and Dashed are in the properties row for every tool with an
+  outline (markers have their own look). **Width** sets the line width,
+  apart from the brush size; a dotted line's dots are exactly that wide,
+  on screen and in the export.
   These defaults are saved; Reset to factory defaults brings back dotted
   1.5 px lines.
 - **Lasso** (in Shapes, U cycles to it): draw a freehand outline. It closes
@@ -194,14 +195,17 @@ image analysis.
 Press **K** (it cycles the three) or use the critique button on the
 toolbar. The properties row shows all three tools: Detail callout,
 Spotlight and Numbered marker. Picking one opens its **critique panel**,
-with a diagram of what it will do and every setting; click the active tool
-again to close or reopen the panel. Starting an annotation closes the panel
+with a diagram of what it will do and the tool's own settings; click the
+active tool again to close or reopen the panel. Starting an annotation closes the panel
 and keeps the tool. With a marker, spotlight or callout selected, the panel
 shows and edits that one.
 
-The row also has quick controls for the current tool, sharing one state
-with the panel: Zoom, Outline and Color for callouts; Dim, Outline and Color
-for spotlights; Size, Next, Opacity and Color for markers.
+The properties row holds what every annotation with an outline shares,
+line style and outline width among it, plus quick controls sharing one
+state with the panel: Zoom for callouts, Dim for spotlights, Size and Next
+for markers. The panel keeps what is the tool's own: a callout's shape,
+view size and connectors; a spotlight's shape, edge and Single or
+Multiple; a marker's look and numbering.
 
 - **Numbered markers** count up as you place them. Shift+N restarts at 1.
   **Next** steps one number at a time when you drag or scroll it, over
