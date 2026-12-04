@@ -19,17 +19,17 @@ configuration becomes reusable shorthand.
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QTransform
 from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QSizePolicy,
-                               QToolButton, QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget)
 
 from . import crit_kinds
 from . import icons
 from . import library as library_mod
 from . import theme
 from .models import Stroke
-from .ui_widgets import MenuRow, PanelHeader, place_popup, popup_frame
+from .ui_widgets import MenuRow, PanelHeader, place_popup, popup_frame, seg_button
 
 PANEL_WIDTH = 344
 ALL_AREAS = ""   # the discipline filter: every discipline
@@ -65,15 +65,8 @@ class DisciplineChips(QWidget):
                 w.deleteLater()
         self.buttons = {}
         for i, (key, label) in enumerate(items):
-            b = QToolButton(self)
-            b.setObjectName("Seg")
-            b.setText(label)
-            b.setToolTip(label)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            b.setMinimumWidth(0)
-            b.clicked.connect(lambda checked=False, k=key: self._on_pick(k))
+            b = seg_button(self, label, label, lambda checked=False, k=key: self._on_pick(k), checkable=True,
+                           fill=True)
             self._grid.addWidget(b, i // self.COLUMNS, i % self.COLUMNS)
             self.buttons[key] = b
 
@@ -184,19 +177,11 @@ class LibraryPanel:
         self.category = "All"
         self.chips = {}
         for name in CATEGORIES:
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            if name == "All":
-                b.setText(name)
-            else:   # glyph chips, as in the L3 study: the names fit nowhere else
-                b.setIcon(icons.build_icon(CATEGORY_GLYPHS[name], active_color="active_ink"))
-                b.setIconSize(QSize(16, 16))
-                b.setToolTip(name)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            b.setMinimumWidth(0)
-            b.clicked.connect(lambda checked=False, n=name: self._set_category(n))
+            # Glyph chips, as in the L3 study: the names fit nowhere else.
+            glyph = None if name == "All" else icons.build_icon(CATEGORY_GLYPHS[name], active_color="active_ink")
+            b = seg_button(pop, name if glyph is None else "", "" if glyph is None else name,
+                           lambda checked=False, n=name: self._set_category(n), checkable=True, icon=glyph,
+                           fill=True)
             chips.addWidget(b)
             self.chips[name] = b
         v.addLayout(chips)
@@ -212,10 +197,7 @@ class LibraryPanel:
         self.new_disc_field.setMaxLength(40)
         self.new_disc_field.returnPressed.connect(self._add_discipline)
         new_row.addWidget(self.new_disc_field, 1)
-        self.new_disc_btn = QToolButton(pop)
-        self.new_disc_btn.setObjectName("Seg")
-        self.new_disc_btn.setText("Add")
-        self.new_disc_btn.clicked.connect(self._add_discipline)
+        self.new_disc_btn = seg_button(pop, "Add", slot=self._add_discipline)
         new_row.addWidget(self.new_disc_btn)
         self.new_disc_host = QWidget(pop)
         self.new_disc_host.setLayout(new_row)
@@ -227,6 +209,8 @@ class LibraryPanel:
         v.addWidget(self.delete_disc_row)
         self.collapsed = set()   # discipline headers folded in the list
         self.scroll = QScrollArea(pop)
+        theme.style(self.scroll, theme.scroll_style)
+        self.scroll.viewport().setAutoFillBackground(False)
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self.scroll.setFixedHeight(220)
@@ -236,6 +220,7 @@ class LibraryPanel:
         self.list_layout.setContentsMargins(0, 0, 0, 0)
         self.list_layout.setSpacing(0)
         self.scroll.setWidget(self.list_host)
+        self.list_host.setAutoFillBackground(False)   # setWidget turns it on: the app palette, light in dark mode
         v.addWidget(self.scroll)
         self.specimen = Specimen(pop, o)
         v.addWidget(self.specimen)
@@ -252,12 +237,8 @@ class LibraryPanel:
         self.name_field.setPlaceholderText("Name for the selected instrument")
         self.name_field.returnPressed.connect(self._save_selected)
         save.addWidget(self.name_field, 1)
-        self.save_btn = QToolButton(pop)
-        self.save_btn.setObjectName("Seg")
-        self.save_btn.setText("Save preset")
-        self.save_btn.setToolTip("Save the instrument selected on the canvas (its kind, variant, divisions and "
-                                 "label) to My library")
-        self.save_btn.clicked.connect(self._save_selected)
+        self.save_btn = seg_button(pop, "Save preset", "Save the instrument selected on the canvas (its kind, "
+                                   "variant, divisions and label) to My library", self._save_selected)
         save.addWidget(self.save_btn)
         v.addLayout(save)
         self.delete_row = MenuRow(pop, None, "Delete from My library")
@@ -280,13 +261,8 @@ class LibraryPanel:
         side.setSpacing(3)
         self.side_btns = {}
         for key, label in (("right", "Right margin"), ("bottom", "Bottom margin")):
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(label)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            b.clicked.connect(lambda checked=False, k=key: (o.set_kit_legend(side=k), self.sync()))
+            b = seg_button(pop, label, slot=lambda checked=False, k=key: (o.set_kit_legend(side=k), self.sync()),
+                           checkable=True, fill=True)
             side.addWidget(b)
             self.side_btns[key] = b
         v.addLayout(side)
@@ -410,7 +386,7 @@ class LibraryPanel:
                 group = did
                 count = sum(1 for x in entries if x.get("discipline", "general") == did)
                 head = MenuRow(self.list_host, None, lib.discipline_label(did).upper(), f"{count:02d}")
-                head.setObjectName("MenuHeadingRow")
+                head.setProperty("heading", True)   # themed as a heading (theme.menu_qss)
                 head.set_indicator("check", did not in self.collapsed)
                 head.setToolTip("Fold or unfold this discipline")
                 head.clicked.connect(lambda checked=False, d=did: self._toggle_group(d))
@@ -645,13 +621,7 @@ class NoteEditor:
 
     @staticmethod
     def _button(parent, text, tip, slot):
-        b = QToolButton(parent)
-        b.setObjectName("Seg")
-        b.setText(text)
-        b.setToolTip(tip)
-        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        b.clicked.connect(slot)
-        return b
+        return seg_button(parent, text, tip, slot)
 
     def _target(self):
         return self._o._kit_target("tag")

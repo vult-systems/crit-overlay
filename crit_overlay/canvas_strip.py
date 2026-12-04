@@ -39,7 +39,7 @@ from .analysis_panel import AnalysisPanel
 from .guides_panel import GuidesPanel
 from .instrument import MarginDiagram
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, MenuRow, PanelHeader, percent_field, place_popup,
-                         popup_frame, px_field, vsep)
+                         popup_frame, px_field, seg_button, vsep)
 
 
 def guides_labels(g):
@@ -268,14 +268,10 @@ class CanvasStrip(ChromeFrame):
         presets.setSpacing(3)
         self.preset_btns = {}
         for key, label, width in self.PRESETS:
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(label)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip({"off": "No margin (its widths are kept)", "custom": "Your own widths, each side on its own"}
-                         .get(key, f"{label}: {width}px on every side"))
-            b.clicked.connect(lambda checked=False, k=key: self._pick_preset(k))
+            b = seg_button(pop, label, {"off": "No margin (its widths are kept)",
+                                        "custom": "Your own widths, each side on its own"}
+                           .get(key, f"{label}: {width}px on every side"),
+                           lambda checked=False, k=key: self._pick_preset(k), checkable=True)
             # Content-aware: each button at least as wide as its text needs,
             # so Custom keeps its padding; the short ones share the rest.
             b.setMinimumWidth(b.fontMetrics().horizontalAdvance(label) + 24)

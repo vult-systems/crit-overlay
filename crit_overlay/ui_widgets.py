@@ -111,6 +111,44 @@ def popup_frame():
     return frame
 
 
+# -- segmented buttons --------------------------------------------------------
+
+def seg_button(parent, text="", tip="", slot=None, checkable=False, icon=None, fill=False):
+    """One segment of a segmented control, themed as #Seg: a word or a
+    16 px glyph. It never takes keyboard focus, so typing and tool
+    shortcuts stay with the overlay. fill: segments share the row's width."""
+    b = QToolButton(parent)
+    b.setObjectName("Seg")
+    if text:
+        b.setText(text)
+    if icon is not None:
+        b.setIcon(icon)
+        b.setIconSize(QSize(16, 16))
+    if tip:
+        b.setToolTip(tip)
+    b.setCheckable(checkable)
+    b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    if fill:
+        b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        b.setMinimumWidth(0)
+    if slot is not None:
+        b.clicked.connect(slot)
+    return b
+
+
+def seg_row(parent, options, on_pick, tip="", spacing=3):
+    """Equal segments across a panel, one choice of several: (layout,
+    {value: button}) for (value, label) options."""
+    row = QHBoxLayout()
+    row.setSpacing(spacing)
+    buttons = {}
+    for value, label in options:
+        b = seg_button(parent, label, tip, lambda checked=False, v=value: on_pick(v), checkable=True, fill=True)
+        row.addWidget(b)
+        buttons[value] = b
+    return row, buttons
+
+
 # -- scrubbable numeric field ------------------------------------------------
 
 class ScrubField(QWidget):

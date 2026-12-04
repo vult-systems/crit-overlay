@@ -27,15 +27,15 @@ undo steps.
 
 import time
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from . import brush
 from . import icons
 from . import strokes
 from . import theme
 from .instrument import CritiqueDiagram
-from .ui_widgets import HatchRule, MenuRow, PanelFrame, PanelHeader, ScrubField, percent_field, place_popup, px_field
+from .ui_widgets import (HatchRule, MenuRow, PanelFrame, PanelHeader, ScrubField, percent_field, place_popup, px_field,
+                         seg_row)
 
 CRITIQUE_NAMES = {"callout": "Detail callout", "spotlight": "Spotlight", "marker": "Numbered marker"}
 SHORT_NAMES = {"callout": "Callout", "spotlight": "Spotlight", "marker": "Marker"}
@@ -60,27 +60,6 @@ def _style():
     QPushButton#MenuRow[toggle="true"] {{ padding-left: 2px; }}
     QLabel#SliderCaption[track="true"] {{ color: {theme.P.ink}; }}
 '''
-
-
-def _seg(parent, options, on_pick, tip=""):
-    """D's segmented row: equal segments across the panel. {value: button}."""
-    row = QHBoxLayout()
-    row.setSpacing(3)
-    buttons = {}
-    for value, label in options:
-        b = QToolButton(parent)
-        b.setObjectName("Seg")
-        b.setText(label)
-        b.setCheckable(True)
-        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        b.setMinimumWidth(0)
-        if tip:
-            b.setToolTip(tip)
-        b.clicked.connect(lambda checked=False, v=value: on_pick(v))
-        row.addWidget(b)
-        buttons[value] = b
-    return row, buttons
 
 
 def _labelled(parent, caption, row):
@@ -198,7 +177,7 @@ class CritiquePopup(PanelFrame):
 
         # -- detail callout ---------------------------------------------------------------
         page, pv = _page(self)
-        row, self.callout_shape = _seg(page, (("ellipse", "Ellipse"), ("rect", "Rect")),
+        row, self.callout_shape = seg_row(page, (("ellipse", "Ellipse"), ("rect", "Rect")),
                                        lambda s: self._do(o._set_callout, shape=s))
         pv.addLayout(row)
         self.callout_zoom = _track(zoom_field(page))
@@ -213,7 +192,7 @@ class CritiquePopup(PanelFrame):
                                      lambda: self._do(o._set_callout, lines=not o.critique_state()["callout_lines"]))
         pv.addWidget(self.callout_lines)
         pv.addWidget(HatchRule(page))
-        row, self.callout_style = _seg(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
+        row, self.callout_style = seg_row(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
                                        lambda st: self._do(o._set_line_style, st, "callout"),
                                        "Outline and connector lines")
         pv.addLayout(_labelled(page, "LINE", row))
@@ -225,7 +204,7 @@ class CritiquePopup(PanelFrame):
 
         # -- spotlight ----------------------------------------------------------------------
         page, pv = _page(self)
-        row, self.spot_shape = _seg(page, (("ellipse", "Ellipse"), ("rect", "Rect"), ("lasso", "Lasso")),
+        row, self.spot_shape = seg_row(page, (("ellipse", "Ellipse"), ("rect", "Rect"), ("lasso", "Lasso")),
                                     lambda s: self._do(o._set_spot, shape=s))
         pv.addLayout(row)
         self.spot_dim = _track(dim_field(page))
@@ -234,13 +213,13 @@ class CritiquePopup(PanelFrame):
         self.spot_edge = _toggle(page, "Edge outline", "Outline the spotlight in the current color",
                                  lambda: self._do(o._set_spot, edge=not o.critique_state()["spot_edge"]))
         pv.addWidget(self.spot_edge)
-        row, self.spot_style = _seg(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
+        row, self.spot_style = seg_row(page, [(st, strokes.LABELS[st]) for st in strokes.STYLES],
                                     lambda st: self._do(o._set_line_style, st, "spotlight"), "The edge outline's line")
         pv.addLayout(_labelled(page, "LINE", row))
         self.spot_outline = _track(outline_field(page, "Width of the spotlight's edge outline"))
         self.spot_outline.valueChanged.connect(lambda val: self._do(o._set_outline, val, "spotlight"))
         pv.addWidget(self.spot_outline)
-        row, self.spot_multi = _seg(page, ((False, "Single"), (True, "Multiple")),
+        row, self.spot_multi = seg_row(page, ((False, "Single"), (True, "Multiple")),
                                     lambda m: self._do(o._set_spot, multi=m),
                                     "Single: a new spotlight replaces the last. Multiple: they add up")
         pv.addLayout(row)
@@ -248,10 +227,10 @@ class CritiquePopup(PanelFrame):
 
         # -- numbered marker ------------------------------------------------------------------
         page, pv = _page(self)
-        row, self.marker_style = _seg(page, (("circle", "Circle"), ("square", "Square")),
+        row, self.marker_style = seg_row(page, (("circle", "Circle"), ("square", "Square")),
                                       lambda s: self._do(o._set_marker_style, s))
         pv.addLayout(row)
-        row, self.marker_look = _seg(page, [(k, MARKER_LOOK_LABELS[k]) for k in brush.MARKER_LOOKS],
+        row, self.marker_look = seg_row(page, [(k, MARKER_LOOK_LABELS[k]) for k in brush.MARKER_LOOKS],
                                      lambda k: self._do(o._set_marker_look, k),
                                      "Dotted or solid outline, or filled")
         pv.addLayout(row)
@@ -261,7 +240,7 @@ class CritiquePopup(PanelFrame):
         self.marker_outline = _track(outline_field(page, "Width of an outlined marker's line (not its size)"))
         self.marker_outline.valueChanged.connect(lambda val: self._do(o._set_outline, val, "marker"))
         pv.addWidget(self.marker_outline)
-        row, self.marker_text = _seg(page, (("auto", "Auto"), ("light", "Light"), ("dark", "Dark")),
+        row, self.marker_text = seg_row(page, (("auto", "Auto"), ("light", "Light"), ("dark", "Dark")),
                                      lambda m: self._do(o._set_marker_text, m),
                                      "Number color. Auto: contrasting on a filled marker, the marker's color "
                                      "on an outlined one")

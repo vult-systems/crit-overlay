@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QGridLayou
                                QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from crit_overlay import constants as C
+from crit_overlay import crit_kinds
 from crit_overlay import guides as guides_mod
 from crit_overlay import icons, palettes, text_fonts, theme
 from crit_overlay.analysis_panel import AnalysisPanel
@@ -20,6 +21,7 @@ from crit_overlay.critique_popup import CritiquePopup
 from crit_overlay.fill_popup import FillPopup
 from crit_overlay.text_popup import TypographyPopup
 from crit_overlay.guides_panel import GuidesPanel
+from crit_overlay.library_panel import LibraryPanel
 from crit_overlay.shape_popup import ShapePopup
 from crit_overlay.ui_widgets import (ChipButton, Collapsible, HatchRule, HexValidator, IntField,
                                      MenuRow, PanelHeader, ToolbarGrip, angle_field, percent_field, px_field,
@@ -27,7 +29,7 @@ from crit_overlay.ui_widgets import (ChipButton, Collapsible, HatchRule, HexVali
 
 from .layout import FlowLayout, LabCombo, Plate, card, row, specimen
 from . import applied, library_studies, margin_studies, micrographics, organize_studies, studies
-from .sandbox import MODES, embed, fresh, sample_image
+from .sandbox import KIT_MODES, MODES, embed, fresh, sample_image
 
 
 class Page(QWidget):
@@ -439,6 +441,8 @@ class ToolbarPage(Page):
         frame, v = card(self, "State")
         v.addWidget(row(QLabel("Tool"), seg_group(frame, [(m, m.capitalize()) for m in MODES],
                                                     self.sandbox.set_mode, state=lambda: o.mode), spacing=12))
+        v.addWidget(row(QLabel("Instrument"), seg_group(frame, [(m, crit_kinds.KINDS[m].name) for m in KIT_MODES],
+                                                          self.sandbox.set_mode, state=lambda: o.mode), spacing=12))
         v.addWidget(row(QLabel("Capture"), seg_group(frame, ((False, "None"), (True, "Sample capture")),
                                                        self.sandbox.set_capture,
                                                        state=lambda: o.capture is not None), spacing=12))
@@ -469,7 +473,8 @@ class HudPage(Page):
         control("Capture", ((False, "None"), (True, "Sample capture")), self.sandbox.set_capture,
                 lambda: o.capture is not None)
         control("Margin", ((False, "Off"), (True, "On")), o.set_margin_enabled, lambda: o.margin_enabled)
-        control("Backdrop", ((None, "Off"), ("white", "White"), ("black", "Black")), o._set_backdrop,
+        control("Backdrop", ((None, "Off"), ("white", "White"), ("black", "Black"), ("color", "Color")),
+                o._set_backdrop,
                 lambda: o.backdrop)
         # Guides and view mode have more states than these switches; any
         # other combination shows as neither (set in the real panels).
@@ -527,6 +532,8 @@ class PanelsPage(Page):
         add("View mode  002.4", analysis.popup, lambda p, a=analysis: a.sync())
         add("Margin  002.1", self._strip.dims_popup, lambda p: self._strip.sync_dims())
         add("Backdrop  002.2", self._strip.backdrop_menu, lambda p: self._strip.sync())
+        library = LibraryPanel(o)
+        add("Crit Library  003", library.popup, lambda p, lp=library: lp.refresh())
         add("Preferences  001.6", fresh(o, o._build_prefs))
         add("More menu", fresh(o, o._build_more_menu))
 

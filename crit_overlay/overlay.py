@@ -76,7 +76,7 @@ from .shape_popup import SHAPE_LABELS, ShapePopup
 from .text_edit import TextEditor
 from .ui_widgets import (ChipButton, ChromeFrame, HatchRule, vsep,
                          DotSlider, MenuRow, PanelFrame, PanelHeader, ScrubField, ToolbarGrip, close_panels,
-                         percent_field, place_popup, px_field, size_field)
+                         percent_field, place_popup, px_field, seg_button, size_field)
 from .color_popup import mixed_swatch_icon, swatch_icon
 from . import brush_preview
 
@@ -1372,11 +1372,11 @@ class Overlay(QWidget):
         # Critique tools: the three tools (each opens its panel, where every
         # setting is) and quick controls for the ones used most.
         "marker": ("critique", "marker_size", "marker_next", "opacity", "color"),
-        "spotlight": ("critique", "spot_dim", "outline", "color"),
-        "callout": ("critique", "callout_zoom", "outline", "color"),
+        "spotlight": ("critique", "spot_dim", "line_style", "outline", "color"),
+        "callout": ("critique", "callout_zoom", "line_style", "outline", "color"),
         "select_marker": ("critique", "marker_size", "marker_next", "opacity", "color"),
-        "select_spotlight": ("critique", "spot_dim", "outline", "rotation", "color"),
-        "select_callout": ("critique", "callout_zoom", "outline", "color"),
+        "select_spotlight": ("critique", "spot_dim", "line_style", "outline", "rotation", "color"),
+        "select_callout": ("critique", "callout_zoom", "line_style", "outline", "color"),
         "select_freehand": ("opacity", "color"),
         "select_none": ("select_shape", "hint"),
         # Crit Library instruments (experimental).
@@ -1433,12 +1433,7 @@ class Overlay(QWidget):
         self.eraser_style_btns = {}
         for style, label, tip in (("hard", "Hard", "Hard eraser: clean, solid edge"),
                                   ("soft", "Soft", "Soft eraser: feathered edge, light pressure erases partly")):
-            b = QToolButton(w)
-            b.setObjectName("Seg")
-            b.setText(label)
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.clicked.connect(lambda checked=False, s=style: self._set_eraser_style(s))
+            b = seg_button(w, label, slot=lambda checked=False, s=style: self._set_eraser_style(s), checkable=True)
             self._hoverable(b, tip)
             h.addWidget(b)
             self.eraser_style_btns[style] = b
@@ -1497,11 +1492,7 @@ class Overlay(QWidget):
         w, h = section("kit_variant")
         self.kit_variant_btns = []
         for i in range(5):
-            b = QToolButton(w)
-            b.setObjectName("Seg")
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.clicked.connect(lambda checked=False, i=i: self._set_kit_variant_index(i))
+            b = seg_button(w, slot=lambda checked=False, i=i: self._set_kit_variant_index(i), checkable=True)
             h.addWidget(b)
             self.kit_variant_btns.append(b)
         # Compact density: one chip that steps through the variants.
@@ -1543,22 +1534,12 @@ class Overlay(QWidget):
         self.kit_marks_field.returnPressed.connect(self._return_focus)
         h.addWidget(self.kit_marks_field)
         w, h = section("kit_div")
-        self.kit_even_btn = QToolButton(w)
-        self.kit_even_btn.setObjectName("Seg")
-        self.kit_even_btn.setText("Even")
-        self.kit_even_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.kit_even_btn.setToolTip("Space the divisions evenly again")
-        self.kit_even_btn.clicked.connect(self._kit_even)
+        self.kit_even_btn = seg_button(w, "Even", "Space the divisions evenly again", self._kit_even)
         h.addWidget(self.kit_even_btn)
         w, h = section("kit_labels")
-        self.kit_labels_btn = QToolButton(w)
-        self.kit_labels_btn.setObjectName("Seg")
-        self.kit_labels_btn.setText("Names")
-        self.kit_labels_btn.setCheckable(True)
-        self.kit_labels_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.kit_labels_btn.setToolTip("Show the landmark names (Head, Chin, ...). Off keeps the divisions and "
-                                       "the measurements")
-        self.kit_labels_btn.clicked.connect(lambda checked: self._set_kit_labels(checked))
+        self.kit_labels_btn = seg_button(w, "Names", "Show the landmark names (Head, Chin, ...). Off keeps the "
+                                         "divisions and the measurements",
+                                         lambda checked: self._set_kit_labels(checked), checkable=True)
         h.addWidget(self.kit_labels_btn)
         w, h = section("kit_note")
         self.kit_note_btn = ChipButton(w, "Note", icons.build_icon("note"), QSize(16, 16))
@@ -1654,14 +1635,8 @@ class Overlay(QWidget):
         self.select_shape_btns = {}
         for key, label, tip in (("rect", "Rect", "Drag a rectangle over what to select"),
                                 ("lasso", "Lasso", "Draw around what to select (Alt+drag: the other one)")):
-            b = QToolButton(w)
-            b.setObjectName("Seg")
-            b.setText(label)
-            b.setToolTip(tip)
-            b.setCheckable(True)
+            b = seg_button(w, label, tip, lambda checked=False, k=key: self._set_select_shape(k), checkable=True)
             b.setChecked(key == "rect")
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.clicked.connect(lambda checked=False, k=key: self._set_select_shape(k))
             h.addWidget(b)
             self.select_shape_btns[key] = b
         w, h = section("hint")
@@ -1793,9 +1768,10 @@ class Overlay(QWidget):
                           and (n != "kit_labels" or (tool == "measure" and variant != "frame"))
                           and (n != "kit_note" or tool == "tag"))
             if getattr(self, "_density", "full") == "compact" and divided:
-                # Compact (a narrow monitor): the divisions' controls first;
-                # names and opacity wait for a wider toolbar.
-                names = tuple(n for n in names if n not in ("kit_marks", "opacity"))
+                # Compact (a narrow monitor): the divisions, opacity and color
+                # first; naming (names, label text, the Names switch) waits
+                # for a wider toolbar.
+                names = tuple(n for n in names if n not in ("kit_marks", "kit_labels", "kit_text"))
         return names
 
     def _row_widths(self):
@@ -1994,13 +1970,9 @@ class Overlay(QWidget):
         r.setSpacing(2)
         self.appearance_buttons = {}
         for name in theme.APPEARANCES:
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(name.capitalize())
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip("Follow the Windows app mode" if name == "system" else f"{name.capitalize()} interface")
-            b.clicked.connect(lambda checked=False, n=name: self._set_appearance(n))
+            b = seg_button(pop, name.capitalize(),
+                           "Follow the Windows app mode" if name == "system" else f"{name.capitalize()} interface",
+                           lambda checked=False, n=name: self._set_appearance(n), checkable=True)
             r.addWidget(b)
             self.appearance_buttons[name] = b
         r.addStretch(1)
@@ -2043,11 +2015,7 @@ class Overlay(QWidget):
         r = QHBoxLayout()
         r.setSpacing(2)
         for text, slot in (("Reset", self._confirm_factory_reset), ("Cancel", lambda: self._ask_factory_reset(False))):
-            b = QToolButton(self.factory_reset_confirm)
-            b.setObjectName("Seg")
-            b.setText(text)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.clicked.connect(slot)
+            b = seg_button(self.factory_reset_confirm, text, slot=slot)
             r.addWidget(b)
             if text == "Reset":
                 self.factory_reset_ok = b
@@ -2129,8 +2097,8 @@ class Overlay(QWidget):
         place_popup(self.prefs_popup, self.more_btn, align="right")
 
     def _show_more_menu(self):
-        # Esc discards a capture rather than hiding, so only show it as
-        # the shortcut when it really does what the item says.
+        # With a capture, Esc first backs out a step (a text edit, a
+        # selection), so it is shown as the shortcut only when it hides at once.
         self.exit_btn.set_shortcut("" if self.capture is not None else "Esc")
         for b in (self.fit_btn, self.actual_btn):
             b.setEnabled(self.capture is not None)
@@ -4538,7 +4506,22 @@ class Overlay(QWidget):
         self._set_size(brushes.slider_to_size(v))
 
     def change_size(self, delta):
-        self._set_size(brushes.step_size(self._active_size(), delta))
+        """[ and ]: the size the properties row shows: the brush or eraser,
+        a shape or frame's outline, text, a marker. Nothing when the row has
+        none (an instrument's line is fixed)."""
+        ctx = self._props_context()
+        shown = self._props_for(ctx)
+        fields = (("size", self.size_value_label), ("outline", self.outline_field),
+                  ("text_size", self.text_size_label), ("marker_size", self.marker_size_field))
+        for name, field in fields:
+            if name in shown:
+                value = brushes.step_size(field.value(), delta)
+                if name in ("text_size", "marker_size"):   # whole pixels, at least one a press
+                    value = field.value() + (1 if delta > 0 else -1) * max(1, round(abs(value - field.value())))
+                field.setValue(value)
+                return
+        if ctx == "select_freehand":
+            self._set_size(brushes.step_size(self._active_size(), delta))
 
     def _set_opacity(self, percent):
         percent = max(5, min(100, int(round(percent))))
@@ -4614,7 +4597,7 @@ class Overlay(QWidget):
         self._save_settings()
 
     def pick_color(self):
-        c = QColorDialog.getColor(self.color, self, "Brush Color")
+        c = QColorDialog.getColor(self.color, self, "Color")   # the drawing color: brush, shapes, text, notes
         if c.isValid():
             self._set_color(c)
 

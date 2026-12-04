@@ -2058,7 +2058,7 @@ class Rhythm(Kind):
     one gap to the next. Every mark is its own handle."""
     key, name, glyph = "rhythm", "Rhythm", "rhythm"
     variants = ("even", "grow")
-    variant_labels = {"even": "Even", "grow": "Grow"}
+    variant_labels = {"even": "Equal", "grow": "Grow"}   # "Even" is the row's re-space button
     text_field = True
     hint = ("Rhythm: drag along a row of repeated features, then move each mark onto one. Double-click the line to "
             "add a mark, a mark to remove it")

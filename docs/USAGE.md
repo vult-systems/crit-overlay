@@ -29,10 +29,11 @@ Every shortcut is listed under [Controls](#controls).
 | V | Select: move, resize, rotate and restyle annotations |
 | B | Brush (click the toolbar button again to choose a brush) |
 | E | Eraser (click again for hard or soft) |
-| U | Shapes: rectangle, ellipse, line, arrow (press again to cycle) |
+| U | Shapes: rectangle, ellipse, lasso, line, arrow (press again to cycle) |
 | T | Text (click again for typography). Enter accepts, Shift+Enter breaks a line, Esc cancels |
 | K | Critique tools: numbered marker, spotlight, detail callout (press again to cycle) |
-| [ / ] | Size down / up |
+| L | Crit Library: the last instrument (press again for the library panel) |
+| [ / ] | Size down / up: whatever size the properties row shows (brush, outline width, text, marker) |
 | Alt + right-drag | Size (sideways) and opacity (up and down) on the canvas, for brushes, erasers and shapes |
 | Shift | While drawing or dragging a handle: constrain shapes, lines and angles (rotation snaps to 15°) |
 
@@ -250,7 +251,7 @@ to the artwork, so a stylized character is measured as it is drawn.
 - **Angle** measures the angle between two arms or a tilt from level.
 - **Alignment** draws a line across the image through two points, or a
   measured segment.
-- **Rhythm** marks repeated features (windows, fingers, spikes). **Even**
+- **Rhythm** marks repeated features (windows, fingers, spikes). **Equal**
   shows how far each gap is off the average, **Grow** the step from one
   gap to the next. Its marks move, add and remove like divisions.
 - **Taper** shows how a limb, horn or strap should narrow along its

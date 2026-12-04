@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**Changed**
+
+- [ and ] step the size the properties row shows: text size with Text,
+  marker size with markers, outline width with shapes, spotlights and
+  callouts. They no longer change the hidden brush size in those tools,
+  and do nothing for instruments, whose line is fixed.
+- Spotlights and callouts have the line style (solid, dotted, dashed) in
+  the properties row, like shapes; a selection mixing them keeps it.
+- On the compact toolbar, Proportion and Rhythm keep their opacity; their
+  naming controls wait for a wider toolbar instead.
+- Rhythm's even variant is called Equal, so it isn't confused with the
+  Even button that re-spaces the marks.
+
 **Added**
 
 - A labelled diagram of the toolbar and a one-page map of the keys worth
@@ -69,6 +82,8 @@
 
 **Fixed**
 
+- Crit Library panel: the list of entries was unreadable with the dark
+  appearance (a light background behind light text).
 - A capture with annotations is never discarded by accident. R and
   Shift+R are ignored mid-stroke (they cleared the canvas while painting),
   and a new capture, or a tap after R, keeps the previous one: Ctrl+Z
@@ -99,6 +114,11 @@
 - `python -m ui_lab.docs_graphics` re-renders both graphics from their
   source page (`docs/images/src/`) and the real toolbar, measuring where
   each control sits so the callouts follow toolbar changes.
+- UI Lab: the real Crit Library panel and every instrument are in the
+  lab, its sandbox keeps its own library (it used the user's), and the
+  Crit Library studies no longer crash.
+- One segmented-button component (`ui_widgets.seg_button`) replaces 22
+  hand-built copies across seven modules; every panel renders the same.
 - `python -m tests.perf_bench` times drawing, placing and dragging per pen
   event against a recorded baseline (`tests/perf_baseline.json`), to catch
   performance regressions.

@@ -627,6 +627,20 @@ class OverlayTests(CritiqueCase):
         o._set_kit_marks("1 Chin, 4 Crotch")
         self.assertEqual(o.selection.extra["marks"], ((1.0, "Chin"), (4.0, "Crotch")))
 
+    def test_library_list_takes_the_dark_theme(self):
+        from crit_overlay.library_panel import LibraryPanel
+        o = self.o
+        o._set_appearance("dark")
+        self.addCleanup(o._set_appearance, "light")
+        panel = LibraryPanel(o)
+        self.addCleanup(panel.popup.close)
+        panel.show_at(o.library_btn)
+        APP.processEvents()
+        view = panel.scroll.viewport().grab().toImage()
+        self.assertEqual(view.pixelColor(view.width() // 2, view.height() - 4).alpha(), 0,
+                         "the panel's surface shows through (it was the light app palette)")
+        self.assertLessEqual(panel.scroll.verticalScrollBar().width(), 8, "the themed slim bar")
+
     def test_every_instrument_fits_the_compact_toolbar(self):
         """A 1280-wide monitor at 200% (see test_ui_polish)."""
         o = self.o

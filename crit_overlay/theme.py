@@ -508,6 +508,26 @@ def menu_style(p=None):
     QPushButton#MenuRow[indicator="true"]:checked {{ background: transparent; color: {p.ink}; }}
     QPushButton#MenuRow[indicator="true"]:checked:hover {{ background: {hover}; }}
     QPushButton#MenuRow[sub="true"] {{ padding-left: 34px; color: {p.ink_muted}; }}
+    /* A foldable group heading in a list (the Crit Library's disciplines). */
+    QPushButton#MenuRow[heading="true"] {{ color: {p.ink_muted}; padding: 4px 10px; }}
+"""
+
+
+def scroll_style(p=None):
+    """A list that scrolls inside a panel: the panel's surface and a slim
+    bar. Set on the QScrollArea itself (theme.style): a panel's own sheet
+    doesn't reach its scroll bars."""
+    p = p or P
+    return f"""
+    QScrollArea {{ background: transparent; border: none; }}
+    QScrollBar:vertical {{ background: transparent; border: none; width: 8px; margin: 0; }}
+    QScrollBar::handle:vertical {{
+        background: {p.border_strong}; border-radius: 3px; min-height: 24px; margin: 0 2px;
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+        background: none; height: 0;
+    }}
 """
 
 

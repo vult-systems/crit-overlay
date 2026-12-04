@@ -20,7 +20,7 @@ from . import brushes
 from . import icons
 from . import constants as C
 from .instrument import PressureGraph
-from .ui_widgets import PanelFrame, PanelHeader, percent_field, place_popup, size_field
+from .ui_widgets import PanelFrame, PanelHeader, percent_field, place_popup, seg_button, size_field
 
 
 def label_for(key):
@@ -28,14 +28,7 @@ def label_for(key):
 
 
 def _button(parent, text, tooltip, slot):
-    btn = QToolButton(parent)
-    btn.setText(text)
-    btn.setAutoRaise(True)
-    btn.setCheckable(True)
-    btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-    btn.setToolTip(tooltip)
-    btn.clicked.connect(slot)
-    return btn
+    return seg_button(parent, text, tooltip, slot, checkable=True)
 
 
 class BrushPopup(PanelFrame):
@@ -81,7 +74,6 @@ class BrushPopup(PanelFrame):
         self.opacity_pressure_btn = _button(self, "Opacity", "Pen pressure changes the opacity",
                                             lambda checked=False: self._toggle(opacity=True))
         for b in (self.size_pressure_btn, self.opacity_pressure_btn):
-            b.setObjectName("Seg")
             prow.addWidget(b)
         prow.addStretch(1)
         left.addLayout(prow)
@@ -105,7 +97,6 @@ class BrushPopup(PanelFrame):
                                  ("crosshair", "Cross", "A small crosshair"), ("hidden", "Hidden", "No brush cursor")):
             b = _button(self, label, f"Brush cursor: {tip.lower()}",
                         lambda checked=False, n=name: (o._set_brush_cursor(n), self.sync()))
-            b.setObjectName("Seg")
             crow.addWidget(b)
             self.cursor_btns[name] = b
         crow.addStretch(1)
@@ -127,7 +118,6 @@ class BrushPopup(PanelFrame):
         for name in C.PRESSURE_CURVES:
             b = _button(self, name.capitalize(), f"Pressure response: {name}",
                         lambda checked=False, n=name: self._set_curve(n))
-            b.setObjectName("Seg")
             curves.addWidget(b)
             self.curve_btns[name] = b
         curves.addStretch(1)
@@ -212,7 +202,6 @@ class EraserPopup(PanelFrame):
         for style, label, tip in (("hard", "Hard", "Clean, solid edge"),
                                   ("soft", "Soft", "Feathered edge; light pressure erases partly")):
             btn = _button(self, label, tip, lambda checked=False, s=style: self._pick(s))
-            btn.setObjectName("Seg")
             layout.addWidget(btn)
             self.buttons[style] = btn
         layout.addStretch(1)

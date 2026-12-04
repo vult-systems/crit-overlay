@@ -8,8 +8,7 @@ Color, width and opacity are a section below. Show guides (G) hides the
 guide without forgetting which one it is. Include in export is on by
 default and applies only while a guide is shown."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import theme
 from . import guides
@@ -18,7 +17,7 @@ from . import icons
 from .analysis_panel import CAPTION_WIDTH, PANEL_WIDTH, SUB_WIDTH, TRACK_WIDTH, VALUE_WIDTH, _int_field
 from .color_popup import swatch_icon
 from .instrument import GuidePreview, GuideThumb
-from .ui_widgets import MenuRow, PanelHeader, ScrubField, percent_field, place_popup, popup_frame
+from .ui_widgets import MenuRow, PanelHeader, ScrubField, percent_field, place_popup, popup_frame, seg_button
 
 
 def _heading(pop, v, text):
@@ -97,13 +96,8 @@ class GuidesPanel:
         line.setSpacing(2)
         self.style_btns = {}
         for style in ("dotted", "solid"):
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setText(strokes.LABELS[style])
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip(f"{strokes.LABELS[style]} guide lines")
-            b.clicked.connect(lambda checked=False, st=style: o.set_guides(style=st))
+            b = seg_button(pop, strokes.LABELS[style], f"{strokes.LABELS[style]} guide lines",
+                           lambda checked=False, st=style: o.set_guides(style=st), checkable=True)
             line.addWidget(b)
             self.style_btns[style] = b
         line.addStretch(1)

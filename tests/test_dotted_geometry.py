@@ -253,14 +253,14 @@ class CritiqueRowTests(CritiqueCase):
         pop = o._critique_popup
         self.addCleanup(pop.close)
         self.assertEqual({n for n, w in o._props_sections.items() if not w.isHidden()},
-                         {"critique", "callout_zoom", "outline", "color"})
+                         {"critique", "callout_zoom", "line_style", "outline", "color"})
         o.callout_zoom_field.setValue(350)
         self.assertEqual((o.callout_mag, pop.callout_zoom.value()), (3.5, 350))
         pop.callout_outline.setValue(4.0)
         self.assertEqual((o.outlines["callout"], o.outline_field.value()), (4.0, 4.0))
         o.critique_tool_btns["spotlight"].click()
         self.assertEqual({n for n, w in o._props_sections.items() if not w.isHidden()},
-                         {"critique", "spot_dim", "outline", "color"})
+                         {"critique", "spot_dim", "line_style", "outline", "color"})
         o.spot_dim_field.setValue(30)
         self.assertEqual((o.spot_dim, pop.spot_dim.value()), (0.3, 30))
         self.assertEqual(o.outline_field.value(), 1.5, "the spotlight's own outline")
