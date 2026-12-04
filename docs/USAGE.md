@@ -36,6 +36,7 @@ Every shortcut is listed under [Controls](#controls).
 | [ / ] | Size down / up: whatever size the properties row shows (brush, outline width, text, marker) |
 | Alt + right-drag | Size (sideways) and opacity (up and down) on the canvas, for brushes, erasers and shapes |
 | Shift | While drawing or dragging a handle: constrain shapes, lines and angles (rotation snaps to 15°) |
+| Ctrl (held) | Select, in any tool, until you let go: click, drag to move, marquee |
 
 **Editing**
 
@@ -162,6 +163,14 @@ image analysis.
   Mono, IBM Plex Serif and Kalam, with their real weights. **More fonts**
   lists Barlow Condensed, Architects Daughter and Permanent Marker (still
   bundled) and every font installed on the computer, with a filter.
+- **One tool rule.** In every drawing tool a drag draws something new,
+  even over other annotations. A click on an annotation of the tool's own
+  kind (a shape with a shape tool, a marker with the marker tool, an
+  instrument with an instrument tool, a text with Text) selects it without
+  changing tools: its handles adjust it and the properties row edits it
+  alone. A click on empty canvas lets it go. To move something, or reach
+  another kind, use Select (V) or hold **Ctrl**: Select until you let go,
+  then back to your tool.
 - **Selecting several:** with Select, Shift+click adds or removes one, and
   dragging from empty canvas draws a marquee around what you want
   (Shift+drag adds to the selection). **Rect** or **Lasso** in the
@@ -285,7 +294,8 @@ to the artwork, so a stylized character is measured as it is drawn.
 
 - Drag to place an instrument. The new one is selected, and its handles
   adjust it without changing tools.
-- A click on an instrument selects it. A drag elsewhere places another.
+- A click on an instrument selects it. A drag places another, even over
+  an instrument; only its handles adjust it. Move it with Select or Ctrl.
   Press Esc to deselect first if your drag would start on a handle.
 - Labels stay upright and readable in a mirrored view and a mirrored
   export. **Label plates** in the panel sets them on paper instead of a

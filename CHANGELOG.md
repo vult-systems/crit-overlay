@@ -4,6 +4,11 @@
 
 **Changed**
 
+- One tool rule for every drawing tool: a drag always draws something new,
+  even over other annotations (an instrument tool used to move the
+  instrument under the press instead), and a click on an annotation of the
+  tool's own kind selects it without changing tools, its handles adjusting
+  it. Holding Ctrl is Select until you let go, in any tool.
 - Color and opacity follow the editing rule every other setting does.
   Recoloring a selection changes only the selection, not the color of
   your next brush stroke or shape; and right after drawing a shape, its

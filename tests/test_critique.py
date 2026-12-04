@@ -331,9 +331,10 @@ class CalloutSizingTests(CritiqueCase):
         self.assertGreaterEqual(brush.callout_zoom(co), 1.25)
         self.assertNoStretch(co)
         o = self.o
+        o.undo()   # (a click on a callout selects it: the tool rule)
         self.click_doc(300, 200)
         co = o.history.strokes[-1]
-        self.assertEqual(co.shape, "callout", "a click makes a default region")
+        self.assertEqual(co.shape, "callout", "a click on empty canvas makes a default region")
         self.assertAlmostEqual(brush.callout_source_rect(co).width(), 400 * 0.12, delta=0.01)
         self.assertAlmostEqual(brush.callout_zoom(co), 2.0, delta=0.01)
 

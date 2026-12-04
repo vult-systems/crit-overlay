@@ -249,6 +249,7 @@ class Overlay(QWidget):
         # is never discarded silently (accidental R, a stray tap after it).
         self._previous_session = None
         self._kit_label_memo = {}     # id(instrument) -> (weakref, its labels): _kit_label_items
+        self._spring_from = None      # the tool Ctrl was held in (Select until it is let go)
         # Whether a backdrop is on is session state: each start has none.
         self.backdrop = C.DEFAULT_BACKDROP
         self.pass_through = False
@@ -2322,11 +2323,18 @@ class Overlay(QWidget):
             pos = outer
             if self.mode != "select":
                 return True  # a click outside only commits
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        if (modifiers & Qt.KeyboardModifier.ControlModifier and self.mode != "select" and not self.pass_through
+                and self.capture is not None):
+            # Ctrl: Select until Ctrl is let go (keyReleaseEvent), in any tool.
+            self._spring_select()
         if self.mode == "select":
-            self._select_press(pos, bool(modifiers & Qt.KeyboardModifier.ShiftModifier))
+            self._select_press(pos, shift)
             return True
         if self.mode in crit_kinds.KINDS:
             return self._kit_press(pos)
+        if self.mode in SHAPES or self.mode in CRITIQUE:
+            return self._own_press(pos)
         if self.mode != "text":
             return False
         if self.pass_through or not self._in_drawable(pos):
@@ -2716,22 +2724,8 @@ class Overlay(QWidget):
             if any(m is hit for m in self.selected()):
                 self._start_group_move(pos)
             return
-        if self.selection is not None and self.selection.shape is not None:
-            handle = sel_mod.handle_at(self.selection, pos, tol, self._rotate_distance())
-            if handle == "rotate":
-                c = sel_mod.center(self.selection)
-                self._drag = {"kind": "rotate", "handle": handle, "start": QPointF(pos), "center": c,
-                              "start_angle": math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())),
-                              "orig": self.selection, "moved": False}
-                return
-            if handle is not None:
-                # Keep where on the handle it was grabbed, so the handle
-                # stays under the pointer instead of jumping to it.
-                grip = sel_mod.handles(self.selection)[handle]
-                self._drag = {"kind": "resize", "handle": handle, "start": QPointF(pos),
-                              "offset": QPointF(grip.x() - pos.x(), grip.y() - pos.y()),
-                              "orig": self.selection, "moved": False}
-                return
+        if self._handle_press(pos):
+            return
         hit = sel_mod.topmost_hit(self.history, pos, tol)
         self._last_select_press = (now, hit)
         if hit is not None and self.group and any(m is hit for m in self.group):
@@ -2758,6 +2752,102 @@ class Overlay(QWidget):
         part = sel_mod.callout_part_at(hit, sel_mod.to_local(hit, pos), tol) if hit.shape == "callout" else None
         self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": hit, "moved": False,
                       "part": part}
+
+    def _handle_press(self, pos):
+        """A press on a handle of the selected annotation starts adjusting
+        it: resizing, or rotating with the rotation handle. Returns whether
+        it did. Select uses it, and so does each tool on its own kind."""
+        sel = self.selection
+        if sel is None or sel.shape is None or not self.history.contains(sel):
+            return False
+        handle = sel_mod.handle_at(sel, pos, self._select_tolerance(), self._rotate_distance())
+        if handle is None:
+            return False
+        if handle == "rotate":
+            c = sel_mod.center(sel)
+            self._drag = {"kind": "rotate", "handle": handle, "start": QPointF(pos), "center": c,
+                          "start_angle": math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x())),
+                          "orig": sel, "moved": False}
+            return True
+        # Keep where on the handle it was grabbed, so the handle stays under
+        # the pointer instead of jumping to it.
+        grip = sel_mod.handles(sel)[handle]
+        self._drag = {"kind": "resize", "handle": handle, "start": QPointF(pos),
+                      "offset": QPointF(grip.x() - pos.x(), grip.y() - pos.y()), "orig": sel, "moved": False}
+        return True
+
+    # -- the tool rule ------------------------------------------------------------------------
+    #
+    # Every drawing tool works the same way on existing work: a drag always
+    # draws something new (over anything), a click on an annotation of the
+    # tool's own kind selects it (its handles and its properties row,
+    # without changing tools), and that annotation's handles adjust it.
+    # Moving, a marquee and other kinds are Select's: V, or Ctrl held in any
+    # tool (Select until Ctrl is let go).
+
+    @staticmethod
+    def _tool_kind(shape):
+        """What a tool counts as its own: every instrument for an instrument
+        tool, every shape for a shape tool, and the same critique tool."""
+        if shape in crit_kinds.KINDS:
+            return "instrument"
+        if shape in SHAPES:
+            return "shape"
+        return shape
+
+    def _own_hit(self, pos):
+        """The topmost annotation of the active tool's own kind at pos."""
+        kind = self._tool_kind(self.mode)
+        tol = self._select_tolerance()
+        return next((st for st in reversed(list(self.history))
+                     if self._tool_kind(st.shape) == kind and sel_mod.hit(st, pos, tol)), None)
+
+    def _pick(self, st):
+        """Select `st` in its own tool: its settings edit it alone."""
+        self._set_selection(st)
+        self._last_made = None
+        self._sync_critique_widgets()
+        self._sync_line_style()
+        self._sync_size_slider()
+        self._sync_opacity_slider()
+        self._sync_color_swatch()
+        self.update()
+
+    def _own_press(self, pos):
+        """A press with a shape or critique tool: a handle of the selected
+        annotation of its kind adjusts it; a marker on a marker selects it
+        (markers go down on the press); anything else draws (False)."""
+        if self.pass_through:
+            return True
+        sel = self.selection
+        if sel is not None and self._tool_kind(sel.shape) == self._tool_kind(self.mode) and self._handle_press(pos):
+            return True
+        if self.mode == "marker":
+            hit = self._own_hit(pos)
+            if hit is not None:
+                self._pick(hit)
+                return True
+        return False
+
+    def _spring_select(self):
+        """Ctrl held with a drawing tool: Select for as long as Ctrl is."""
+        self._spring_from = self.mode
+        self._set_mode("select")
+
+    def _spring_back(self):
+        """Ctrl let go: back to the tool it was held in. An annotation of
+        that tool's kind stays selected there; others are let go."""
+        tool, self._spring_from = self._spring_from, None
+        if tool is None or self.mode != "select":
+            return
+        if self._drag is not None or self._marquee is not None:
+            self._spring_from = tool   # mid-gesture: when it ends
+            return
+        keep = self.selection if (self.selection is not None and not self.group
+                                  and self._tool_kind(self.selection.shape) == self._tool_kind(tool)) else None
+        self._set_mode(tool)
+        if keep is not None and self.history.contains(keep):
+            self._pick(keep)
 
     def _start_group_move(self, pos):
         self._drag = {"kind": "group", "start": QPointF(pos), "moved": False, "orig": self.selected()}
@@ -2846,6 +2936,14 @@ class Overlay(QWidget):
 
     def _annotation_release(self):
         self._text_dragging = False
+        try:
+            self._annotation_release_inner()
+        finally:
+            if (self._spring_from is not None
+                    and not QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier):
+                self._spring_back()   # Ctrl was let go during the gesture
+
+    def _annotation_release_inner(self):
         if self._marquee is not None:
             self._finish_marquee()
             return
@@ -3475,10 +3573,9 @@ class Overlay(QWidget):
 
     def _kit_press(self, pos):
         """A press with an instrument tool. The selected instrument's
-        handles adjust it and its body moves it; anywhere else a drag makes
-        a new one (returns False), so instruments can be drawn over each
-        other. A click without a drag selects what it lands on
-        (_end_stroke)."""
+        handles adjust it; anywhere else, its body too, a drag makes a new
+        one (returns False), so instruments can be drawn over each other. A
+        click without a drag selects what it lands on (_end_stroke)."""
         if self.pass_through:
             return True
         tol = self._select_tolerance()
@@ -3512,15 +3609,13 @@ class Overlay(QWidget):
                 self._drag = {"kind": "resize", "handle": handle, "start": QPointF(pos),
                               "offset": QPointF(grip.x() - pos.x(), grip.y() - pos.y()), "orig": sel, "moved": False}
                 return True
-            if sel_mod.hit(sel, pos, tol):
-                self._kit_last_press = (now, sel)
-                if (sel.shape == "tag" and last_hit is sel
-                        and now - last_time < QApplication.doubleClickInterval() / 1000.0):
-                    self._show_note_editor(self.kit_note_btn)   # double-click: write the note
-                    return True
-                self._drag = {"kind": "move", "handle": None, "start": QPointF(pos), "orig": sel, "moved": False,
-                              "part": None}
+            if (sel.shape == "tag" and last_hit is sel and sel_mod.hit(sel, pos, tol)
+                    and now - last_time < QApplication.doubleClickInterval() / 1000.0):
+                self._kit_last_press = (0.0, None)
+                self._show_note_editor(self.kit_note_btn)   # double-click: write the note
                 return True
+            # The body: a drag draws a new instrument over it (the tool rule);
+            # a click selects (_end_stroke). Moving is Select's (or Ctrl).
         return False
 
     def _kit_at(self, pos):
@@ -3986,8 +4081,8 @@ class Overlay(QWidget):
         """The annotation a family's settings edit: the selected one of that
         family, or with its tool active, the one just made; else None."""
         s = self.selection
-        if self.mode == "select":
-            return s if s is not None and self._family(s.shape) == family else None
+        if self.mode == "select" or (s is not None and self._is_selected(s)):
+            return s if s is not None and self._family(s.shape) == family and self.history.contains(s) else None
         t = self._last_made
         if (family != "marker" and t is not None and t.shape == self.mode and self._family(t.shape) == family
                 and self.history.contains(t)):
@@ -3995,7 +4090,9 @@ class Overlay(QWidget):
         return None
 
     def _is_selected(self, st):
-        return st is not None and self.mode == "select" and st is self.selection
+        """Selected to be edited alone: with Select, or picked by a click in
+        its own tool (not one just made, which its tool's settings follow)."""
+        return st is not None and st is self.selection and (self.mode == "select" or st is not self._last_made)
 
     def _edit(self, family, set_default, apply=None, merge_key=None, group_filter=None):
         """A setting by the rule above: set_default() for the next
@@ -4562,8 +4659,9 @@ class Overlay(QWidget):
             else:
                 set_default()
             return
-        set_default()
         target = self._edit_target(self._family(self.mode))
+        if not self._is_selected(target):
+            set_default()
         if target is not None:
             self._modify_target(target, apply, merge_key)
 
@@ -5288,6 +5386,8 @@ class Overlay(QWidget):
             self._annotation_move(drag["pos"])
 
     def keyReleaseEvent(self, event):
+        if event.key() == Qt.Key.Key_Control and not event.isAutoRepeat() and self._spring_from is not None:
+            self._spring_back()
         if event.key() == Qt.Key.Key_Shift:
             self._shift_changed()
         if event.key() == Qt.Key.Key_Alt and not event.isAutoRepeat():
@@ -6040,7 +6140,7 @@ class Overlay(QWidget):
     def _shape_dirty_rect(self):
         """Window rect covering the live shape (arrowheads can reach past
         the dirty margin around its two points)."""
-        if self.current is None or self.current.shape is None:
+        if self.current is None or self.current.shape is None or not self.current.points:
             return QRect()
         bounds = QRectF(brush.shape_bounds(self.current))
         if self.capture is not None:
@@ -6123,15 +6223,18 @@ class Overlay(QWidget):
             shape_rect = self._shape_dirty_rect()
             raw_end = self._shape_raw_end
             self._shape_raw_end = None
-            if (finished.shape in crit_kinds.KINDS and raw_end is not None and finished.points
-                    and QLineF(finished.points[0][0], raw_end).length() * self._view_scale() < 4):
-                # A click with an instrument tool on an instrument selects it.
-                hit = self._kit_at(finished.points[0][0])
+            clicked = (finished.shape is not None and raw_end is not None and finished.points
+                       and QLineF(finished.points[0][0], raw_end).length() * self._view_scale() < 4)
+            if clicked:
+                # A click on an annotation of the tool's own kind selects it.
+                hit = self._own_hit(finished.points[0][0])
                 if hit is not None:
                     finished.points = []
-                    self._set_selection(hit)
-                    self._kit_last_press = (time.monotonic(), hit)   # its double-click opens the note
-            if finished.shape == "callout":
+                    self._pick(hit)
+                    self._kit_last_press = (time.monotonic(), hit)   # an instrument's double-click
+                elif self.selection is not None:
+                    self._set_selection(None)   # a click on nothing lets it go
+            if finished.shape == "callout" and finished.points:
                 self._finish_callout(finished)
             elif finished.shape is not None and brush.shape_is_degenerate(finished, 2.0 / self._view_scale()):
                 # A click without a drag: nothing to commit.
@@ -6167,6 +6270,8 @@ class Overlay(QWidget):
                 self._commit_stroke_to_canvas(finished)
                 self._refresh_history_buttons()
                 if finished.shape in CRITIQUE or finished.shape in SHAPES:
+                    if self.selection is not None:
+                        self._set_selection(None)   # the one picked before: a new one is made
                     self._last_made = finished
                     self._sync_critique_widgets()
                     self._sync_line_style()
