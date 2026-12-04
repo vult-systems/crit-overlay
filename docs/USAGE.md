@@ -36,7 +36,7 @@ Every shortcut is listed under [Controls](#controls).
 | [ / ] | Size down / up: whatever size the properties row shows (brush, outline width, text, marker) |
 | Alt + right-drag | Size (sideways) and opacity (up and down) on the canvas, for brushes, erasers and shapes |
 | Shift | While drawing or dragging a handle: constrain shapes, lines and angles (rotation snaps to 15°) |
-| Ctrl (held) | Select, in any tool, until you let go: click, drag to move, marquee |
+| Ctrl (held) | Select, in any tool, until you let go: click, drag to move, marquee (with the brush or eraser, only when you press on an annotation) |
 
 **Editing**
 

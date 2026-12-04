@@ -556,6 +556,10 @@ class CanvasStrip(ChromeFrame):
         self.sync_meta()
         self.view_row.setVisible(has_capture)
         self.sep2.setVisible(has_capture)
+        self.export_row.setVisible(has_capture)
+        self.sep3.setVisible(has_capture)
+        if getattr(self, "export_menu", None) is not None and self.export_menu.isVisible():
+            self.sync_export()
         a = o.analysis
         self.analysis_btn.setChecked(a.is_active())
         self.analysis_btn.setToolTip(

@@ -250,6 +250,7 @@ class Overlay(QWidget):
         self._previous_session = None
         self._kit_label_memo = {}     # id(instrument) -> (weakref, its labels): _kit_label_items
         self._spring_from = None      # the tool Ctrl was held in (Select until it is let go)
+        self._made_with = None        # the tool that made _last_made (its settings keep editing it)
         # Whether a backdrop is on is session state: each start has none.
         self.backdrop = C.DEFAULT_BACKDROP
         self.pass_through = False
@@ -1779,6 +1780,8 @@ class Overlay(QWidget):
                 # first; naming (names, label text, the Names switch) waits
                 # for a wider toolbar.
                 names = tuple(n for n in names if n not in ("kit_marks", "kit_labels", "kit_text"))
+        if ctx == "select_spotlight" and not sel_mod.rotatable(self.selection):
+            names = tuple(n for n in names if n != "rotation")   # a lasso spotlight turns with its points
         if ctx == "select_spotlight" and getattr(self, "_density", "full") == "compact":
             # Compact: its rotation handle turns it; the field waits for a wider toolbar.
             names = tuple(n for n in names if n != "rotation")
@@ -2334,7 +2337,11 @@ class Overlay(QWidget):
                 return True  # a click outside only commits
         shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         if (modifiers & Qt.KeyboardModifier.ControlModifier and self.mode != "select" and not self.pass_through
-                and self.capture is not None):
+                and self.capture is not None
+                and (self.mode not in ("brush", "eraser")
+                     or sel_mod.topmost_hit(self.history, pos, self._select_tolerance()) is not None)):
+            # (Brush and eraser: only on an annotation, so a stroke begun with
+            # Ctrl still held, after Ctrl+Z, paints.)
             # Ctrl: Select until Ctrl is let go (keyReleaseEvent), in any tool.
             self._spring_select()
         if self.mode == "select":
@@ -2841,8 +2848,9 @@ class Overlay(QWidget):
 
     def _spring_select(self):
         """Ctrl held with a drawing tool: Select for as long as Ctrl is."""
-        self._spring_from = self.mode
+        tool = self.mode
         self._set_mode("select")
+        self._spring_from = tool
 
     def _spring_back(self):
         """Ctrl let go: back to the tool it was held in. An annotation of
@@ -3267,6 +3275,7 @@ class Overlay(QWidget):
     # hotkey and a toolbar control can't disagree about what's selected.
 
     def _set_mode(self, mode):
+        self._spring_from = None   # a tool picked (or the spring's own switch, which sets it after)
         if mode != getattr(self, "mode", None):
             self._last_made = None
         if mode != "text":
@@ -4101,7 +4110,7 @@ class Overlay(QWidget):
         if self.mode == "select" or (s is not None and self._is_selected(s)):
             return s if s is not None and self._stroke_family(s) == family and self.history.contains(s) else None
         t = self._last_made
-        if (family != "marker" and t is not None and self._tool_of(t) == self.mode and self._stroke_family(t) == family
+        if (family != "marker" and t is not None and self._made_with == self.mode and self._family(self.mode) == family
                 and self.history.contains(t)):
             return t
         return None
@@ -4357,7 +4366,7 @@ class Overlay(QWidget):
         if brush.is_region(s) and self.history.contains(s) and (self.mode == "select" or self._is_selected(s)):
             return s
         t = self._last_made
-        if self.mode != "select" and brush.is_region(t) and self._tool_of(t) == self.mode and self.history.contains(t):
+        if self.mode != "select" and brush.is_region(t) and self._made_with == self.mode and self.history.contains(t):
             return t
         return None
 
@@ -4394,11 +4403,11 @@ class Overlay(QWidget):
         else:
             target = self._region_target()
             if not self._is_selected(target):
-                new = self.fill_state()
-                new.update(values)
-                if not (new["on"] or new["hatch"] in brush.HATCHES or new["dim"]):
-                    new["outline"] = True
-                self.shape_fill.update(new)
+                # The next region's: only what was changed here.
+                self.shape_fill.update(values)
+                f = self.shape_fill
+                if not (f["on"] or f["hatch"] in brush.HATCHES or f["dim"]):
+                    f["outline"] = True
             if target is not None:
                 self._modify_target(target, apply, merge)
         self._sync_fill()
@@ -5563,6 +5572,8 @@ class Overlay(QWidget):
         self.update()
 
     def focusOutEvent_reset_temporary(self):
+        if self._spring_from is not None:
+            self._spring_back()   # Ctrl's release may never arrive now
         self._set_peek(False)
         self.set_compare_original(False)
         if self._adjust is not None:
@@ -6022,7 +6033,7 @@ class Overlay(QWidget):
             self.history.commit(st, state={"marker_next": (before, self.marker_next)})
             self._commit_stroke_to_canvas(st)
             self._refresh_history_buttons()
-            self._last_made = st
+            self._last_made, self._made_with = st, self.mode
             self._sync_critique_widgets()
             self.update()
             return
@@ -6127,6 +6138,9 @@ class Overlay(QWidget):
             # shape with hundreds of points) needn't render for each. Only
             # the area it and its labels cover repaints.
             self._live_shape_stale = True
+            if brush.dims(stroke):
+                self.update()   # a lasso spotlight: the dimming covers the whole image
+                return
             new = self._stroke_window_rect(stroke)
             self.update(self._kit_dirty_old.united(new) if self._kit_dirty_old is not None else new)
             self._kit_dirty_old = new
@@ -6293,7 +6307,7 @@ class Overlay(QWidget):
                 self.history.change(replaced, [finished])
                 self._rebuild_canvas()
                 self._refresh_history_buttons()
-                self._last_made = finished
+                self._last_made, self._made_with = finished, self.mode
                 self._sync_critique_widgets()
                 self.update()
             elif finished.points:
@@ -6303,14 +6317,14 @@ class Overlay(QWidget):
                 if finished.shape in CRITIQUE or finished.shape in SHAPES:
                     if self.selection is not None:
                         self._set_selection(None)   # the one picked before: a new one is made
-                    self._last_made = finished
+                    self._last_made, self._made_with = finished, self.mode
                     self._sync_critique_widgets()
                     self._sync_line_style()
                     self._sync_size_slider()
                 if finished.shape in crit_kinds.KINDS:
                     # Selected at once, so its handles can be adjusted
                     # without changing tools.
-                    self._last_made = finished
+                    self._last_made, self._made_with = finished, self.mode
                     self._set_selection(finished)
                     self.update()
                 self._mark_dirty(*(p for p, _ in finished.points))

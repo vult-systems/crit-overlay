@@ -575,8 +575,10 @@ def reshape(stroke, shape):
     if shape == stroke.shape or shape not in REGIONS or not stroke.points:
         return
     if shape == "lasso":
-        poly = shape_path(stroke).toFillPolygon()
+        # Where it is drawn, rotation included: a lasso doesn't rotate.
+        poly = local_transform(stroke).map(shape_path(stroke)).toFillPolygon()
         stroke.points = [(QPointF(p), SHAPE_PRESSURE) for p in list(poly)[:-1]]
+        stroke.rotation = 0.0
     elif stroke.shape == "lasso":
         r = points_rect(stroke)
         stroke.points = [(r.topLeft(), SHAPE_PRESSURE), (r.bottomRight(), SHAPE_PRESSURE)]
