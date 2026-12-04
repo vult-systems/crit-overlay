@@ -78,6 +78,27 @@ class LassoTests(CritiqueCase):
         o._set_select_shape("rect")
         self.assertEqual(o.select_shape, "rect")
 
+    def test_lasso_selection_tests_a_line_not_its_box(self):
+        o = self.o
+        o._set_mode("line")
+        self.drag_doc((100, 100), (400, 400))
+        o._set_mode("select")
+        o._set_select_shape("lasso")
+        self.draw(loop(370, 130, 25, 25))      # inside the line's box, far from the line
+        self.assertEqual(o.selected(), [])
+        self.draw(loop(250, 250, 25, 25))      # across the line
+        self.assertEqual(len(o.selected()), 1)
+
+    def test_moving_a_rotatable_shape_repaints_its_rotation_handle(self):
+        o = self.o
+        o._set_mode("rect")
+        self.drag_doc((200, 200), (300, 260))
+        st = o.history.strokes[-1]
+        area = o._stroke_window_rect(st)
+        top = self.view(250, 200)
+        knob = top.y() - o._ROTATE_HANDLE_PX
+        self.assertLessEqual(area.top(), knob - 6, "the stem and knob above the box")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -795,5 +795,57 @@ class OverlayTests(CritiqueCase):
         self.assertTrue(o2.kit_plates and o2.kit_legend_shown and o2.kit_legend)
         self.assertEqual(o2.kit_preset("measure")["id"], "proportion", "others keep the default")
 
+class ArmedSettingsTests(CritiqueCase):
+    """What the next instrument gets from the properties row before it is
+    placed: per tool, and without losing the preset's own divisions."""
+
+    def setUp(self):
+        super().setUp()
+        self._lib_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._lib_tmp.cleanup)
+        self.o._library = lib.Library(library_builtin.ENTRIES, Path(self._lib_tmp.name) / "Library")
+
+    def test_parts_are_per_tool(self):
+        o = self.o
+        o._set_mode("rhythm")
+        o._set_kit_parts(7)
+        o.kit_presets["measure"] = o.library().get("face-thirds")
+        _variant, extra = o._kit_settings("measure")
+        self.assertEqual(len(extra["div"]) + 1, 3, "the face preset keeps its thirds")
+        self.assertTrue(any(extra.get("names") or ()), "and its names")
+        self.assertEqual(len(o._kit_settings("rhythm")[1]["div"]) + 1, 7)
+
+    def test_names_keep_an_older_presets_segments(self):
+        o = self.o
+        o.kit_presets["measure"] = {"kind": "instrument", "tool": "measure", "name": "Canon",
+                                    "variant": "caliper", "params": {"seg": [1, 1, 1, 1, 1, 1, 1, 0.5]}}
+        o._set_mode("measure")
+        o._set_kit_marks("Crown, Chin")
+        _variant, extra = o._kit_settings("measure")
+        self.assertEqual(len(extra["div"]) + 1, 8, "7.5 heads in 8 parts, not 4 even")
+        self.assertEqual(extra["names"][:2], ("Crown", "Chin"))
+
+    def test_names_typed_in_ticks_keep_the_heads_landmarks(self):
+        o = self.o
+        o.use_preset(o.library().get("figure-8"))
+        marks = o._kit_settings("measure")[1].get("marks")
+        self.assertTrue(marks)
+        o.kit_variants["measure"] = "caliper"
+        o._set_kit_marks("Crown, Chin")
+        o.kit_variants["measure"] = "heads"
+        self.assertEqual(o._kit_settings("measure")[1].get("marks"), marks)
+
+    def test_double_click_on_an_end_handle_adds_nothing(self):
+        o = self.o
+        o.use_preset(o.library().get("figure-8"))
+        self.drag_doc((300, 40), (300, 760))
+        st = o.selection
+        before = tuple(st.extra.get("marks") or ())
+        chin = ck.KINDS["measure"].handles(st)["chin"]
+        self.click_doc(chin.x(), chin.y())
+        self.click_doc(chin.x(), chin.y())
+        self.assertEqual(tuple(o.selection.extra.get("marks") or ()), before)
+
+
 if __name__ == "__main__":
     unittest.main()

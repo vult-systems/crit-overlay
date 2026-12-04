@@ -286,5 +286,17 @@ class WindowsSaveTests(unittest.TestCase):
             self.assertEqual(list(Path(tmp).iterdir()), [], "the temp file is cleaned up")
 
 
+class DisciplineCodeTests(unittest.TestCase):
+    def test_codes_are_letters_and_digits(self):
+        self.assertEqual(lib.clean_code(" f(x "), "FX")
+        self.assertEqual(lib.clean_code("c+"), "C")
+        self.assertEqual(lib.clean_code("vfx123"), "VFX1")
+        with tempfile.TemporaryDirectory() as tmp:
+            library = lib.Library([], Path(tmp))
+            d = library.add_discipline("Effects", code="F(X")
+            self.assertEqual(d["code"], "FX")
+            self.assertEqual(library.next_code(d["id"]), "FX-01")
+
+
 if __name__ == "__main__":
     unittest.main()

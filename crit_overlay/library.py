@@ -110,6 +110,11 @@ def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:40]
 
 
+def clean_code(code):
+    """A discipline's code prefix: up to 4 letters or digits, upper case."""
+    return re.sub(r"[^A-Z0-9]", "", str(code or "").upper())[:4]
+
+
 def _disciplines(raw, where, problems):
     """A collection file's own disciplines, checked."""
     out = []
@@ -123,7 +128,7 @@ def _disciplines(raw, where, problems):
             problems.append((where, "a discipline needs an id and a label"))
             continue
         code = d.get("code") if isinstance(d.get("code"), str) else ""
-        out.append({"id": d["id"], "label": d["label"].strip()[:40], "code": code.strip().upper()[:4]})
+        out.append({"id": d["id"], "label": d["label"].strip()[:40], "code": clean_code(code)})
     return out
 
 
@@ -430,7 +435,7 @@ class Library:
         if len(mine) >= MAX_CUSTOM_DISCIPLINES:
             raise EntryError(f"at most {MAX_CUSTOM_DISCIPLINES} disciplines of your own")
         codes = {d["code"] for d in self.disciplines()}
-        code = (code or "").strip().upper()[:4] or re.sub(r"[^A-Z]", "", label.upper())[:2] or "XX"
+        code = clean_code(code) or re.sub(r"[^A-Z]", "", label.upper())[:2] or "XX"
         first, n = code, 2
         while code in codes:
             code = f"{first[:2]}{n}"
@@ -517,7 +522,7 @@ class Library:
         prefix = self.code_for(discipline)
         used = set()
         for e in self.entries():
-            m = re.match(rf"^{prefix}-(\d+)$", e.get("code", ""))
+            m = re.match(rf"^{re.escape(prefix)}-(\d+)$", e.get("code", ""))
             if m:
                 used.add(int(m.group(1)))
         n = 1

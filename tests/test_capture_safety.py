@@ -70,6 +70,15 @@ class CaptureSafetyTests(CritiqueCase):
         self.assertIs(o.capture, cap)
         self.assertEqual(len(o.history), 2)
 
+    def test_the_restored_capture_shows_its_own_image(self):
+        o = self.o
+        cap = self.annotate(2)
+        self.capture(QRect(200, 200, 300, 200))
+        self.assertEqual(o._display_key[0], id(o.capture))
+        o.undo()
+        self.assertIs(o.capture, cap)
+        self.assertEqual(o._display_key[0], id(cap), "the processed view and callout source follow it")
+
 
 if __name__ == "__main__":
     unittest.main()

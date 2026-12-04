@@ -19,6 +19,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QPainter,
     QPainterPath,
+    QPainterPathStroker,
     QPen,
     QPixmap,
     QPolygonF,
@@ -295,9 +296,9 @@ class Overlay(QWidget):
         # exports (kit_legend). The rest is for the session.
         self.kit_variants = {}       # tool -> a variant picked in the properties row
         self.kit_texts = {}          # tool -> a label typed in the properties row
-        self.kit_parts = None        # Proportion: equal parts instead of the preset's divisions
-        self.kit_marks = None        # Proportion: landmarks typed in the properties row
-        self.kit_marks_names = ()    # Proportion: names typed for the stops
+        self.kit_parts = {}          # Proportion, Rhythm: equal parts instead of the preset's divisions
+        self.kit_marks = None        # Proportion (heads): landmarks typed in the properties row
+        self.kit_marks_names = None  # Proportion (spans): names typed for the stops
         self.kit_labels = None       # Proportion: landmark names shown (None: the preset's)
         self._kit_last_div = None    # the division moved or added last (for the - button)
         self._note_editor = None
@@ -2949,6 +2950,14 @@ class Overlay(QWidget):
         box.closeSubpath()
         if not area.boundingRect().intersects(box.boundingRect().adjusted(-1, -1, 1, 1)):
             return False
+        if stroke.shape in ("line", "arrow") or brush.is_lasso(stroke):
+            # What is drawn, not its box: a diagonal line's box is mostly empty.
+            drawn = brush.local_transform(stroke).map(brush.shape_path(stroke))
+            if stroke.shape in ("line", "arrow"):
+                stroker = QPainterPathStroker()
+                stroker.setWidth(brush.line_width(stroke) + 1.0)
+                drawn = stroker.createStroke(drawn)
+            return area.intersects(drawn)
         return area.intersects(box)
 
     @staticmethod
@@ -3416,15 +3425,18 @@ class Overlay(QWidget):
         variant = self.kit_variants.get(tool, variant)
         if tool in self.kit_texts:
             extra["text"] = self.kit_texts[tool]
-        if tool in ("measure", "rhythm") and self.kit_parts:
+        parts = self.kit_parts.get(tool) if tool in ("measure", "rhythm") else None
+        if parts:
             extra = {k: v for k, v in extra.items() if k not in ("seg", "marks", "names")}
-            extra["div"] = crit_kinds.even(self.kit_parts)
-        if tool == "measure" and self.kit_marks is not None:
-            if variant == "heads":
+            extra["div"] = crit_kinds.even(parts)
+        if tool == "measure":
+            if variant == "heads" and self.kit_marks is not None:
                 extra["marks"] = self.kit_marks
-            else:
+            elif variant != "heads" and self.kit_marks_names is not None:
+                # The preset's divisions (an older preset has only "seg")
+                # before its segments go.
+                extra.setdefault("div", crit_kinds.Measure.divs(_stub(extra, variant)))
                 extra.pop("seg", None)
-                extra.setdefault("div", crit_kinds.Measure.divs(_stub(extra)))
                 extra["names"] = self.kit_marks_names
         if tool == "measure" and self.kit_labels is not None:
             extra["labels"] = self.kit_labels
@@ -3437,10 +3449,10 @@ class Overlay(QWidget):
         self._save_settings()
         self.kit_variants.pop(tool, None)
         self.kit_texts.pop(tool, None)
-        if tool in ("measure", "rhythm"):
-            self.kit_parts = None
+        self.kit_parts.pop(tool, None)
         if tool == "measure":
             self.kit_marks = None
+            self.kit_marks_names = None
             self.kit_labels = None
         if self.mode != tool:
             self._set_mode(tool)
@@ -3507,11 +3519,13 @@ class Overlay(QWidget):
             now = time.monotonic()
             last_time, last_hit = getattr(self, "_kit_last_press", (0.0, None))
             double = last_hit is sel and now - last_time < QApplication.doubleClickInterval() / 1000.0
-            if double and hasattr(kind, "add_division") and (handle is not None or sel_mod.hit(sel, pos, tol)):
+            divided = hasattr(kind, "add_division")
+            on_division = divided and handle is not None and kind.handle_division(handle)
+            if double and divided and (on_division or (handle is None and sel_mod.hit(sel, pos, tol))):
                 # Double-click: a division (or landmark) goes, or a new one
                 # comes where the span was clicked.
                 self._kit_last_press = (0.0, None)
-                if handle is not None and kind.handle_division(handle):
+                if on_division:
                     self._modify_selection(lambda st: kind.remove_division(st, handle))
                     self._kit_last_div = None
                 else:
@@ -3588,7 +3602,7 @@ class Overlay(QWidget):
         tool = self._kit_tool()
         target = self._kit_target(tool) if tool in ("measure", "rhythm") else None
         if target is None:
-            self.kit_parts = n
+            self.kit_parts[tool] = n
             self.update()
             return
         kind = crit_kinds.KINDS[tool]
@@ -3663,7 +3677,6 @@ class Overlay(QWidget):
                     st.extra = dict(st.extra, names=names)
                 self._modify_selection(apply)
         else:
-            self.kit_marks = ()
             self.kit_marks_names = names
         self.update()
 
@@ -5055,6 +5068,16 @@ class Overlay(QWidget):
         self._previous_session = current if (current[0] is not None and len(current[1])) else None
         self._stashed_session = None
         self.region = None
+        self.current = None
+        self._erased = []
+        self._hidden_ids.clear()
+        self.cursor_pos = None
+        self.lazy_pos = None
+        # The processed image and the callouts' source follow the capture,
+        # as for a new one (_enter_capture).
+        self.capture.flip_h, self.capture.flip_v = self.analysis.flip_h, self.analysis.flip_v
+        self._display_key = None
+        self._refresh_analysis()
         self._fit_capture()
         self._place_chrome()
         self._rebuild_canvas()
@@ -5063,7 +5086,8 @@ class Overlay(QWidget):
         self._sync_canvas_strip()
         self.update()
         logger.info("Previous capture restored (%d annotations)", len(self.history))
-        self._toast("Previous capture back" + (": Ctrl+Z again to swap" if self._previous_session else ""), 2500)
+        swap = self._previous_session is not None and not self.history.undo_stack
+        self._toast("Previous capture back" + (": Ctrl+Z again to swap" if swap else ""), 2500)
         return True
 
     def _enter_capture(self, cap):
@@ -5986,6 +6010,9 @@ class Overlay(QWidget):
             if not labels.isNull():
                 r = r.united(labels)
         pad = self._HANDLE_PX + 6
+        if sel_mod.rotatable(st):
+            # The rotation handle: a stem and knob beyond the (rotated) top edge.
+            pad += self._ROTATE_HANDLE_PX
         return r.toAlignedRect().adjusted(-pad, -pad, pad, pad)
 
     def _shape_dirty_rect(self):
