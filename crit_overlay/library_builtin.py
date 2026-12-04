@@ -386,3 +386,18 @@ TAGS = [_inst("tag-" + key, name, "tag", "leader", text=text, discipline=disc, t
         for key, name, text, disc in _SHORTHAND]
 
 ENTRIES = MEASURES + INSTRUMENTS + TAGS + NOTES
+
+# One strong version of each instrument: what its row in the Instruments
+# drawer (and its tool) places. Its variant is picked in the properties row,
+# so presets that only set a variant aren't listed; they stay here, so ids
+# saved in settings and shared files keep working.
+INSTRUMENT_DEFAULTS = {"measure": "proportion", "angle": "tilt", "flow": "flow-chevrons",
+                       "gradient": "gradient-value", "zone": "zone-hatch", "push": "push-form",
+                       "align": "align-through", "tag": "tag-soften", "rhythm": "rhythm-even", "taper": "taper",
+                       "shape": "negative-space", "plane": "plane-hard", "bevel": "bevel-chamfer",
+                       "light": "light-key"}
+
+# Built-in presets with content of their own (landmarks, names, a label, a
+# range): starting points, listed in the Presets drawer with the user's.
+STARTING_POINTS = ("heads-tall", "figure-8", "face-thirds", "silhouette-fix", "gradient-wear", "zone-cross",
+                   "zone-wear", "zone-breakup", "zone-rest")

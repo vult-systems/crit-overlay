@@ -3459,10 +3459,7 @@ class Overlay(QWidget):
     # anywhere else places a new one; the new one is selected at once.
 
     KIT_WIDTH = 1.5   # on-screen px: the instruments' hairline
-    _KIT_DEFAULTS = {"measure": "proportion", "angle": "tilt", "flow": "flow-chevrons", "gradient": "gradient-value",
-                     "zone": "zone-hatch", "push": "push-form", "align": "align-through", "tag": "tag-soften",
-                     "rhythm": "rhythm-even", "taper": "taper", "shape": "negative-space", "plane": "plane-hard",
-                     "bevel": "bevel-chamfer", "light": "light-key"}
+    _KIT_DEFAULTS = library_builtin.INSTRUMENT_DEFAULTS
 
     def library(self):
         """The Crit Library, loaded on first use."""

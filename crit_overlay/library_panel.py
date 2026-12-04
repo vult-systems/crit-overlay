@@ -1,15 +1,17 @@
-"""The Crit Library panel (experimental, #37), after the UI Lab's L3 study:
-an index with search and filters, and a specimen of the selected entry
-drawn by the instrument's own code, as it will be placed.
+"""The Crit Library panel (#37): three drawers and one search, and a
+specimen of the selected entry drawn by the instrument's own code, as it
+will be placed.
 
     [library] Crit Library ··························· 003.1
-    [ search ]
-    All  Measure  Form  Surface  Tags  Notes
-    disciplines: All areas, Anatomy, Character Design, ..., your own, + New
-    rows: glyph, name, code or source (grouped by discipline)
-    specimen: the instrument drawn, its explanation, where it comes from
-    Save the selected instrument as a preset · Delete
-    Label plates · Include notes legend in export
+    [ search everything ]
+    Instruments | Crit notes | Presets
+    Instruments: one row per instrument, by family (Measurement, Form,
+        Surface, Direction); its variant is picked in the properties row
+    Crit notes: shorthand, then notes by discipline (the discipline chips,
+        + New); the notes legend in the margin
+    Presets: built-in starting points, then yours; Save the instrument
+        selected on the canvas, Delete
+    specimen: the entry drawn, its explanation, where it comes from
 
 Clicking an entry arms its instrument (the panel stays open until the next
 press on the canvas). Saving makes a user entry from the instrument
@@ -27,9 +29,10 @@ from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPla
 from . import crit_kinds
 from . import icons
 from . import library as library_mod
+from . import library_builtin
 from . import theme
 from .models import Stroke
-from .ui_widgets import MenuRow, PanelHeader, place_popup, popup_frame, seg_button
+from .ui_widgets import MenuRow, PanelHeader, place_popup, popup_frame, seg_button, seg_row
 
 PANEL_WIDTH = 344
 ALL_AREAS = ""   # the discipline filter: every discipline
@@ -62,6 +65,7 @@ class DisciplineChips(QWidget):
         while self._grid.count():
             w = self._grid.takeAt(0).widget()
             if w is not None:
+                w.hide()
                 w.deleteLater()
         self.buttons = {}
         for i, (key, label) in enumerate(items):
@@ -73,25 +77,32 @@ class DisciplineChips(QWidget):
     def set_current(self, key):
         for k, b in self.buttons.items():
             b.setChecked(k == key)
-CATEGORIES = ("All", "Measure", "Form", "Surface", "Tags", "Notes")
-CATEGORY_GLYPHS = {"Measure": "proportion", "Form": "push", "Surface": "texturing", "Tags": "note",
-                   "Notes": "library"}
 
 
-def category(entry):
-    kind = entry.get("kind")
-    if kind == "proportion":
-        return "Measure"
-    if kind == "note":
-        return "Notes"
-    tool = entry.get("tool")
-    if tool in ("measure", "angle", "align", "rhythm"):
-        return "Measure"
-    if tool in ("flow", "push", "gradient", "taper", "shape", "plane", "light"):
-        return "Form"
-    if tool in ("zone", "bevel"):
-        return "Surface"
-    return "Notes" if entry.get("body") and tool == "tag" and entry.get("code") else "Tags"
+# The three drawers, and the instruments' families in the first.
+DRAWERS = (("instruments", "Instruments"), ("notes", "Crit notes"), ("presets", "Presets"))
+FAMILIES = (("Measurement", ("measure", "angle", "rhythm", "align")),
+            ("Form", ("taper", "shape", "plane", "bevel", "push")),
+            ("Surface", ("zone", "gradient", "light")),
+            ("Direction", ("flow",)))
+
+
+def drawer_of(entry, source=None):
+    """Which drawer an entry is in: a note or shorthand tag in Crit notes;
+    the user's own and the built-in starting points in Presets; every other
+    built-in is an instrument's variant (its row in Instruments)."""
+    if entry.get("kind") == "note" or (entry.get("tool") == "tag" and source != "user"):
+        return "notes"
+    if source == "user" or entry.get("id") in library_builtin.STARTING_POINTS:
+        return "presets"
+    return "instruments"
+
+
+def _show(widget, visible):
+    """Show or hide only on a change: an explicit show before the panel's
+    first one would polish the widget before its style sheet applies."""
+    if widget.isHidden() == bool(visible):
+        widget.setVisible(bool(visible))
 
 
 def _demo_points(tool, variant, r):
@@ -169,22 +180,12 @@ class LibraryPanel:
         v.setSpacing(6)
         v.addWidget(PanelHeader(pop, "Crit Library", "library", icons.build_icon("library", size=16)))
         self.search = QLineEdit(pop)
-        self.search.setPlaceholderText("Search instruments, shorthand and notes")
+        self.search.setPlaceholderText("Search everything: instruments, notes, presets")
         self.search.textChanged.connect(lambda _t: self.refresh())
         v.addWidget(self.search)
-        chips = QHBoxLayout()
-        chips.setSpacing(3)
-        self.category = "All"
-        self.chips = {}
-        for name in CATEGORIES:
-            # Glyph chips, as in the L3 study: the names fit nowhere else.
-            glyph = None if name == "All" else icons.build_icon(CATEGORY_GLYPHS[name], active_color="active_ink")
-            b = seg_button(pop, name if glyph is None else "", "" if glyph is None else name,
-                           lambda checked=False, n=name: self._set_category(n), checkable=True, icon=glyph,
-                           fill=True)
-            chips.addWidget(b)
-            self.chips[name] = b
-        v.addLayout(chips)
+        self.drawer = "instruments"
+        tabs, self.drawer_btns = seg_row(pop, DRAWERS, self._set_drawer)
+        v.addLayout(tabs)
         # Disciplines: browse one, or make your own.
         self.discipline = ALL_AREAS
         self.disc_chips = DisciplineChips(pop, self._set_discipline, before=((ALL_AREAS, "All areas"),),
@@ -248,7 +249,7 @@ class LibraryPanel:
         self.plates_row.setToolTip("Labels on paper plates (off: text with a thin halo)")
         self.plates_row.clicked.connect(lambda: (o._set_kit_plates(not o.kit_plates), self.sync()))
         v.addWidget(self.plates_row)
-        cap = QLabel("NOTES LEGEND", pop)
+        cap = self.legend_cap = QLabel("NOTES LEGEND", pop)
         cap.setObjectName("MenuHeading")
         v.addWidget(cap)
         self.legend_shown_row = MenuRow(pop, None, "Show in the margin")
@@ -266,6 +267,7 @@ class LibraryPanel:
             side.addWidget(b)
             self.side_btns[key] = b
         v.addLayout(side)
+        self.legend_side = side
         self.legend_row = MenuRow(pop, None, "Include in export")
         self.legend_row.setToolTip("Save the legend with the image (F9): in its margin, or below the image when "
                                    "there is no margin for it. Independent of showing it")
@@ -283,8 +285,8 @@ class LibraryPanel:
 
     # -- contents ------------------------------------------------------------------------------
 
-    def _set_category(self, name):
-        self.category = name
+    def _set_drawer(self, key):
+        self.drawer = key
         self.refresh()
 
     def _set_discipline(self, key):
@@ -334,25 +336,52 @@ class LibraryPanel:
             self.collapsed.add(did)
         self.refresh()
 
-    def _entries(self):
+    def _drawer(self, e):
+        coll = self._o.library().source_of(e["id"])
+        return drawer_of(e, coll.source if coll is not None else None)
+
+    def _groups(self):
+        """[(group id, heading, entries)] for the list: the drawer's, or a
+        search's across every drawer."""
         lib = self._o.library()
         needle = self.search.text().strip().lower()
-        out = []
-        for e in lib.entries():
-            if self.category != "All" and category(e) != self.category:
-                continue
-            if self.discipline and e.get("discipline", "general") != self.discipline:
-                continue
-            if needle:
+        entries = lib.entries()
+        if needle:
+            defaults = set(library_builtin.INSTRUMENT_DEFAULTS.values())
+
+            def found(e):
+                tool = crit_kinds.preset_settings(e)[0]
                 hay = " ".join([e.get("name", ""), e.get("code", ""), e.get("text", ""), e.get("body", ""),
-                                e.get("tool", ""), " ".join(e.get("tags", []))]).lower()
-                if needle not in hay:
-                    continue
-            out.append(e)
-        # In discipline order (built-ins, then the user's own, then shared).
-        order = {d["id"]: i for i, d in enumerate(lib.disciplines())}
-        out.sort(key=lambda e: order.get(e.get("discipline", "general"), len(order)))
-        return out
+                                tool, crit_kinds.KINDS[tool].name, " ".join(e.get("tags", []))]).lower()
+                return needle in hay
+
+            # An instrument is found as itself (its variants are the row's).
+            return [(key, label, [e for e in entries if self._drawer(e) == key and found(e)
+                                  and (key != "instruments" or e["id"] in defaults)])
+                    for key, label in DRAWERS]
+        if self.drawer == "instruments":
+            groups = []
+            for family, tools in FAMILIES:
+                rows = [lib.get(library_builtin.INSTRUMENT_DEFAULTS[t]) for t in tools]
+                groups.append((family, family, [e for e in rows if e is not None]))
+            return groups
+        mine = [e for e in entries if self._drawer(e) == self.drawer]
+        if self.drawer == "notes":
+            shorthand = [e for e in mine if e.get("kind") != "note"]
+            notes = [e for e in mine if e.get("kind") == "note"
+                     and (not self.discipline or e.get("discipline", "general") == self.discipline)]
+            groups = [("shorthand", "Shorthand", shorthand)] if shorthand and not self.discipline else []
+            for d in lib.disciplines():
+                group = [e for e in notes if e.get("discipline", "general") == d["id"]]
+                if group:
+                    groups.append((d["id"], d["label"], group))
+            return groups
+        starts = [e for e in mine if e.get("id") in library_builtin.STARTING_POINTS]
+        yours = [e for e in mine if e.get("id") not in library_builtin.STARTING_POINTS]
+        return [("starts", "Starting points", starts), ("yours", "Yours", yours)]
+
+    def _entries(self):
+        return [e for _key, _label, group in self._groups() for e in group]
 
     def _source(self, e):
         coll = self._o.library().source_of(e["id"])
@@ -366,8 +395,11 @@ class LibraryPanel:
 
     def refresh(self):
         lib = self._o.library()
-        for b_name, b in self.chips.items():
-            b.setChecked(b_name == self.category)
+        searching = bool(self.search.text().strip())
+        for key, b in self.drawer_btns.items():
+            b.setChecked(key == self.drawer and not searching)
+        notes = self.drawer == "notes" and not searching
+        self.disc_chips.setVisible(notes)
         self.disc_chips.rebuild(lib.disciplines())
         if self.discipline and self.discipline not in self.disc_chips.buttons:
             self.discipline = ALL_AREAS
@@ -375,38 +407,49 @@ class LibraryPanel:
         while self.list_layout.count():
             item = self.list_layout.takeAt(0)
             if item.widget() is not None:
+                item.widget().hide()          # gone now, not when the event loop deletes it
                 item.widget().deleteLater()
         self.rows = []
-        entries = self._entries()
-        grouped = not self.discipline and not self.search.text().strip()
-        group = None
-        for e in entries:
-            did = e.get("discipline", "general")
-            if grouped and did != group:
-                group = did
-                count = sum(1 for x in entries if x.get("discipline", "general") == did)
-                head = MenuRow(self.list_host, None, lib.discipline_label(did).upper(), f"{count:02d}")
-                head.setProperty("heading", True)   # themed as a heading (theme.menu_qss)
-                head.set_indicator("check", did not in self.collapsed)
-                head.setToolTip("Fold or unfold this discipline")
-                head.clicked.connect(lambda checked=False, d=did: self._toggle_group(d))
-                self.list_layout.addWidget(head)
-            if grouped and did in self.collapsed:
+        groups = self._groups()
+        entries = [e for _key, _label, group in groups for e in group]
+        for key, label, group in groups:
+            if not group:
                 continue
-            tool = crit_kinds.preset_settings(e)[0]
-            meta = e.get("code") or self._source(e).replace("BUILT IN", "")
-            row = MenuRow(self.list_host, icons.build_icon(crit_kinds.KINDS[tool].glyph, size=16), e.get("name", ""),
-                          meta)
-            row.setCheckable(True)
-            row.setChecked(self.selected is not None and e["id"] == self.selected["id"])
-            row.setToolTip(e.get("body") or crit_kinds.KINDS[tool].hint)
-            row.clicked.connect(lambda checked=False, e=e: self._pick(e))
-            self.list_layout.addWidget(row)
-            self.rows.append((e, row))
+            head = MenuRow(self.list_host, None, label.upper(), f"{len(group):02d}")
+            head.setProperty("heading", True)   # themed as a heading (theme.menu_style)
+            head.set_indicator("check", key not in self.collapsed)
+            head.setToolTip("Fold or unfold")
+            head.clicked.connect(lambda checked=False, k=key: self._toggle_group(k))
+            self.list_layout.addWidget(head)
+            if key in self.collapsed:
+                continue
+            for e in group:
+                self._add_row(e)
         self.list_layout.addStretch(1)
+        # The list's height now, so it scrolls instead of squeezing the new
+        # rows into the old one's (a drawer switched while shown).
+        self.list_layout.activate()
+        self.list_host.adjustSize()
         if not entries:
-            self.status.setText("NOTHING MATCHES")
+            self.status.setText("NOTHING HERE YET: SAVE AN INSTRUMENT FROM THE CANVAS" if self.drawer == "presets"
+                                and not searching else "NOTHING MATCHES")
         self.sync()
+
+    def _add_row(self, e):
+        """One entry: an instrument by its name (its variant is the row's),
+        anything else by its own."""
+        tool = crit_kinds.preset_settings(e)[0]
+        instrument = self.drawer == "instruments" and not self.search.text().strip()
+        name = crit_kinds.KINDS[tool].name if instrument else e.get("name", "")
+        meta = e.get("code") or self._source(e).replace("BUILT IN", "")
+        row = MenuRow(self.list_host, icons.build_icon(crit_kinds.KINDS[tool].glyph, size=16), name,
+                      "" if instrument else meta)
+        row.setCheckable(True)
+        row.setChecked(self.selected is not None and e["id"] == self.selected["id"])
+        row.setToolTip(e.get("body") or crit_kinds.KINDS[tool].hint)
+        row.clicked.connect(lambda checked=False, e=e: self._pick(e))
+        self.list_layout.addWidget(row)
+        self.rows.append((e, row))
 
     def _pick(self, e):
         self.selected = e
@@ -423,7 +466,8 @@ class LibraryPanel:
         if e is not None:
             tool = crit_kinds.preset_settings(e)[0]
             src = self._source(e)
-            self.meta.setText(" · ".join(x for x in (category(e).upper(), crit_kinds.KINDS[tool].name.upper(), src) if x))
+            self.meta.setText(" · ".join(x for x in (dict(DRAWERS)[self._drawer(e)].upper(),
+                                                     crit_kinds.KINDS[tool].name.upper(), src) if x))
             self.body.setText(e.get("body") or crit_kinds.KINDS[tool].hint)
         else:
             self.meta.setText("PICK AN ENTRY TO PLACE IT")
@@ -431,9 +475,20 @@ class LibraryPanel:
                               "placed and save it as your own preset.")
         lib = o.library()
         coll = lib.source_of(e["id"]) if e is not None else None
+        searching = bool(self.search.text().strip())
+        drawer = None if searching else self.drawer
         self.delete_row.setVisible(coll is not None and coll.source == "user")
         d = lib.discipline(self.discipline) if self.discipline else None
-        self.delete_disc_row.setVisible(d is not None and d.get("source") == "user")
+        self.delete_disc_row.setVisible(drawer == "notes" and d is not None and d.get("source") == "user")
+        if drawer != "notes":
+            self.new_disc_host.setVisible(False)
+        # Each drawer's own controls: saving with Presets, the legend with
+        # Crit notes, label plates with Instruments.
+        for w in (self.name_field, self.save_btn):
+            _show(w, drawer in ("presets", None))
+        _show(self.plates_row, drawer in ("instruments", None))
+        for w in (self.legend_cap, self.legend_shown_row, self.legend_row, *self.side_btns.values()):
+            _show(w, drawer == "notes")
         target = self._save_target()
         can_save = target is not None and lib.user.writable
         self.save_btn.setEnabled(can_save)
@@ -516,6 +571,12 @@ class LibraryPanel:
         self._save_target()
         if self.selected is None and o.mode in crit_kinds.KINDS and "id" in o.kit_preset(o.mode):
             self.selected = o.kit_preset(o.mode)
+        # The drawer for what is at hand: an instrument selected on the
+        # canvas to save (Presets), a note (Crit notes), else Instruments.
+        if self.target is not None:
+            self.drawer = "presets"
+        elif self.selected is not None:
+            self.drawer = self._drawer(self.selected)
         self.refresh()
         place_popup(self.popup, anchor)
 

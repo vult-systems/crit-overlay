@@ -314,18 +314,28 @@ to the artwork, so a stylized character is measured as it is drawn.
 
 **The library**
 
-- Browse by kind (the glyph chips) and by discipline: Anatomy, Character
-  Design, Box Modeling, Sculpting, Texturing, Materials, Lighting,
-  Composition and General. **All areas** lists everything grouped by
-  discipline; click a heading to fold it.
+- Three drawers and one search across them:
+  - **Instruments:** one row per instrument, by family (Measurement, Form,
+    Surface, Direction). Its variant (Ticks or Rod, Hard or Soft, Key or
+    Rim...) is picked in the properties row once it is armed.
+  - **Crit notes:** the one-word shorthand, then the written notes by
+    discipline: Anatomy, Character Design, Box Modeling, Sculpting,
+    Texturing, Materials, Lighting, Composition and General. Click a
+    heading to fold it. The notes legend settings are here too.
+  - **Presets:** built-in starting points with content of their own (the
+    8-heads landmarks, face thirds, labelled zones, a wear gradient), then
+    yours. **Save preset** is here.
+- Presets from earlier builds that only set a variant are no longer listed;
+  a saved setting or shared file that names one still works.
 - **+ New** adds a discipline of your own, saved in `My library.json`. A
   preset saved while a discipline is picked is filed under it. **Delete
   this discipline** removes one of your own; entries filed under it keep
   it.
-- Select any instrument and use **Save preset** to keep it in
+- Select any instrument and use **Save preset** (Presets drawer; the
+  panel opens there when an instrument is selected) to keep it in
   `My library.json`, in the `Library` folder next to the settings file.
-  Your presets sit with the built-ins. The instrument selected when the
-  panel opened stays the one to save while you browse. If saving is off,
+  The instrument selected when the panel opened stays the one to save
+  while you browse. If saving is off,
   the panel says why.
 - Other `*.json` library files in that folder load read-only, with any
   disciplines they define. Files from earlier builds load as they are:

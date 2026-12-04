@@ -4,6 +4,12 @@
 
 **Changed**
 
+- The Crit Library panel has three drawers and one search: Instruments
+  (one row per instrument, by family; its variant in the properties row),
+  Crit notes (shorthand, then notes by discipline) and Presets (built-in
+  starting points, then yours). Built-in presets that only set a variant
+  are no longer listed (ids saved in settings or shared files still
+  work).
 - Regions and treatments: rectangles, ellipses and lassos are regions
   whose treatments (outline, fill, hatch, dim the rest) change at any time
   without redrawing them, in the Treatments panel (was the Fill panel).

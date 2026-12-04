@@ -635,6 +635,7 @@ class OverlayTests(CritiqueCase):
         panel = LibraryPanel(o)
         self.addCleanup(panel.popup.close)
         panel.show_at(o.library_btn)
+        panel.search.setText("nothing matches this")   # an empty list: only its background
         APP.processEvents()
         view = panel.scroll.viewport().grab().toImage()
         self.assertEqual(view.pixelColor(view.width() // 2, view.height() - 4).alpha(), 0,
