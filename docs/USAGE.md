@@ -139,13 +139,16 @@ image analysis.
   color and opacity, and Outline on or off for a fill-only shape. The
   outline keeps the row's color, opacity, width and line style. Fills are
   off to start.
-- **One editing rule** for shapes and critique tools: with nothing to edit,
-  a setting (line style, width, a tool's options) applies to the next
-  annotation. Right after you draw one, while its tool is still active, it
-  changes that annotation and the next ones. With an annotation selected,
-  it changes only that one. Every edit is one undo step. Markers are the
-  exception: their settings always set up the next marker, so the one you
-  just placed stays as it is until you select it.
+- **One editing rule** for every setting, color and opacity included:
+  with nothing to edit, a setting (color, opacity, line style, width, a
+  tool's options) applies to the next annotation. Right after you draw one,
+  while its tool is still active, it changes that annotation and the next
+  ones. With annotations selected, it changes only those: the next brush
+  stroke or shape keeps the color it had. Every edit is one undo step.
+  Brush strokes and markers are the exceptions: a color or opacity chosen
+  after painting a stroke is for the next stroke, and marker settings
+  always set up the next marker, so the one you just placed stays as it is
+  until you select it.
 - **Text:** click to type; Enter accepts, Shift+Enter starts a new line
   and Esc cancels. Click an existing text with the Text tool (or
   double-click it with Select) to edit it. Tool shortcuts type as letters

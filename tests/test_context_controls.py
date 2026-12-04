@@ -101,3 +101,54 @@ class EveryContextFitsCompactTests(LibraryCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ColorRuleTests(LibraryCase):
+    """Color and opacity follow the rule every other setting does."""
+
+    def test_the_shape_just_drawn_takes_a_new_color_and_so_does_the_next(self):
+        o = self.o
+        o._set_mode("rect")
+        self.drag_doc((100, 100), (200, 180))
+        o._set_color("#2266aa")
+        o._set_opacity(40)
+        st = o.history.strokes[-1]
+        self.assertEqual((st.color.name(), round(st.opacity, 2)), ("#2266aa", 0.4))
+        self.assertEqual((o.color.name(), round(o.opacity, 2)), ("#2266aa", 0.4))
+
+    def test_a_selection_takes_it_alone(self):
+        o = self.o
+        before = (o.color.name(), o.opacity)
+        o._set_mode("ellipse")
+        self.drag_doc((100, 100), (200, 180))
+        o._set_mode("select")
+        o._set_selection(o.history.strokes[-1])
+        o._set_color("#aa2266")
+        o._set_opacity(30)
+        st = o.history.strokes[-1]
+        self.assertEqual((st.color.name(), round(st.opacity, 2)), ("#aa2266", 0.3))
+        self.assertEqual((o.color.name(), o.opacity), before, "the next brush stroke keeps its color")
+
+    def test_a_group_takes_it_alone(self):
+        o = self.o
+        before = o.color.name()
+        o._set_mode("rect")
+        self.drag_doc((100, 100), (200, 180))
+        self.drag_doc((300, 100), (400, 180))
+        o._set_mode("select")
+        o._set_selected(list(o.history.strokes))
+        o._set_color("#22aa66")
+        self.assertEqual({s.color.name() for s in o.history.strokes}, {"#22aa66"})
+        self.assertEqual(o.color.name(), before)
+
+    def test_a_painted_stroke_is_never_recolored(self):
+        o = self.o
+        o._set_mode("brush")
+        a, b = self.view(100, 100), self.view(300, 160)
+        self.pen("press", a.x(), a.y())
+        self.pen("move", (a.x() + b.x()) / 2, (a.y() + b.y()) / 2)
+        self.pen("release", b.x(), b.y())
+        painted = o.history.strokes[-1].color.name()
+        o._set_color("#123456")
+        self.assertEqual(o.history.strokes[-1].color.name(), painted)
+        self.assertEqual(o.color.name(), "#123456", "for the next stroke")

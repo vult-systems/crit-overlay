@@ -4547,6 +4547,26 @@ class Overlay(QWidget):
         if ctx == "select_freehand":
             self._set_size(brushes.step_size(self._active_size(), delta))
 
+    def _edit_look(self, set_default, apply, merge_key):
+        """Color and opacity, by the rule every other setting follows (see
+        the critique tools' rule): a selection, one or many, takes it alone
+        and the next annotation keeps the color it had; with a tool active,
+        the annotation just made with it takes it too, and so does the next.
+        A brush stroke is never recolored after it is painted."""
+        if self.group:
+            self._modify_group(apply, None, merge_key)
+            return
+        if self.mode == "select":
+            if self.selection is not None:
+                self._modify_selection(apply, merge_key)
+            else:
+                set_default()
+            return
+        set_default()
+        target = self._edit_target(self._family(self.mode))
+        if target is not None:
+            self._modify_target(target, apply, merge_key)
+
     def _set_opacity(self, percent):
         percent = max(5, min(100, int(round(percent))))
         if self.mode == "eraser":
@@ -4554,20 +4574,16 @@ class Overlay(QWidget):
             self._sync_opacity_slider()
             self._save_settings()
             return
-        self.opacity = percent / 100.0
-        self._sync_opacity_slider()
+        opacity = percent / 100.0
         if self._text_edit is not None:
-            self._text_edit.opacity = self.opacity
+            self.opacity = opacity   # the text being typed, and the next
+            self._text_edit.opacity = opacity
             self.setFocus()
-            self.update()
-        elif self.group:
-            opacity = self.opacity
-            self._modify_group(lambda s: setattr(s, "opacity", opacity), merge_key="opacity")
-            self._sync_opacity_slider()
-        elif self.selection is not None:
-            opacity = self.opacity
-            self._modify_selection(lambda s: setattr(s, "opacity", opacity), merge_key="opacity")
-            self._sync_opacity_slider()
+        else:
+            self._edit_look(lambda: setattr(self, "opacity", opacity), lambda s: setattr(s, "opacity", opacity),
+                            "opacity")
+        self._sync_opacity_slider()
+        self.update()
         self._save_settings()
 
     def _on_opacity_slider_changed(self, v):
@@ -4586,21 +4602,20 @@ class Overlay(QWidget):
             pop.sync()
 
     def _set_color(self, color, remember=True):
-        self.color = QColor(color)
+        """The drawing color, by the same rule as opacity (_edit_look)."""
+        color = QColor(color)
         if remember:
-            self._remember_color(self.color)
+            self._remember_color(color)
+        if self._text_edit is not None:
+            self.color = QColor(color)   # the text being typed, and the next
+            self._text_edit.color = QColor(color)
+            self.setFocus()
+        else:
+            self._edit_look(lambda: setattr(self, "color", QColor(color)), lambda s: setattr(s, "color", QColor(color)),
+                            "color")
         self._sync_color_swatch()
         if hasattr(self, "preset_btn"):
             self._update_preset_chip()
-        if self._text_edit is not None:
-            self._text_edit.color = QColor(self.color)
-            self.setFocus()
-        elif self.group:
-            color = QColor(self.color)
-            self._modify_group(lambda s: setattr(s, "color", QColor(color)), merge_key="color")
-        elif self.selection is not None:
-            color = QColor(self.color)
-            self._modify_selection(lambda s: setattr(s, "color", QColor(color)), merge_key="color")
         self._save_settings()
         self.update()
 

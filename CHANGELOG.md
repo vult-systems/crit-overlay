@@ -4,6 +4,11 @@
 
 **Changed**
 
+- Color and opacity follow the editing rule every other setting does.
+  Recoloring a selection changes only the selection, not the color of
+  your next brush stroke or shape; and right after drawing a shape, its
+  tool still active, a new color or opacity applies to it as width and
+  line style already did. A painted brush stroke keeps its color.
 - [ and ] step the size the properties row shows: text size with Text,
   marker size with markers, outline width with shapes, spotlights and
   callouts. They no longer change the hidden brush size in those tools,
