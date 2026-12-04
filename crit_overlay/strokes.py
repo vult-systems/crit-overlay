@@ -43,3 +43,60 @@ def apply(pen, style, spacing=DEFAULT_SPACING, weight=1.0):
     else:
         pen.setStyle(Qt.PenStyle.SolidLine)
     return pen
+
+
+def is_dotted(pen):
+    """A pen from apply(.., "dotted"): near-zero dashes with round caps."""
+    pattern = pen.dashPattern() if pen.style() == Qt.PenStyle.CustomDashLine else ()
+    return len(pattern) == 2 and pattern[0] < 0.01 and pen.capStyle() == Qt.PenCapStyle.RoundCap
+
+
+def dot_centers(path, period):
+    """Where a dotted pen's dots fall along `path`, `period` apart, from
+    each subpath's start (as Qt's dasher places them)."""
+    import math
+    from PySide6.QtCore import QPointF
+    out = []
+    for poly in path.toSubpathPolygons():
+        n = poly.size()
+        if not n:
+            continue
+        px, py = poly[0].x(), poly[0].y()
+        out.append(QPointF(px, py))
+        need = period
+        for k in range(1, n):
+            q = poly[k]
+            qx, qy = q.x(), q.y()
+            seg = math.hypot(qx - px, qy - py)
+            while seg >= need > 0:
+                f = need / seg
+                px += (qx - px) * f
+                py += (qy - py) * f
+                out.append(QPointF(px, py))
+                seg -= need
+                need = period
+            need -= seg
+            px, py = qx, qy
+    return out
+
+
+def draw_path(painter, path):
+    """painter.drawPath(path), with dotted pens drawn fast. Qt dashes a
+    curve's every flattened segment and caps each dot on its own: about
+    40 ms for a long freehand outline, against a few ms for the same dots
+    placed here and drawn as points in one call. Fill (the painter's
+    brush) and solid or dashed pens go to Qt as they are."""
+    pen = painter.pen()
+    if pen.style() == Qt.PenStyle.NoPen or not is_dotted(pen):
+        painter.drawPath(path)
+        return
+    from PySide6.QtGui import QPen, QPolygonF
+    painter.save()
+    if painter.brush().style() != Qt.BrushStyle.NoBrush:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawPath(path)
+    w = pen.widthF() or 1.0
+    dots = dot_centers(path, sum(pen.dashPattern()) * w)
+    painter.setPen(QPen(pen.brush(), w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    painter.drawPoints(QPolygonF(dots))
+    painter.restore()

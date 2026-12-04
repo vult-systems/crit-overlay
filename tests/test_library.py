@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from crit_overlay import library as lib
 from crit_overlay import library_builtin
@@ -35,11 +36,11 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(len(codes), len(set(codes)))
 
     def test_canon_marks_fall_inside_their_span(self):
-        for e in library_builtin.PROPORTIONS:
+        for e in library_builtin.LEGACY_PROPORTIONS:
             n = lib.normalize(e)
             total = sum(n["segments"])
             self.assertTrue(all(0 <= m["at"] <= total for m in n["marks"]), e["id"])
-        half = lib.normalize(next(e for e in library_builtin.PROPORTIONS if e["id"] == "figure-7-5"))
+        half = lib.normalize(next(e for e in library_builtin.LEGACY_PROPORTIONS if e["id"] == "figure-7-5"))
         self.assertAlmostEqual(sum(half["segments"]), 7.5)
 
     def test_bad_entries_are_rejected_with_a_reason(self):
@@ -60,8 +61,9 @@ class FormatTests(unittest.TestCase):
     def test_defaults_and_unknown_fields(self):
         e = lib.normalize({"id": "x", "kind": "note", "name": " Title ", "discipline": "cooking", "future": [1]})
         self.assertEqual(e["name"], "Title")
-        self.assertEqual(e["discipline"], "general")
-        self.assertEqual(e["glyph"], "general")
+        self.assertEqual(e["discipline"], "cooking", "a discipline of someone's own is kept")
+        self.assertEqual(e["glyph"], "note")
+        self.assertEqual(lib.normalize(dict(NOTE, discipline="not an id!"))["discipline"], "general")
         self.assertEqual(e["future"], [1])   # kept for newer versions
         frame = lib.normalize({"id": "f", "kind": "proportion", "name": "F", "layout": "frame", "segments": [1, 2]})
         self.assertEqual(frame["across"], [1.0])
@@ -127,7 +129,7 @@ class LibraryTests(unittest.TestCase):
         self.assertNotEqual(dup["code"], L.builtin_entry("tx-history")["code"])
         self.assertNotIn("replaces", dup)
         prop = L.duplicate("figure-8", "My canon")
-        self.assertEqual(prop["segments"], L.get("figure-8")["segments"])
+        self.assertEqual(prop["params"], L.get("figure-8")["params"])
 
     def test_shared_files_load_and_bad_ones_are_reported(self):
         self.folder.mkdir(parents=True)
@@ -164,9 +166,10 @@ class LibraryTests(unittest.TestCase):
 
     def test_new_ids_and_codes_avoid_collisions(self):
         L = self.make()
-        self.assertEqual(L.new_id("Halves"), "halves-2")
+        self.assertEqual(L.new_id("Proportion"), "proportion-2")
         self.assertEqual(L.new_id("Brand new!"), "brand-new")
         self.assertEqual(L.next_code("texturing"), "TX-08")
+        self.assertEqual(L.next_code("materials"), "MT-06")
         self.assertEqual(L.next_code("general"), "GN-01")
 
     def test_export_round_trip(self):
@@ -178,6 +181,109 @@ class LibraryTests(unittest.TestCase):
         again = self.make()
         self.assertEqual(again.shared[0].name, "Shared")
         self.assertEqual(len(again.shared[0].entries), 3)
+
+
+class DisciplineTests(unittest.TestCase):
+    """Notes and presets by discipline: the built-ins, and the user's own
+    saved in My library (#37)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self._tmp.name) / "Library"
+        self.addCleanup(self._tmp.cleanup)
+
+    def make(self):
+        return lib.Library(library_builtin.ENTRIES, self.folder)
+
+    def test_the_builtin_disciplines_each_have_notes(self):
+        L = self.make()
+        labels = [d["label"] for d in L.disciplines()]
+        for name in ("Anatomy", "Character Design", "Box Modeling", "Sculpting", "Texturing", "Materials",
+                     "Lighting", "Composition"):
+            self.assertIn(name, labels)
+        for did in lib.DISCIPLINES:
+            if did != "general":
+                self.assertTrue(L.entries(kind="note", discipline=did), did)
+
+    def test_own_discipline_is_saved_reloaded_and_removed(self):
+        L = self.make()
+        d = L.add_discipline("Hair & Fur")
+        self.assertEqual((d["id"], d["label"], d["code"]), ("hair-fur", "Hair & Fur", "HA"))
+        with self.assertRaises(lib.EntryError):
+            L.add_discipline("hair & fur")
+        L.save_entry(dict(NOTE, id="groom", discipline="hair-fur", code=""))
+        again = self.make()
+        self.assertEqual(again.discipline("hair-fur")["source"], "user")
+        self.assertEqual(again.next_code("hair-fur"), "HA-01")
+        self.assertEqual([e["id"] for e in again.entries(discipline="hair-fur")], ["groom"])
+        self.assertTrue(again.remove_discipline("hair-fur"))
+        third = self.make()
+        self.assertEqual(third.discipline("hair-fur")["source"], "entry", "its entry still shows under it")
+        self.assertFalse(third.remove_discipline("anatomy"), "built-ins stay")
+
+    def test_shared_files_bring_their_disciplines(self):
+        self.folder.mkdir(parents=True)
+        path = self.folder / "Course.json"
+        path.write_text(json.dumps({"format": lib.FORMAT, "version": 2, "name": "Course",
+                                    "disciplines": [{"id": "vfx", "label": "VFX", "code": "VX"}, {"id": "bad id"}],
+                                    "entries": [dict(NOTE, id="sim", discipline="vfx")]}), encoding="utf-8")
+        L = self.make()
+        self.assertEqual(L.discipline_label("vfx"), "VFX")
+        self.assertTrue(any("discipline" in m for _w, m in L.problems))
+
+
+class CompatibilityTests(unittest.TestCase):
+    """Format 1 files keep working: fixed proportions load as live ones."""
+
+    def test_a_format_1_user_file_loads_and_saves_as_format_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            old = [dict(e) for e in library_builtin.LEGACY_PROPORTIONS[:3]]
+            old.append({"id": "mine", "kind": "instrument", "tool": "measure", "variant": "caliper", "name": "Mine",
+                        "params": {"seg": [1, 1, 2], "marks": [[0, "Top"], [2, "Mid"]]}})
+            _write(folder, lib.USER_FILE, old)
+            L = lib.Library(library_builtin.ENTRIES, folder)
+            self.assertEqual(L.problems, [])
+            self.assertEqual(len(L.user.entries), 4)
+            L.save_entry(NOTE)
+            data = json.loads((folder / lib.USER_FILE).read_text(encoding="utf-8"))
+            self.assertEqual(data["version"], lib.FORMAT_VERSION)
+            self.assertEqual(len(data["entries"]), 5, "nothing lost on the way")
+
+
+class WindowsSaveTests(unittest.TestCase):
+    """Saving rides out Windows refusing the replace for a moment (a file
+    briefly held open by an antivirus scan or the indexer): measured at
+    about 1 save in 130 on a development machine before the retry."""
+
+    def test_a_briefly_locked_file_still_saves(self):
+        real = lib.os.replace
+        calls = []
+
+        def flaky(src, dst):
+            calls.append(dst)
+            if len(calls) < 3:
+                raise PermissionError(13, "Access is denied")
+            real(src, dst)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            L = lib.Library(library_builtin.ENTRIES, Path(tmp))
+            with mock.patch.object(lib.os, "replace", flaky), mock.patch.object(lib.time, "sleep"):
+                L.save_entry(NOTE)
+            self.assertEqual(len(calls), 3)
+            self.assertIsNotNone(lib.Library(library_builtin.ENTRIES, Path(tmp)).get(NOTE["id"]))
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], [lib.USER_FILE], "no temp file left")
+
+    def test_a_lasting_lock_is_reported(self):
+        def locked(src, dst):
+            raise PermissionError(13, "Access is denied")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            L = lib.Library(library_builtin.ENTRIES, Path(tmp))
+            with mock.patch.object(lib.os, "replace", locked), mock.patch.object(lib.time, "sleep"):
+                with self.assertRaises(PermissionError):
+                    L.save_entry(NOTE)
+            self.assertEqual(list(Path(tmp).iterdir()), [], "the temp file is cleaned up")
 
 
 if __name__ == "__main__":

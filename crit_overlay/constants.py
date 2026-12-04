@@ -35,7 +35,11 @@ BRUSH_CURSORS = ("outline", "crosshair", "hidden")
 DEFAULT_OPACITY = 1.0
 DEFAULT_SMOOTHING = 0.0
 DEFAULT_PRESSURE = 0.65
-DEFAULT_BACKDROP = None  # None | "white" | "black"
+DEFAULT_BACKDROP = None  # None | "white" | "black" | "color" (BACKDROP_COLOR)
+# The Color backdrop: the capture fades toward this instead of a white or
+# black wash. Paper: a warm off-white, softer on the eyes than pure white.
+DEFAULT_BACKDROP_COLOR = "#f3f1ec"
+BACKDROP_PRESETS = (("Paper", "#f3f1ec"), ("Gray", "#8a8a8a"), ("Slate", "#2b2e33"))
 DEFAULT_BACKDROP_OPACITY = 0.5
 
 # Drawing region (see region.py). Sizes are logical pixels, so they look the

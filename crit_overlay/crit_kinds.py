@@ -7,7 +7,8 @@ them). The existing machinery does the rest: drag to create, the live
 preview, undo, select, move, handles, copy, the eraser and export. This
 module gives each kind its geometry:
 
-- measure   proportion caliper (default), rod, or frame, by any divisions
+- measure   proportion: ticks (default), rod, frame or heads tall, every
+            division its own handle
 - angle     the angle between two arms, or a tilt from level
 - flow      a directional curve: chevrons, an arrow, dashes
 - gradient  a value, temperature or focus ramp from one point to another
@@ -19,6 +20,12 @@ module gives each kind its geometry:
             measured segment with its angle
 - tag       a short label on a leader: reusable shorthand ("SOFTEN",
             "TANGENT", a code), optionally with a note for the legend
+- rhythm    spacing of repeated features against the average or a step
+- taper     taper and thickness along a spine
+- shape     freehand negative space, silhouette mass or contour
+- plane     a plane break with hachures down the plane that turns away
+- bevel     an edge's profile in a callout
+- light     where a light comes from and the side of the form it lights
 
 Geometry is drawn into the canvas with the stroke (so it flips with a
 mirrored view and stays on the features it marks). Text never is: labels()
@@ -32,8 +39,9 @@ Kept free of Overlay state so it can be unit-tested directly.
 import math
 import random
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainterPath, QPainterPathStroker, QPen, QTransform
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPainterPathStroker, QPen, QPixmap,
+                           QPolygonF, QTransform)
 
 from . import library as lib
 from . import strokes
@@ -75,11 +83,51 @@ def _dotted(color, w, spacing=2.6):
     return strokes.apply(QPen(QColor(color), w), "dotted", spacing)
 
 
+def _draw_path(p, path):
+    strokes.draw_path(p, path)
+
+
 def _solid(color, w, flat=False):
     pen = QPen(QColor(color), w)
     pen.setCapStyle(Qt.PenCapStyle.FlatCap if flat else Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     return pen
+
+
+_HATCH_TILES = {}
+
+
+def hatch_brush(painter, color, step, width, angle=45, cross=False):
+    """A brush that fills with diagonal hatching `step` apart (stroke
+    units), lines `width` thick, at the painter's device resolution. One
+    fill with it replaces hundreds of lines clipped to a shape, which on a
+    freehand outline cost hundreds of ms per repaint."""
+    t = painter.worldTransform()
+    sx = max(1e-6, math.hypot(t.m11(), t.m12()))
+    dpr = painter.device().devicePixelRatioF() if painter.device() is not None else 1.0
+    px = max(3, round(step * sx * dpr))   # the tile's side, in device pixels
+    lw = max(0.6, width * sx * dpr)
+    key = (QColor(color).rgba(), px, round(lw, 2), cross)
+    tile = _HATCH_TILES.get(key)
+    if tile is None:
+        if len(_HATCH_TILES) > 64:
+            _HATCH_TILES.clear()
+        from PySide6.QtGui import QImage
+        img = QImage(px, px, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        q = QPainter(img)
+        q.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        q.setPen(QPen(QColor(color), lw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+        for off in (-px, 0, px):   # seamless across tile edges
+            q.drawLine(QPointF(off, px), QPointF(off + px, 0))
+            if cross:
+                q.drawLine(QPointF(off, 0), QPointF(off + px, px))
+        q.end()
+        tile = _HATCH_TILES[key] = QPixmap.fromImage(img)
+    from PySide6.QtGui import QBrush
+    brush = QBrush(tile)
+    brush.setTransform(QTransform.fromScale(1 / (sx * dpr), 1 / (sx * dpr)))
+    return brush
 
 
 def _faint(color, a):
@@ -139,87 +187,164 @@ def _font(kind, px, weight):
     return f
 
 
-def paint_labels(painter, items, transform, scale=1.0, plates=False, bounds=None):
+class _LabelLook:
+    """A label's fonts and size: everything but where it goes."""
+    __slots__ = ("text", "code", "font", "code_font", "fm", "cw", "tw", "gap", "pad", "w", "h")
+
+    def __init__(self, label, scale, plates):
+        kind, px, weight, caps = _ROLE[label.role]
+        self.font = _font(kind, px * scale, weight)
+        self.text = label.text.upper() if caps else label.text
+        self.code = label.code
+        self.code_font = _font("mono", 10 * scale, QFont.Weight.Bold)
+        self.fm = fm = QFontMetricsF(self.font)
+        cm = QFontMetricsF(self.code_font)
+        self.pad = (5 if plates else 0) * scale
+        self.gap = 6 * scale if label.code and self.text else 0
+        self.cw = cm.horizontalAdvance(label.code) if label.code else 0
+        self.tw = fm.horizontalAdvance(self.text) if self.text else 0
+        if plates:   # the code on its own colored part, the text on paper
+            self.w = (self.cw + 2 * self.pad if label.code else 0) + (self.tw + 2 * self.pad if self.text else 0)
+        else:
+            self.w = self.cw + self.gap + self.tw
+        self.h = max(fm.height(), cm.height() if label.code else 0) + (4 * scale if plates else 0)
+
+
+def _draw_label(painter, box, look, color, scale, plates):
+    if plates:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(PAPER))
+        painter.drawRoundedRect(box, 3 * scale, 3 * scale)
+        text_left = box.left()
+        if look.code:
+            code_box = QRectF(box.left(), box.top(), look.cw + 2 * look.pad, look.h)
+            painter.setBrush(QColor(color))
+            painter.drawRoundedRect(code_box, 3 * scale, 3 * scale)
+            painter.setFont(look.code_font)
+            painter.setPen(QColor(PAPER_INK))
+            painter.drawText(code_box, Qt.AlignmentFlag.AlignCenter, look.code)
+            text_left = code_box.right()
+        if look.text:
+            painter.setFont(look.font)
+            painter.setPen(QColor(PAPER_INK))
+            painter.drawText(QRectF(text_left, box.top(), look.tw + 2 * look.pad, look.h),
+                             Qt.AlignmentFlag.AlignCenter, look.text)
+        return
+    # No plate: the text in the annotation color with a thin dark halo,
+    # so it reads over light and dark artwork without hiding it.
+    fm = look.fm
+    path = QPainterPath()
+    base = box.top() + (look.h + fm.ascent() - fm.descent()) / 2
+    if look.code:
+        path.addText(QPointF(box.left(), base), look.code_font, look.code)
+    if look.text:
+        path.addText(QPointF(box.left() + look.cw + look.gap, base), look.font, look.text)
+    halo = QColor(0, 0, 0, 150) if QColor(color).lightnessF() > 0.45 else QColor(255, 255, 255, 170)
+    painter.setPen(QPen(halo, 2.6 * scale, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                        Qt.PenJoinStyle.RoundJoin))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawPath(path)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawPath(path)
+
+
+class LabelCache:
+    """Rendered labels for the screen, so a repaint draws small pixmaps
+    instead of laying out and stroking every label's text again (most of
+    a repaint's time with a few instruments on the canvas). A label's
+    look doesn't depend on where it goes, so moving an instrument reuses
+    its labels; only new text renders."""
+    LIMIT = 1500
+
+    def __init__(self):
+        self._items = {}
+
+    def get(self, label, color, scale, plates, dpr):
+        key = (label.text, label.code, label.role, QColor(color).rgba(), scale, plates, dpr)
+        hit = self._items.get(key)
+        if hit is None:
+            if len(self._items) >= self.LIMIT:
+                self._items.clear()
+            look = _LabelLook(label, scale, plates)
+            m = 2.0 * scale   # room for the halo
+            pm = QPixmap(max(1, math.ceil((look.w + 2 * m) * dpr)), max(1, math.ceil((look.h + 2 * m) * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            try:
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+                _draw_label(p, QRectF(m, m, look.w, look.h), look, color, scale, plates)
+            finally:
+                p.end()
+            hit = self._items[key] = (look, pm, m)
+        return hit
+
+
+def _label_box(label, transform, scale, w, h, bounds):
+    v = transform.map(label.at)
+    d = transform.map(QPointF(label.at.x() + label.direction[0], label.at.y() + label.direction[1])) - v
+    dx, dy = _unit(d.x(), d.y())
+    anchor = QPointF(v.x() + dx * label.dist * scale, v.y() + dy * label.dist * scale)
+    if dx > 0.35:
+        x = anchor.x()
+    elif dx < -0.35:
+        x = anchor.x() - w
+    else:
+        x = anchor.x() - w / 2
+    if abs(dx) <= 0.35:
+        y = anchor.y() - h if dy < 0 else anchor.y()
+    else:
+        y = anchor.y() - h / 2
+    box = QRectF(x, y, w, h)
+    if bounds is not None:
+        inner = QRectF(bounds).adjusted(2 * scale, 2 * scale, -2 * scale, -2 * scale)
+        box.moveLeft(max(inner.left(), min(box.left(), inner.right() - w)))
+        box.moveTop(max(inner.top(), min(box.top(), inner.bottom() - h)))
+    return box
+
+
+def labels_rect(items, transform, cache, plates=False, dpr=1.0):
+    """The window rect the labels cover (on screen: scale 1), for a repaint
+    of just that area."""
+    out = QRectF()
+    for label, color, _opacity in items:
+        if not label.text and not label.code:
+            continue
+        look, _pm, m = cache.get(label, color, 1.0, plates, dpr)
+        box = _label_box(label, transform, 1.0, look.w, look.h, None).adjusted(-m, -m, m, m)
+        out = box if out.isNull() else out.united(box)
+    return out
+
+
+def paint_labels(painter, items, transform, scale=1.0, plates=False, bounds=None, cache=None):
     """Draw labels: items are (Label, QColor, opacity). `transform` maps
     stroke coordinates to the painter's; `scale` is the size of one screen
     px in the painter's units (1 on screen; image px per screen px in an
     export). Never mirrored: a flipped transform only changes which side a
     label sits on. With `bounds`, labels are nudged inside it (an export's
-    edges)."""
+    edges). With a LabelCache (the screen), labels are drawn from rendered
+    pixmaps; without one (exports), as vectors at the export's size."""
     painter.save()
     painter.setRenderHint(painter.RenderHint.Antialiasing, True)
     painter.setRenderHint(painter.RenderHint.TextAntialiasing, True)
+    dpr = painter.device().devicePixelRatioF() if cache is not None else 1.0
     for label, color, opacity in items:
         if not label.text and not label.code:
             continue
-        v = transform.map(label.at)
-        d = transform.map(QPointF(label.at.x() + label.direction[0], label.at.y() + label.direction[1])) - v
-        dx, dy = _unit(d.x(), d.y())
-        anchor = QPointF(v.x() + dx * label.dist * scale, v.y() + dy * label.dist * scale)
-        kind, px, weight, caps = _ROLE[label.role]
-        font = _font(kind, px * scale, weight)
-        text = label.text.upper() if caps else label.text
-        code_font = _font("mono", 10 * scale, QFont.Weight.Bold)
-        fm, cm = QFontMetricsF(font), QFontMetricsF(code_font)
-        pad = (5 if plates else 0) * scale
-        gap = 6 * scale if label.code and text else 0
-        cw = cm.horizontalAdvance(label.code) if label.code else 0
-        tw = fm.horizontalAdvance(text) if text else 0
-        if plates:   # the code on its own colored part, the text on paper
-            w = (cw + 2 * pad if label.code else 0) + (tw + 2 * pad if text else 0)
-        else:
-            w = cw + gap + tw
-        h = max(fm.height(), cm.height() if label.code else 0) + (4 * scale if plates else 0)
-        if dx > 0.35:
-            x = anchor.x()
-        elif dx < -0.35:
-            x = anchor.x() - w
-        else:
-            x = anchor.x() - w / 2
-        if abs(dx) <= 0.35:
-            y = anchor.y() - h if dy < 0 else anchor.y()
-        else:
-            y = anchor.y() - h / 2
-        box = QRectF(x, y, w, h)
-        if bounds is not None:
-            inner = QRectF(bounds).adjusted(2 * scale, 2 * scale, -2 * scale, -2 * scale)
-            box.moveLeft(max(inner.left(), min(box.left(), inner.right() - w)))
-            box.moveTop(max(inner.top(), min(box.top(), inner.bottom() - h)))
         painter.setOpacity(max(0.05, min(1.0, opacity)))
-        if plates:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(PAPER))
-            painter.drawRoundedRect(box, 3 * scale, 3 * scale)
-            text_left = box.left()
-            if label.code:
-                code_box = QRectF(box.left(), box.top(), cw + 2 * pad, h)
-                painter.setBrush(QColor(color))
-                painter.drawRoundedRect(code_box, 3 * scale, 3 * scale)
-                painter.setFont(code_font)
-                painter.setPen(QColor(PAPER_INK))
-                painter.drawText(code_box, Qt.AlignmentFlag.AlignCenter, label.code)
-                text_left = code_box.right()
-            if text:
-                painter.setFont(font)
-                painter.setPen(QColor(PAPER_INK))
-                painter.drawText(QRectF(text_left, box.top(), tw + 2 * pad, h), Qt.AlignmentFlag.AlignCenter, text)
+        if cache is not None:
+            look, pm, m = cache.get(label, color, scale, plates, dpr)
+            box = _label_box(label, transform, scale, look.w, look.h, bounds)
+            # Whole device pixels: the sprite lands crisp, as drawn.
+            x = round((box.left() - m) * dpr) / dpr
+            y = round((box.top() - m) * dpr) / dpr
+            painter.drawPixmap(QPointF(x, y), pm)
             continue
-        # No plate: the text in the annotation color with a thin dark halo,
-        # so it reads over light and dark artwork without hiding it.
-        path = QPainterPath()
-        base = box.top() + (h + fm.ascent() - fm.descent()) / 2
-        if label.code:
-            path.addText(QPointF(box.left(), base), code_font, label.code)
-        if text:
-            path.addText(QPointF(box.left() + cw + gap, base), font, text)
-        halo = QColor(0, 0, 0, 150) if QColor(color).lightnessF() > 0.45 else QColor(255, 255, 255, 170)
-        painter.setPen(QPen(halo, 2.6 * scale, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                            Qt.PenJoinStyle.RoundJoin))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(path)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(color))
-        painter.drawPath(path)
+        look = _LabelLook(label, scale, plates)
+        box = _label_box(label, transform, scale, look.w, look.h, bounds)
+        _draw_label(painter, box, look, color, scale, plates)
     painter.restore()
 
 
@@ -273,13 +398,185 @@ def fmt_heads(h):
     return f"{h:.2f}".rstrip("0").rstrip(".")
 
 
+def divisions_from(segments, marks=()):
+    """Older presets' relative segment lengths and landmarks (positions in
+    units from the start) as independent divisions: (div, names). div holds
+    the inner division positions (0..1 of the span), names a name for each
+    stop, the start and end included. A landmark between divisions becomes
+    a division of its own."""
+    segments = [float(s) for s in segments or ()] or [1.0] * 4
+    total = sum(segments)
+    stops = [t for t in lib.boundaries(segments)]
+    names = [""] * len(stops)
+    for at, label in marks or ():
+        t = max(0.0, min(1.0, float(at) / total))
+        i = min(range(len(stops)), key=lambda k: abs(stops[k] - t))
+        if abs(stops[i] - t) < 0.004:
+            names[i] = label
+        else:
+            j = next(k for k in range(len(stops)) if stops[k] > t)
+            stops.insert(j, t)
+            names.insert(j, label)
+    return tuple(stops[1:-1]), tuple(names)
+
+
+def even(n):
+    """n equal parts: their inner division positions."""
+    n = max(1, min(lib.MAX_SEGMENTS, int(n)))
+    return tuple(i / n for i in range(1, n))
+
+
+def _fmt(v):
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
 class Measure(Kind):
+    """Proportion: a span (Ticks or Rod), a frame, or heads tall. Every
+    division is its own handle: drag it along the span, double-click the
+    span to add one, double-click a division to remove it. The ends (or a
+    frame's corners) resize the whole instrument and the divisions keep
+    their relative places. Landmark names are optional (extra["labels"])."""
     key, name, glyph = "measure", "Proportion", "proportion"
     variants = ("caliper", "rod", "frame", "heads")
     variant_labels = {"caliper": "Ticks", "rod": "Rod", "frame": "Frame", "heads": "Heads"}
-    hint = "Proportion: drag along what you measure (top of the head to the soles, a prop's height)"
+    hint = ("Proportion: drag along what you measure. Drag any division to fit the art; double-click the span to "
+            "add one, a division to remove it")
     HEADS_HINT = ("Heads tall: drag crown to soles, then move the chin handle to the chin. The art sets the canon. "
                   "Shift+drag an end to fit it at another scale")
+    GAP = 0.004   # the closest two divisions get, as a share of the span
+
+    # -- divisions ------------------------------------------------------------------------------
+
+    @staticmethod
+    def divs(st):
+        """Inner division positions, 0..1 along the span (rows of a frame)."""
+        d = st.extra.get("div")
+        if d is None:
+            d = divisions_from(st.extra.get("seg") or (1.0,) * 4, st.extra.get("marks") or ())[0]
+        return tuple(sorted(float(t) for t in d if 0.0 < float(t) < 1.0))
+
+    @staticmethod
+    def divs_x(st):
+        d = st.extra.get("div_x")
+        if d is None:
+            across = st.extra.get("across") or st.extra.get("seg") or (1.0,) * 3
+            d = tuple(lib.boundaries(across)[1:-1])
+        return tuple(sorted(float(t) for t in d if 0.0 < float(t) < 1.0))
+
+    @classmethod
+    def stops(cls, st):
+        return (0.0,) + cls.divs(st) + (1.0,)
+
+    @classmethod
+    def names(cls, st):
+        """A name for each stop (start, divisions, end), "" for none."""
+        n = st.extra.get("names")
+        if n is None and st.extra.get("div") is None:
+            n = divisions_from(st.extra.get("seg") or (1.0,) * 4, st.extra.get("marks") or ())[1]
+        n = list(n or ())
+        count = len(cls.divs(st)) + 2
+        return tuple((n + [""] * count)[:count])
+
+    @classmethod
+    def segs(cls, st):
+        """The parts' lengths, as shares of the span."""
+        s = cls.stops(st)
+        return tuple(s[i + 1] - s[i] for i in range(len(s) - 1))
+
+    @staticmethod
+    def labels_on(st):
+        return st.extra.get("labels", True)
+
+    @classmethod
+    def evenly(cls, st, n):
+        """n equal parts; names stay with their stops where they can."""
+        names = cls.names(st)
+        div = even(n)
+        inner = list(names[1:-1])
+        new_inner = [inner[i] if i < len(inner) else "" for i in range(len(div))]
+        extra = {k: v for k, v in st.extra.items() if k not in ("seg", "marks")}
+        extra.update(div=div, names=(names[0], *new_inner, names[-1]))
+        st.extra = extra
+
+    def add_division(self, st, pos):
+        """A new division (or, heads tall, a landmark) at the point of the
+        span nearest pos. Returns its handle name, or None."""
+        if st.variant == "heads":
+            a, b, u, n, L, H, unit, ext = self._heads_geo(st)
+            if unit <= 1e-6:
+                return None
+            at = max(0.0, min(H, self._along(st, pos) / unit))
+            marks = tuple(sorted(tuple(st.extra.get("marks") or ()) + ((round(at, 3), ""),)))
+            st.extra = dict(st.extra, marks=marks)
+            return f"m{marks.index((round(at, 3), ''))}"
+        if st.variant == "frame":
+            r = self._rect(st)
+            if r.width() <= 0 or r.height() <= 0:
+                return None
+            dx = min(abs(pos.x() - r.left()), abs(pos.x() - r.right()))
+            dy = min(abs(pos.y() - r.top()), abs(pos.y() - r.bottom()))
+            if dx <= dy:   # on a side: a row at that height
+                t = (pos.y() - r.top()) / r.height()
+                key, cur = "div", self.divs(st)
+            else:          # on the top or bottom: a column
+                t = (pos.x() - r.left()) / r.width()
+                key, cur = "div_x", self.divs_x(st)
+            if not (self.GAP < t < 1 - self.GAP) or any(abs(t - c) < self.GAP for c in cur):
+                return None
+            new = tuple(sorted(cur + (t,)))
+            st.extra = dict(st.extra, **{key: new})
+            return ("d" if key == "div" else "x") + str(new.index(t))
+        a, b, u, n, L = self._span(st)
+        if L <= 1e-6:
+            return None
+        t = self._along(st, pos) / L
+        cur = self.divs(st)
+        if not (self.GAP < t < 1 - self.GAP) or any(abs(t - c) < self.GAP for c in cur):
+            return None
+        names = list(self.names(st))
+        new = tuple(sorted(cur + (t,)))
+        i = new.index(t)
+        names.insert(i + 1, "")
+        st.extra = {k: v for k, v in st.extra.items() if k not in ("seg", "marks")}
+        st.extra.update(div=new, names=tuple(names))
+        return f"d{i}"
+
+    def remove_division(self, st, handle):
+        """Remove a division (or landmark) by its handle name. Returns True
+        when one went."""
+        if not handle or handle[0] not in "dxm" or not handle[1:].isdigit():
+            return False
+        i = int(handle[1:])
+        if handle[0] == "m":
+            marks = list(st.extra.get("marks") or ())
+            if i >= len(marks):
+                return False
+            del marks[i]
+            st.extra = dict(st.extra, marks=tuple(marks))
+            return True
+        if handle[0] == "x":
+            cur = list(self.divs_x(st))
+            if i >= len(cur):
+                return False
+            del cur[i]
+            st.extra = dict(st.extra, div_x=tuple(cur))
+            return True
+        cur = list(self.divs(st))
+        if i >= len(cur):
+            return False
+        names = list(self.names(st))
+        del cur[i]
+        del names[i + 1]
+        st.extra = {k: v for k, v in st.extra.items() if k not in ("seg", "marks")}
+        st.extra.update(div=tuple(cur), names=tuple(names))
+        return True
+
+    def handle_division(self, handle):
+        return bool(handle) and handle[0] in "dxm" and handle[1:].isdigit()
+
+    def _along(self, st, pos):
+        a, b, u, n, L = self._span(st)
+        return (pos.x() - a.x()) * u[0] + (pos.y() - a.y()) * u[1]
 
     # -- heads tall: the head unit from the art, repeated down the body ---------------------
     #
@@ -288,6 +585,7 @@ class Measure(Kind):
     # handle sets the head unit and the ends set the body height; with
     # Shift an end keeps the canon (the head unit scales with the body),
     # which fits a saved character over a sculpt at another scale.
+    # Landmarks (extra["marks"], positions in heads) have handles too.
 
     @staticmethod
     def heads(st):
@@ -328,7 +626,11 @@ class Measure(Kind):
 
     def _heads_handles(self, st):
         a, b, u, n, L, H, unit, ext = self._heads_geo(st)
-        return {"p0": a, "chin": self._at(a, u, n, unit), "p1": b, "ext": self._at(a, u, n, unit * 0.5, ext)}
+        out = {"p0": a, "chin": self._at(a, u, n, unit), "p1": b, "ext": self._at(a, u, n, unit * 0.5, ext)}
+        for i, (at, _label) in enumerate(st.extra.get("marks") or ()):
+            if 0 <= at * unit <= L + 1e-6 and abs(at - 1.0) > 1e-3:   # the chin has its own handle
+                out[f"m{i}"] = self._at(a, u, n, at * unit, ext)
+        return out
 
     def _heads_move(self, st, name, pos, constrain):
         a, b, u, n, L, H, unit, ext = self._heads_geo(st)
@@ -339,6 +641,15 @@ class Measure(Kind):
         elif name == "ext":
             d = abs((pos.x() - a.x()) * n[0] + (pos.y() - a.y()) * n[1])
             extra["hext"] = d / max(L, 1e-6)
+        elif name.startswith("m") and name[1:].isdigit():
+            marks = list(extra.get("marks") or ())
+            i = int(name[1:])
+            if i < len(marks) and unit > 1e-6:
+                at = max(0.0, min(H, ((pos.x() - a.x()) * u[0] + (pos.y() - a.y()) * u[1]) / unit))
+                if constrain:   # Shift: whole and half heads
+                    at = round(at * 2) / 2
+                marks[i] = (round(at, 3), marks[i][1])
+                extra["marks"] = tuple(marks)   # kept in place (not re-sorted) so the handle stays the same
         else:
             set_pt(st, 0 if name == "p0" else 1, pos)
             newL = _len(pt(st, 0), pt(st, 1))
@@ -372,7 +683,12 @@ class Measure(Kind):
         p.setBrush(QColor(color))
         for at, _label in st.extra.get("marks") or ():
             if 0 <= at * unit <= L + 1e-6:
-                p.drawEllipse(self._at(a, u, n, at * unit, ext), 1.8 * w, 1.8 * w)
+                q = self._at(a, u, n, at * unit, ext)
+                p.drawEllipse(q, 1.8 * w, 1.8 * w)
+        p.setPen(_dotted(_faint(color, 0.8), w * 0.8))
+        for at, _label in st.extra.get("marks") or ():
+            if 0 <= at * unit <= L + 1e-6 and abs(at - round(at)) > 1e-3:   # between head lines: its own guide
+                p.drawLine(self._at(a, u, n, at * unit, -ext * 0.4), self._at(a, u, n, at * unit, ext))
 
     def _heads_labels(self, st):
         a, b, u, n, L, H, unit, ext = self._heads_geo(st)
@@ -384,14 +700,17 @@ class Measure(Kind):
             mid = min(L, (k + 0.5) * unit) if (k + 1) * unit <= L + 1e-6 else (k * unit + L) / 2
             out.append(Label(self._at(a, u, n, mid, -ext - 5 * _w(st)), f"{k + 1}", (-n[0], -n[1]), 6, "num"))
             k += 1
-        for at, text in st.extra.get("marks") or ():
-            if text and 0 <= at * unit <= L + 1e-6:
-                out.append(Label(self._at(a, u, n, at * unit, ext), text, n, 6, "mark"))
+        if self.labels_on(st):
+            for at, text in st.extra.get("marks") or ():
+                if text and 0 <= at * unit <= L + 1e-6:
+                    out.append(Label(self._at(a, u, n, at * unit, ext), text, n, 6, "mark"))
         out.append(Label(b, f"{fmt_heads(H)} HEADS TALL", u, 10, "readout"))
         title = st.extra.get("title", "")
-        if title:
+        if title and self.labels_on(st):
             out.append(Label(a, title, (-u[0], -u[1]), 10, "mark"))
         return out
+
+    # -- span and frame ------------------------------------------------------------------------
 
     def _span(self, st):
         a, b = pt(st, 0), pt(st, 1)
@@ -400,11 +719,6 @@ class Measure(Kind):
         # n: toward the subject (to the right of a span drawn downward).
         # Ticks and landmarks go the other way, so nothing crosses the work.
         return a, b, (ux, uy), (uy * side, -ux * side), _len(a, b)
-
-    @staticmethod
-    def segs(st):
-        seg = st.extra.get("seg") or (1.0,) * 4
-        return tuple(float(s) for s in seg)
 
     def _rect(self, st):
         return QRectF(pt(st, 0), pt(st, 1)).normalized()
@@ -433,7 +747,7 @@ class Measure(Kind):
         path.lineTo(b)
         if st.variant == "rod":
             ext = st.extra.get("ext", 0.35) * L
-            for t in lib.boundaries(self.segs(st)):
+            for t in self.divs(st):
                 q = _lerp(a, b, t)
                 path.moveTo(q)
                 path.lineTo(q.x() + n[0] * ext, q.y() + n[1] * ext)
@@ -447,21 +761,76 @@ class Measure(Kind):
             return self._heads_handles(st)
         if st.variant == "frame":
             r = self._rect(st)
-            return {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight()}
-        out = Kind.handles(self, st)
+            out = {"tl": r.topLeft(), "tr": r.topRight(), "bl": r.bottomLeft(), "br": r.bottomRight()}
+            for i, t in enumerate(self.divs(st)):
+                out[f"d{i}"] = QPointF(r.left(), r.top() + r.height() * t)
+            for i, t in enumerate(self.divs_x(st)):
+                out[f"x{i}"] = QPointF(r.left() + r.width() * t, r.top())
+            return out
+        a, b, u, n, L = self._span(st)
+        out = {"p0": QPointF(a), "p1": QPointF(b)}
+        for i, t in enumerate(self.divs(st)):
+            out[f"d{i}"] = _lerp(a, b, t)
         if st.variant == "rod":
-            a, b, u, n, L = self._span(st)
             ext = st.extra.get("ext", 0.35) * L
-            m = _lerp(a, b, lib.boundaries(self.segs(st))[1])
+            divs = self.divs(st)
+            m = _lerp(a, b, (divs[0] / 2) if divs else 0.5)
             out["ext"] = QPointF(m.x() + n[0] * ext, m.y() + n[1] * ext)
         return out
 
+    def _move_division(self, st, key, i, t, constrain):
+        cur = list(self.divs(st) if key == "div" else self.divs_x(st))
+        if i >= len(cur):
+            return
+        lo = (cur[i - 1] if i > 0 else 0.0) + self.GAP
+        hi = (cur[i + 1] if i + 1 < len(cur) else 1.0) - self.GAP
+        if constrain and key == "div" and st.variant != "frame":
+            # Shift: this part in whole and quarter multiples of the first part
+            # (the unit), or the first part itself in 1/n of the span.
+            if i == 0:
+                k = max(2, round(1 / max(t, 1e-6)))
+                t = 1.0 / k
+            else:
+                unit = cur[0]
+                prev = cur[i - 1]
+                t = prev + max(0.25, round((t - prev) / unit * 4) / 4) * unit
+        cur[i] = max(lo, min(hi, t))
+        extra = {k: v for k, v in st.extra.items() if k not in ("seg", "marks", "across")}
+        if key == "div" and "names" not in extra:
+            extra["names"] = self.names(st)
+        if key == "div" and "div_x" not in extra and st.variant == "frame":
+            extra["div_x"] = self.divs_x(st)
+        if key == "div_x" and "div" not in extra:
+            extra["div"] = self.divs(st)
+        extra[key] = tuple(cur)
+        st.extra = extra
+
+    def _freeze(self, st):
+        """Store divisions explicitly before the ends move (older strokes
+        derive them from seg and marks)."""
+        if st.extra.get("div") is None:
+            extra = {k: v for k, v in st.extra.items() if k not in ("seg", "marks")}
+            extra.update(div=self.divs(st), names=self.names(st))
+            if st.variant == "frame":
+                extra["div_x"] = self.divs_x(st)
+            st.extra = extra
+
     def move_handle(self, st, name, pos, constrain):
         if st.variant == "heads":
-            self._heads_move(st, name, pos, constrain)
+            if name in self._heads_handles(st) or name in ("p0", "p1", "chin", "ext"):
+                self._heads_move(st, name, pos, constrain)
             return
         if st.variant == "frame":
             r = self._rect(st)
+            if name[0] in "dx" and name[1:].isdigit():
+                self._freeze(st)
+                if name[0] == "d" and r.height() > 0:
+                    self._move_division(st, "div", int(name[1:]), (pos.y() - r.top()) / r.height(), constrain)
+                elif name[0] == "x" and r.width() > 0:
+                    self._move_division(st, "div_x", int(name[1:]), (pos.x() - r.left()) / r.width(), constrain)
+                return
+            if name not in ("tl", "tr", "bl", "br"):
+                return
             left, top, right, bottom = r.left(), r.top(), r.right(), r.bottom()
             if "l" in name:
                 left = pos.x()
@@ -474,11 +843,18 @@ class Measure(Kind):
             set_pt(st, 0, QPointF(left, top))
             set_pt(st, 1, QPointF(right, bottom))
             return
-        if name in ("chin", "ext") and name not in self.handles(st):
-            return   # a handle of another variant (switched mid-drag)
-        if name == "ext":
+        if name.startswith("d") and name[1:].isdigit():
             a, b, u, n, L = self._span(st)
-            m = _lerp(a, b, lib.boundaries(self.segs(st))[1])
+            if L > 1e-6:
+                self._freeze(st)
+                self._move_division(st, "div", int(name[1:]), self._along(st, pos) / L, constrain)
+            return
+        if name == "ext":
+            if st.variant != "rod":
+                return   # a handle of another variant (switched mid-drag)
+            a, b, u, n, L = self._span(st)
+            divs = self.divs(st)
+            m = _lerp(a, b, (divs[0] / 2) if divs else 0.5)
             d = (pos.x() - m.x()) * n[0] + (pos.y() - m.y()) * n[1]
             extra = dict(st.extra)
             if d < 0:   # dragged across the span: the lines go to the other side
@@ -487,25 +863,23 @@ class Measure(Kind):
             extra["ext"] = max(0.0, d / max(L, 1e-6))
             st.extra = extra
             return
-        Kind.move_handle(self, st, name, pos, constrain)
+        if name in ("p0", "p1"):
+            Kind.move_handle(self, st, name, pos, constrain)
 
     def paint(self, p, st, color):
         if st.variant == "heads":
             self._heads_paint(p, st, color)
             return
         w = _w(st)
-        segs = self.segs(st)
-        bounds = lib.boundaries(segs)
-        total = sum(segs)
-        marks = st.extra.get("marks") or ()
+        stops = self.stops(st)
+        names = self.names(st)
         if st.variant == "frame":
             r = self._rect(st)
-            across = tuple(st.extra.get("across") or segs)
             p.setPen(_dotted(color, w))
-            for t in lib.boundaries(across)[1:-1]:
+            for t in self.divs_x(st):
                 x = r.left() + r.width() * t
                 p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()))
-            for t in bounds[1:-1]:
+            for t in stops[1:-1]:
                 y = r.top() + r.height() * t
                 p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
             p.setPen(_solid(color, w))
@@ -516,25 +890,26 @@ class Measure(Kind):
         if st.variant == "rod":
             band = 4 * w
             p.setPen(_solid(color, w * 0.8, flat=True))
-            for i in range(len(segs)):
-                q0, q1 = _lerp(a, b, bounds[i]), _lerp(a, b, bounds[i + 1])
+            for i in range(len(stops) - 1):
+                q0, q1 = _lerp(a, b, stops[i]), _lerp(a, b, stops[i + 1])
                 poly = QPainterPath(q0)
                 poly.lineTo(q1)
                 poly.lineTo(q1.x() - n[0] * band, q1.y() - n[1] * band)
                 poly.lineTo(q0.x() - n[0] * band, q0.y() - n[1] * band)
                 poly.closeSubpath()
                 p.setBrush(QColor(color) if i % 2 == 0 else Qt.BrushStyle.NoBrush)
-                p.drawPath(poly)
+                _draw_path(p, poly)
             ext = st.extra.get("ext", 0.35) * L
             p.setPen(_dotted(color, w))
-            for t in bounds[1:-1]:
+            for t in stops[1:-1]:
                 q = _lerp(a, b, t)
                 p.drawLine(q, QPointF(q.x() + n[0] * ext, q.y() + n[1] * ext))
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(color))
-            for at, _label in marks:
-                q = _lerp(a, b, at / total)
-                p.drawEllipse(QPointF(q.x() + n[0] * ext, q.y() + n[1] * ext), 1.6 * w, 1.6 * w)
+            for t, name in zip(stops, names):
+                if name:
+                    q = _lerp(a, b, t)
+                    p.drawEllipse(QPointF(q.x() + n[0] * ext, q.y() + n[1] * ext), 1.6 * w, 1.6 * w)
             p.setPen(_solid(color, w * 1.4, flat=True))
             for q in (a, b):
                 p.drawLine(QPointF(q.x() - n[0] * (band + 3 * w), q.y() - n[1] * (band + 3 * w)),
@@ -543,13 +918,12 @@ class Measure(Kind):
         # Caliper: a hairline spine, ticks on the outer side, landmarks as dots.
         p.setPen(_solid(color, w))
         p.drawLine(a, b)
-        for i, t in enumerate(bounds):
+        for i, t in enumerate(stops):
             q = _lerp(a, b, t)
-            long = 6 * w if 0 < i < len(bounds) - 1 else 0
-            if long:
-                p.drawLine(q, QPointF(q.x() - n[0] * long, q.y() - n[1] * long))
-            if i < len(segs):
-                m = _lerp(a, b, (bounds[i] + bounds[i + 1]) / 2)
+            if 0 < i < len(stops) - 1:
+                p.drawLine(q, QPointF(q.x() - n[0] * 6 * w, q.y() - n[1] * 6 * w))
+            if i < len(stops) - 1:
+                m = _lerp(a, b, (stops[i] + stops[i + 1]) / 2)
                 p.drawLine(m, QPointF(m.x() - n[0] * 3 * w, m.y() - n[1] * 3 * w))
         p.setPen(_solid(color, w * 1.4, flat=True))
         for q in (a, b):
@@ -557,49 +931,75 @@ class Measure(Kind):
                                                                                     q.y() + n[1] * 3 * w))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(color))
-        for at, _label in marks:
-            p.drawEllipse(_lerp(a, b, at / total), 1.8 * w, 1.8 * w)
+        for t, name in zip(stops, names):
+            if name:
+                p.drawEllipse(_lerp(a, b, t), 1.8 * w, 1.8 * w)
+
+    @classmethod
+    def readouts(cls, segs):
+        """Each part's label: 01, 02, ... while the parts are equal; once
+        they differ, each part's length in units of the first part (the
+        head of a figure, the first window of a row)."""
+        if not segs:
+            return []
+        if max(segs) - min(segs) <= 0.01 * max(segs):
+            return [f"{i + 1:02d}" for i in range(len(segs))]
+        unit = segs[0]
+        return [_fmt(s / unit) for s in segs]
+
+    @classmethod
+    def total_readout(cls, st, segs):
+        unit = (st.extra.get("unit") or "").upper()
+        equal = max(segs) - min(segs) <= 0.01 * max(segs)
+        total = 1.0 / segs[0]
+        if equal:
+            n = len(segs)
+            return f"{n} {unit}S" if unit and n != 1 else (f"{n} {unit}" if unit else f"{n} PARTS")
+        if unit:
+            return f"{_fmt(total)} {unit}S"
+        if len(segs) <= 4:
+            return " : ".join(_fmt(s / segs[0]) for s in segs)
+        return f"{_fmt(total)} UNITS"
 
     def labels(self, st):
         if st.variant == "heads":
             return self._heads_labels(st)
+        stops = self.stops(st)
         segs = self.segs(st)
-        bounds = lib.boundaries(segs)
-        total = sum(segs)
-        marks = st.extra.get("marks") or ()
+        names = self.names(st)
+        show_names = self.labels_on(st)
         out = []
-        unit = st.extra.get("unit", "")
         if st.variant == "frame":
             r = self._rect(st)
-            across = tuple(st.extra.get("across") or segs)
-            for i, v in enumerate(segs):
-                y = r.top() + r.height() * (bounds[i] + bounds[i + 1]) / 2
-                out.append(Label(QPointF(r.left(), y), f"{v:g}", (-1, 0), 6, "num"))
-            ab = lib.boundaries(across)
-            for i, v in enumerate(across):
-                x = r.left() + r.width() * (ab[i] + ab[i + 1]) / 2
-                out.append(Label(QPointF(x, r.top()), f"{v:g}", (0, -1), 5, "num"))
+            xs = (0.0,) + self.divs_x(st) + (1.0,)
+            wsegs = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
+            for txt, i in zip(self.readouts(segs), range(len(segs))):
+                y = r.top() + r.height() * (stops[i] + stops[i + 1]) / 2
+                out.append(Label(QPointF(r.left(), y), txt, (-1, 0), 6, "num"))
+            for txt, i in zip(self.readouts(wsegs), range(len(wsegs))):
+                x = r.left() + r.width() * (xs[i] + xs[i + 1]) / 2
+                out.append(Label(QPointF(x, r.top()), txt, (0, -1), 5, "num"))
             out.append(Label(r.bottomRight(), f"W:H {r.width() / max(r.height(), 1e-6):.2f}", (0, 1), 6, "readout"))
             return out
         a, b, u, n, L = self._span(st)
         if len(segs) <= 40:
-            for i in range(len(segs)):
-                m = _lerp(a, b, (bounds[i] + bounds[i + 1]) / 2)
+            for i, txt in enumerate(self.readouts(segs)):
+                m = _lerp(a, b, (stops[i] + stops[i + 1]) / 2)
                 if st.variant == "rod":
-                    out.append(Label(m, f"{i + 1}", (-n[0], -n[1]), 13, "num"))
+                    out.append(Label(m, txt, (-n[0], -n[1]), 13, "num"))
                 else:
-                    out.append(Label(m, f"{i + 1:02d}", n, 5, "num"))
+                    out.append(Label(m, txt, n, 5, "num"))
         ext = st.extra.get("ext", 0.35) * L if st.variant == "rod" else 0
-        for at, text in marks:
-            if not text:
-                continue
-            q = _lerp(a, b, at / total)
-            if st.variant == "rod":
-                out.append(Label(QPointF(q.x() + n[0] * ext, q.y() + n[1] * ext), text, n, 6, "mark"))
-            else:
-                out.append(Label(q, text, (-n[0], -n[1]), 11, "mark"))
-        unit_txt = f" {unit.upper()}S" if unit and total != 1 else (f" {unit.upper()}" if unit else "")
-        out.append(Label(a, f"{total:g}{unit_txt}", (-u[0], -u[1]), 10, "readout"))
+        if show_names:
+            for t, text in zip(stops, names):
+                if not text:
+                    continue
+                q = _lerp(a, b, t)
+                if st.variant == "rod":
+                    out.append(Label(QPointF(q.x() + n[0] * ext, q.y() + n[1] * ext), text, n, 6, "mark"))
+                else:
+                    out.append(Label(q, text, (-n[0], -n[1]), 11, "mark"))
+        out.append(Label(a, self.total_readout(st, segs), (-u[0], -u[1]), 10, "readout"))
         return out
 
 
@@ -687,11 +1087,12 @@ class Angle(Kind):
 
 class Flow(Kind):
     key, name, glyph = "flow", "Flow", "flow"
-    variants = ("chevrons", "arrow", "dashes")
-    variant_labels = {"chevrons": "Chevrons", "arrow": "Arrow", "dashes": "Dashes"}
+    variants = ("chevrons", "arrow", "dashes", "loops")
+    variant_labels = {"chevrons": "Chevrons", "arrow": "Arrow", "dashes": "Dashes", "loops": "Loops"}
     npoints = 3          # start, end, bend (the curve passes through it)
     text_field = True
-    hint = "Flow: drag the direction the eye or form should travel; bend it with the middle handle"
+    hint = ("Flow: drag the direction the eye or form should travel (Loops: how edge loops should run); bend it "
+            "with the middle handle")
 
     def drag(self, st, end, constrain):
         a = pt(st, 0)
@@ -722,7 +1123,22 @@ class Flow(Kind):
             p.setPen(strokes.apply(QPen(QColor(color), w), "dashed", 2.6))
         else:
             p.setPen(_dotted(color, w))
-        p.drawPath(path)
+        _draw_path(p, path)
+        if st.variant == "loops":
+            # Topology: the edge loops across the flow, evenly spaced, the
+            # way the edges should run around the form.
+            p.setPen(_solid(color, w))
+            step = max(7 * w, L / 24)
+            lines, s = [], step / 2
+            while s < L:
+                t = path.percentAtLength(s)
+                q = path.pointAtPercent(t)
+                ang = math.radians(-path.angleAtPercent(t))
+                nx, ny = -math.sin(ang), math.cos(ang)
+                lines.append(QLineF(q.x() - nx * 5 * w, q.y() - ny * 5 * w, q.x() + nx * 5 * w, q.y() + ny * 5 * w))
+                s += step
+            p.drawLines(lines)
+            return
         p.setPen(_solid(color, w * 1.2))
         if st.variant == "chevrons":
             step = max(16 * w, L / 7)
@@ -748,10 +1164,59 @@ class Flow(Kind):
 
 class Gradient(Kind):
     key, name, glyph = "gradient", "Gradient", "gradient"
-    variants = ("value", "temperature", "focus")
-    variant_labels = {"value": "Value", "temperature": "Temp", "focus": "Focus"}
-    ENDS = {"value": ("LIGHT", "DARK"), "temperature": ("WARM", "COOL"), "focus": ("SHARP", "SOFT")}
-    hint = "Gradient: drag from where it should start to where it should end"
+    variants = ("value", "temperature", "focus", "falloff")
+    variant_labels = {"value": "Value", "temperature": "Temp", "focus": "Focus", "falloff": "Falloff"}
+    ENDS = {"value": ("LIGHT", "DARK"), "temperature": ("WARM", "COOL"), "focus": ("SHARP", "SOFT"),
+            "falloff": ("100%", "0%")}
+    hint = ("Gradient: drag from where it should start to where it should end; the middle handle sets where it "
+            "is half way (a fast or a slow falloff)")
+
+    @staticmethod
+    def mid(st):
+        return max(0.05, min(0.95, float(st.extra.get("mid", 0.5))))
+
+    @classmethod
+    def ease(cls, st, t):
+        """t (0..1 along the line) to how far the change has gone: half way
+        at the mid handle."""
+        m = cls.mid(st)
+        if t <= 0:
+            return 0.0
+        return min(1.0, t ** (math.log(0.5) / math.log(m)))
+
+    def handles(self, st):
+        a, b = pt(st, 0), pt(st, 1)
+        return {"p0": QPointF(a), "mid": _lerp(a, b, self.mid(st)), "p1": QPointF(b)}
+
+    def move_handle(self, st, name, pos, constrain):
+        if name == "mid":
+            a, b = pt(st, 0), pt(st, 1)
+            L = _len(a, b)
+            if L > 1e-6:
+                ux, uy = _unit(b.x() - a.x(), b.y() - a.y())
+                t = ((pos.x() - a.x()) * ux + (pos.y() - a.y()) * uy) / L
+                if constrain:
+                    t = round(t * 10) / 10
+                st.extra = dict(st.extra, mid=max(0.05, min(0.95, t)))
+            return
+        Kind.move_handle(self, st, name, pos, constrain)
+
+    def pad(self, st):
+        return 14 * _w(st)
+
+    def _curve_height(self, st):
+        return max(10 * _w(st), 0.18 * _len(pt(st, 0), pt(st, 1)))
+
+    def path(self, st):
+        a, b = pt(st, 0), pt(st, 1)
+        path = QPainterPath(a)
+        path.lineTo(b)
+        if st.variant == "falloff":   # the curve stands above the line: its layer must hold it
+            ux, uy = _unit(b.x() - a.x(), b.y() - a.y())
+            h = self._curve_height(st)
+            path.moveTo(a)
+            path.lineTo(a.x() + uy * h, a.y() - ux * h)
+        return path
 
     def paint(self, p, st, color):
         w = _w(st)
@@ -759,10 +1224,34 @@ class Gradient(Kind):
         L = _len(a, b)
         ux, uy = _unit(b.x() - a.x(), b.y() - a.y())
         n = max(4, min(60, int(L / (5.5 * w))))
+        if st.variant == "falloff":
+            # The falloff curve over its baseline: strength from 100% to 0%.
+            h = self._curve_height(st)
+            nx, ny = uy, -ux   # above a line drawn left to right
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(_dotted(_faint(color, 0.8), w * 0.8))
+            p.drawLine(a, b)
+            p.drawLine(a, QPointF(a.x() + nx * h, a.y() + ny * h))
+            curve = QPainterPath(QPointF(a.x() + nx * h, a.y() + ny * h))
+            for i in range(1, 41):
+                t = i / 40
+                q = _lerp(a, b, t)
+                k = 1.0 - self.ease(st, t)
+                curve.lineTo(q.x() + nx * h * k, q.y() + ny * h * k)
+            p.setPen(_solid(color, w * 1.3))
+            _draw_path(p, curve)
+            m = _lerp(a, b, self.mid(st))
+            p.setPen(_dotted(color, w * 0.8))
+            p.drawLine(m, QPointF(m.x() + nx * h * 0.5, m.y() + ny * h * 0.5))
+            p.setPen(_solid(color, w, flat=True))
+            for q in (a, b):
+                p.drawLine(QPointF(q.x() - uy * 4 * w, q.y() + ux * 4 * w),
+                           QPointF(q.x() + uy * 4 * w, q.y() - ux * 4 * w))
+            return
         p.setPen(Qt.PenStyle.NoPen)
         for i in range(n + 1):
-            t = i / n
-            q = _lerp(a, b, t)
+            q = _lerp(a, b, i / n)
+            t = self.ease(st, i / n)
             if st.variant == "value":
                 p.setBrush(QColor(color))
                 r = w * (0.35 + 1.7 * t)
@@ -788,7 +1277,12 @@ class Gradient(Kind):
         ux, uy = _unit(b.x() - a.x(), b.y() - a.y())
         start, end = self.ENDS.get(st.variant, ("", ""))
         start, end = st.extra.get("from", start), st.extra.get("to", end)
-        return [Label(a, start, (-ux, -uy), 8, "mark"), Label(b, end, (ux, uy), 8, "mark")]
+        out = [Label(a, start, (-ux, -uy), 8, "mark"), Label(b, end, (ux, uy), 8, "mark")]
+        if abs(self.mid(st) - 0.5) > 0.01 or st.variant == "falloff":
+            m = _lerp(a, b, self.mid(st))
+            out.append(Label(m, f"HALF AT {self.mid(st) * 100:.0f}%", (uy, -ux) if st.variant == "falloff"
+                             else (-uy, ux), 8, "num"))
+        return out
 
 
 class Zone(Kind):
@@ -851,14 +1345,9 @@ class Zone(Kind):
         p.setClipPath(region, Qt.ClipOperation.IntersectClip)
         v = st.variant
         if v in ("hatch", "cross"):
-            p.setPen(_solid(_faint(color, 0.8), w * 0.7))
-            step = 5.5 * w
-            k = -r.height()
-            while k < r.width():
-                p.drawLine(QPointF(r.left() + k, r.bottom()), QPointF(r.left() + k + r.height(), r.top()))
-                if v == "cross":
-                    p.drawLine(QPointF(r.left() + k, r.top()), QPointF(r.left() + k + r.height(), r.bottom()))
-                k += step
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(hatch_brush(p, _faint(color, 0.8), 5.5 * w, w * 0.7, cross=v == "cross"))
+            _draw_path(p, region)
         elif v == "stipple":
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(color))
@@ -875,11 +1364,13 @@ class Zone(Kind):
         elif v == "breakup":
             p.setPen(_solid(color, w * 0.8))
             count = int(r.width() * r.height() / (70 * w * w))
+            lines = []
             for _ in range(min(count, 900)):
-                q = QPointF(rng.uniform(r.left(), r.right()), rng.uniform(r.top(), r.bottom()))
+                x, y = rng.uniform(r.left(), r.right()), rng.uniform(r.top(), r.bottom())
                 ang = rng.uniform(0, math.pi)
                 ln = rng.uniform(1.5, 6.5) * w
-                p.drawLine(q, QPointF(q.x() + math.cos(ang) * ln, q.y() + math.sin(ang) * ln))
+                lines.append(QLineF(x, y, x + math.cos(ang) * ln, y + math.sin(ang) * ln))
+            p.drawLines(lines)   # one call: hundreds of separate ones lag a live drag
         p.restore()
         if v == "edge":
             # Short marks along the edge, pointing in: where edges wear.
@@ -896,7 +1387,7 @@ class Zone(Kind):
                 s += rng.uniform(2.5, 7.5) * w
         p.setPen(_dotted(color, w))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(region)
+        _draw_path(p, region)
 
     def labels(self, st):
         text = st.extra.get("text", "")
@@ -942,7 +1433,7 @@ class Push(Kind):
         p.drawLine(a, b)
         curve = _quad_through(a, c, b)
         p.setPen(_solid(color, w * 1.3))
-        p.drawPath(curve)
+        _draw_path(p, curve)
         if st.variant != "push":
             return
         p.setPen(_solid(color, w * 0.8))
@@ -1107,7 +1598,662 @@ class Tag(Kind):
         return [Label(tail, text, (side, 0), 4, "title", code)]
 
 
-KINDS = {k.key: k for k in (Measure(), Angle(), Flow(), Gradient(), Zone(), Push(), Align(), Tag())}
+def _normal(ux, uy, side=1):
+    return (-uy * side, ux * side)
+
+
+def _sample(path, n):
+    """n+1 (point, unit tangent) pairs evenly along a path."""
+    out = []
+    L = path.length()
+    for i in range(n + 1):
+        t = path.percentAtLength(L * i / n) if L > 0 else 0.0
+        q = path.pointAtPercent(t)
+        ang = math.radians(-path.angleAtPercent(t))
+        out.append((q, (math.cos(ang), math.sin(ang))))
+    return out
+
+
+def smooth_path(points, closed):
+    """A freehand line through `points` (QPointF), smoothed with quadratic
+    curves through the midpoints; closed back to its start if asked."""
+    pts = list(points)
+    path = QPainterPath(pts[0])
+    if len(pts) < 3:
+        for q in pts[1:]:
+            path.lineTo(q)
+    else:
+        for i in range(1, len(pts) - 1):
+            path.quadTo(pts[i], _lerp(pts[i], pts[i + 1], 0.5))
+        path.lineTo(pts[-1])
+    if closed:
+        path.closeSubpath()
+    return path
+
+
+def freehand_add(st, end, min_step):
+    """Grow a freehand stroke by a drag point: a new point once it is
+    min_step from the last, else the last follows the pointer."""
+    last = st.points[-1][0]
+    if len(st.points) < 2 or _len(last, end) >= min_step:
+        st.points.append((QPointF(end), st.points[-1][1]))
+    else:
+        st.points[-1] = (QPointF(end), st.points[-1][1])
+
+
+def _angle_from_level(dx, dy):
+    """Degrees above level (screen y grows down), -180..180."""
+    return math.degrees(math.atan2(-dy, dx))
+
+
+class Light(Kind):
+    """Lighting direction: where the light comes from and what it does to
+    the form. Drag from the light to the form; the sphere at the form shows
+    the lit side, the terminator and the shadow side."""
+    key, name, glyph = "light", "Light", "light_dir"
+    variants = ("key", "rim", "fill")
+    variant_labels = {"key": "Key", "rim": "Rim", "fill": "Fill"}
+    text_field = True
+    hint = "Light: drag from where the light comes from to the form it lights; size the form with its handle"
+
+    def _geo(self, st):
+        a, b = pt(st, 0), pt(st, 1)
+        L = _len(a, b)
+        ux, uy = _unit(b.x() - a.x(), b.y() - a.y())
+        r = max(4 * _w(st), st.extra.get("r", 0.2) * L)
+        return a, b, ux, uy, L, r
+
+    def path(self, st):
+        a, b, ux, uy, L, r = self._geo(st)
+        path = QPainterPath(a)
+        path.lineTo(b)
+        path.addEllipse(b, r, r)
+        path.addEllipse(a, 5 * _w(st), 5 * _w(st))
+        return path
+
+    def pad(self, st):
+        return 10 * _w(st)
+
+    def handles(self, st):
+        a, b, ux, uy, L, r = self._geo(st)
+        nx, ny = _normal(ux, uy)
+        return {"p0": QPointF(a), "p1": QPointF(b), "r": QPointF(b.x() + nx * r, b.y() + ny * r)}
+
+    def move_handle(self, st, name, pos, constrain):
+        if name == "r":
+            a, b, ux, uy, L, r = self._geo(st)
+            st.extra = dict(st.extra, r=max(0.02, min(2.0, _len(b, pos) / max(L, 1e-6))))
+            return
+        if name == "p1":   # the form moves; the light stays where it is
+            set_pt(st, 1, pos)
+            return
+        Kind.move_handle(self, st, name, pos, constrain)
+
+    def paint(self, p, st, color):
+        w = _w(st)
+        a, b, ux, uy, L, r = self._geo(st)
+        # The source: a disc with rays (key), a ring (fill), a bar (rim).
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_solid(color, w))
+        if st.variant == "fill":
+            p.drawEllipse(a, 4 * w, 4 * w)
+        else:
+            p.setBrush(QColor(color))
+            p.drawEllipse(a, 2.6 * w, 2.6 * w)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for k in range(8):
+                ang = k * math.pi / 4
+                p.drawLine(QPointF(a.x() + math.cos(ang) * 4.2 * w, a.y() + math.sin(ang) * 4.2 * w),
+                           QPointF(a.x() + math.cos(ang) * 6.6 * w, a.y() + math.sin(ang) * 6.6 * w))
+        # The ray, stopping at the form.
+        tip = QPointF(b.x() - ux * (r + 2 * w), b.y() - uy * (r + 2 * w))
+        start = QPointF(a.x() + ux * 8 * w, a.y() + uy * 8 * w)
+        if _len(a, b) > r + 10 * w:
+            p.setPen(_dotted(color, w) if st.variant == "fill" else _solid(color, w * 0.9))
+            p.drawLine(start, tip)
+            p.setPen(_solid(color, w * 1.1))
+            _head(p, tip, ux, uy, 5 * w)
+        # The form: shadow side away from the light, the terminator across.
+        rect = QRectF(b.x() - r, b.y() - r, 2 * r, 2 * r)
+        deg = -math.degrees(math.atan2(-uy, -ux))   # toward the light, Qt's angles
+        p.setPen(Qt.PenStyle.NoPen)
+        if st.variant == "rim":
+            # Light from behind: a bright crescent on the rim facing it.
+            p.setBrush(_faint(color, 0.75))
+            crescent = QPainterPath()
+            crescent.addEllipse(rect)
+            inner = QPainterPath()
+            inner.addEllipse(rect.translated(ux * r * 0.14, uy * r * 0.14))
+            _draw_path(p, crescent.subtracted(inner))
+        else:
+            shade = _faint(color, 0.3 if st.variant == "key" else 0.15)
+            p.setBrush(shade)
+            p.drawPie(rect, round((deg + 90) * 16), round(180 * 16))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_solid(color, w))
+        p.drawEllipse(rect)
+        nx, ny = _normal(ux, uy)
+        p.setPen(_dotted(color, w))
+        p.drawLine(QPointF(b.x() + nx * r, b.y() + ny * r), QPointF(b.x() - nx * r, b.y() - ny * r))
+
+    def labels(self, st):
+        a, b, ux, uy, L, r = self._geo(st)
+        ang = _angle_from_level(a.x() - b.x(), a.y() - b.y())   # where the light sits, seen from the form
+        text = st.extra.get("text") or self.variant_labels.get(st.variant, "").upper()
+        return [Label(a, f"{text} {ang:.0f}°", (-ux, -uy), 9, "readout")]
+
+
+class Taper(Kind):
+    """Taper and thickness: a limb, a horn, a strap or a panel along its
+    spine, with its width at each end (and at the middle when it bulges).
+    The outline shows the shape the form should have; the readout gives the
+    taper as a ratio."""
+    key, name, glyph = "taper", "Taper", "taper"
+    variants = ("taper", "bulge", "even")
+    variant_labels = {"taper": "Taper", "bulge": "Bulge", "even": "Even"}
+    npoints = 3          # start, end, bend
+    text_field = True
+    hint = "Taper: drag along the form's spine; set the widths with the side handles, bend it with the middle one"
+
+    def drag(self, st, end, constrain):
+        a = pt(st, 0)
+        end = _constrain(a, end) if constrain else end
+        set_pt(st, 1, end)
+        set_pt(st, 2, _lerp(a, end, 0.5))
+
+    def _spine(self, st):
+        return _quad_through(pt(st, 0), pt(st, 2), pt(st, 1))
+
+    def widths(self, st):
+        L = max(_len(pt(st, 0), pt(st, 1)), 1e-6)
+        w0 = st.extra.get("w0", 0.12) * L
+        w1 = st.extra.get("w1", 0.04) * L
+        if st.variant == "even":
+            w1 = w0
+        wm = st.extra.get("wm", 0.16) * L
+        return w0, wm, w1
+
+    def _width_at(self, st, t):
+        w0, wm, w1 = self.widths(st)
+        if st.variant == "bulge":   # a quadratic through the three widths
+            return (1 - t) * (1 - 2 * t) * w0 + 4 * t * (1 - t) * wm + t * (2 * t - 1) * w1
+        return w0 + (w1 - w0) * t
+
+    def _outline(self, st, side):
+        out = []
+        samples = _sample(self._spine(st), 24)
+        w0, wm, w1 = self.widths(st)
+        for i, (q, (tx, ty)) in enumerate(samples):
+            t = i / 24
+            wd = max(0.0, (1 - t) * (1 - 2 * t) * w0 + 4 * t * (1 - t) * wm + t * (2 * t - 1) * w1
+                     if st.variant == "bulge" else w0 + (w1 - w0) * t)
+            nx, ny = _normal(tx, ty)
+            out.append(QPointF(q.x() + nx * wd * side, q.y() + ny * wd * side))
+        return out
+
+    def path(self, st):
+        path = QPainterPath(self._spine(st))
+        for side in (1, -1):
+            pts = self._outline(st, side)
+            if pts:
+                path.moveTo(pts[0])
+                for q in pts[1:]:
+                    path.lineTo(q)
+        return path
+
+    def pad(self, st):
+        return 8 * _w(st)
+
+    def _side_handle(self, st, t, width):
+        samples = _sample(self._spine(st), 24)
+        q, (tx, ty) = samples[round(t * 24)]
+        nx, ny = _normal(tx, ty)
+        return QPointF(q.x() + nx * width, q.y() + ny * width)
+
+    def handles(self, st):
+        w0, wm, w1 = self.widths(st)
+        out = {"p0": pt(st, 0), "p2": pt(st, 2), "p1": pt(st, 1), "w0": self._side_handle(st, 0, w0)}
+        if st.variant != "even":
+            out["w1"] = self._side_handle(st, 1, w1)
+        if st.variant == "bulge":
+            out["wm"] = self._side_handle(st, 0.5, self._width_at(st, 0.5))
+        return out
+
+    def move_handle(self, st, name, pos, constrain):
+        if name in ("w0", "w1", "wm"):
+            t = {"w0": 0, "w1": 1, "wm": 0.5}[name]
+            samples = _sample(self._spine(st), 24)
+            q, (tx, ty) = samples[round(t * 24)]
+            nx, ny = _normal(tx, ty)
+            d = abs((pos.x() - q.x()) * nx + (pos.y() - q.y()) * ny)
+            L = max(_len(pt(st, 0), pt(st, 1)), 1e-6)
+            # (a bulge's middle handle sits on the outline, where the width is wm)
+            st.extra = dict(st.extra, **{name: max(0.002, min(2.0, d / L))})
+            return
+        set_pt(st, int(name[1:]), pos)
+
+    def paint(self, p, st, color):
+        w = _w(st)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_dotted(_faint(color, 0.8), w * 0.8))
+        _draw_path(p, self._spine(st))
+        p.setPen(_solid(color, w))
+        sides = (self._outline(st, 1), self._outline(st, -1))   # once each: they cost the most here
+        for pts in sides:
+            p.drawPolyline(QPolygonF(pts))
+        # Thickness ticks across the form at quarters.
+        p.setPen(_dotted(color, w * 0.8))
+        for k in range(5):
+            p.drawLine(sides[0][k * 6], sides[1][k * 6])
+
+    def labels(self, st):
+        w0, wm, w1 = self.widths(st)
+        a, b = pt(st, 0), pt(st, 1)
+        ux, uy = _unit(b.x() - a.x(), b.y() - a.y())
+        text = st.extra.get("text", "")
+        if st.variant == "even":
+            read = "EVEN"
+        elif st.variant == "bulge":
+            read = f"{_fmt(w0 / max(wm, 1e-6))} : 1 : {_fmt(w1 / max(wm, 1e-6))}"
+        else:
+            big, small = max(w0, w1), max(min(w0, w1), 1e-6)
+            read = f"TAPER {_fmt(big / small)} : 1"
+        out = [Label(b, read, (ux, uy), 8, "readout")]
+        if text:
+            out.append(Label(a, text, (-ux, -uy), 8, "title"))
+        return out
+
+
+class Plane(Kind):
+    """Sculptural plane changes: the line where one plane turns into the
+    next, with hachures down the plane that turns away. Hard breaks are
+    solid, soft ones dotted; a ridge turns away on both sides."""
+    key, name, glyph = "plane", "Plane break", "plane"
+    variants = ("hard", "soft", "ridge")
+    variant_labels = {"hard": "Hard", "soft": "Soft", "ridge": "Ridge"}
+    npoints = 3
+    text_field = True
+    hint = ("Plane break: drag along where the plane turns; bend it with the middle handle, the side handle sets "
+            "which way it turns and how far")
+
+    def drag(self, st, end, constrain):
+        Taper.drag(self, st, end, constrain)
+
+    def path(self, st):
+        return _quad_through(pt(st, 0), pt(st, 2), pt(st, 1))
+
+    def _hl(self, st):
+        L = max(_len(pt(st, 0), pt(st, 1)), 1e-6)
+        return st.extra.get("hl", 0.08) * L, st.extra.get("side", 1)
+
+    def handles(self, st):
+        path = self.path(st)
+        q = path.pointAtPercent(0.5)
+        ang = math.radians(-path.angleAtPercent(0.5))
+        nx, ny = _normal(math.cos(ang), math.sin(ang), self._hl(st)[1])
+        hl = self._hl(st)[0]
+        return {"p0": pt(st, 0), "p2": pt(st, 2), "p1": pt(st, 1), "hl": QPointF(q.x() + nx * hl, q.y() + ny * hl)}
+
+    def move_handle(self, st, name, pos, constrain):
+        if name == "hl":
+            path = self.path(st)
+            q = path.pointAtPercent(0.5)
+            ang = math.radians(-path.angleAtPercent(0.5))
+            nx, ny = _normal(math.cos(ang), math.sin(ang))
+            d = (pos.x() - q.x()) * nx + (pos.y() - q.y()) * ny
+            L = max(_len(pt(st, 0), pt(st, 1)), 1e-6)
+            st.extra = dict(st.extra, hl=max(0.01, min(1.0, abs(d) / L)), side=1 if d >= 0 else -1)
+            return
+        set_pt(st, int(name[1:]), pos)
+
+    def pad(self, st):
+        return 6 * _w(st) + self._hl(st)[0]
+
+    def paint(self, p, st, color):
+        w = _w(st)
+        path = self.path(st)
+        L = path.length()
+        if L <= 0:
+            return
+        hl, side = self._hl(st)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_dotted(color, w * 1.2) if st.variant == "soft" else _solid(color, w * 1.3))
+        _draw_path(p, path)
+        step = max(5 * w, L / 40) * (1.6 if st.variant == "soft" else 1.0)
+        p.setPen(_solid(_faint(color, 0.85), w * 0.7))
+        lines = []
+        s, k = step / 2, 0
+        sides = (1, -1) if st.variant == "ridge" else (side,)
+        while s < L:
+            t = path.percentAtLength(s)
+            q = path.pointAtPercent(t)
+            ang = math.radians(-path.angleAtPercent(t))
+            for sd in sides:
+                nx, ny = _normal(math.cos(ang), math.sin(ang), sd)
+                ln = hl * (1.0 if k % 2 == 0 else 0.55)
+                lines.append(QLineF(q.x(), q.y(), q.x() + nx * ln, q.y() + ny * ln))
+            s += step
+            k += 1
+        p.drawLines(lines)
+
+    def labels(self, st):
+        text = st.extra.get("text", "")
+        if not text:
+            return []
+        path = self.path(st)
+        ang = math.radians(-path.angleAtPercent(0))
+        return [Label(pt(st, 0), text, (-math.cos(ang), -math.sin(ang)), 6, "title")]
+
+
+class Bevel(Kind):
+    """Bevel profiles: from the edge to a callout that draws the corner's
+    cross-section as it should be: a chamfer, a round, or support loops
+    holding a tight edge."""
+    key, name, glyph = "bevel", "Bevel", "bevel"
+    variants = ("chamfer", "round", "loops")
+    variant_labels = {"chamfer": "Chamfer", "round": "Round", "loops": "Loops"}
+    text_field = True
+    hint = "Bevel: press on the edge and drag to where the profile callout goes; its corner handle sets the size"
+    BOX = 46   # the callout's side, in line widths
+
+    def drag(self, st, end, constrain):
+        a = pt(st, 0)
+        if _len(a, end) < 8 * _w(st):
+            end = QPointF(a.x() + 24 * _w(st), a.y() - 24 * _w(st))
+        set_pt(st, 1, end)
+
+    def create(self, st, pos, ctx):
+        Kind.create(self, st, pos, ctx)
+        self.drag(st, pos, False)
+
+    def degenerate(self, st, min_extent):
+        return False
+
+    def _box(self, st):
+        s = self.BOX * _w(st)
+        b = pt(st, 1)
+        return QRectF(b.x() - s / 2, b.y() - s / 2, s, s)
+
+    def size(self, st):
+        return max(0.08, min(0.8, st.extra.get("size", 0.32)))
+
+    def path(self, st):
+        path = QPainterPath(pt(st, 0))
+        path.lineTo(pt(st, 1))
+        path.addRect(self._box(st))
+        return path
+
+    def handles(self, st):
+        r = self._box(st)
+        k = self.size(st)
+        corner = QPointF(r.left() + r.width() * 0.22, r.bottom() - r.height() * 0.22)
+        return {"p0": pt(st, 0), "p1": pt(st, 1),
+                "size": QPointF(corner.x() + r.width() * 0.56 * k, corner.y() - r.height() * 0.56 * k)}
+
+    def move_handle(self, st, name, pos, constrain):
+        if name == "size":
+            r = self._box(st)
+            corner = QPointF(r.left() + r.width() * 0.22, r.bottom() - r.height() * 0.22)
+            d = ((pos.x() - corner.x()) + (corner.y() - pos.y())) / 2 / (r.width() * 0.56)
+            st.extra = dict(st.extra, size=max(0.08, min(0.8, d)))
+            return
+        set_pt(st, int(name[1:]), pos)
+
+    def paint(self, p, st, color):
+        w = _w(st)
+        a = pt(st, 0)
+        r = self._box(st)
+        # The leader from the edge to the callout's nearest side.
+        c = r.center()
+        ux, uy = _unit(c.x() - a.x(), c.y() - a.y())
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_solid(color, w))
+        p.drawEllipse(a, 2.6 * w, 2.6 * w)
+        edge = _clip(QPointF(a), c, r)
+        stop = edge[0] if edge else c
+        p.setPen(_dotted(color, w))
+        p.drawLine(QPointF(a.x() + ux * 2.6 * w, a.y() + uy * 2.6 * w), stop)
+        p.setPen(_solid(_faint(color, 0.6), w * 0.7))
+        p.drawRect(r)
+        # The profile: two faces meeting at the corner, as it should be.
+        k = self.size(st)
+        s = r.width() * 0.56
+        o = QPointF(r.left() + r.width() * 0.22, r.bottom() - r.height() * 0.22)
+        top = QPointF(o.x(), r.top() + r.height() * 0.1)
+        right = QPointF(r.right() - r.width() * 0.1, o.y())
+        cut = k * s
+        p.setPen(_solid(color, w * 1.4))
+        prof = QPainterPath(top)
+        if st.variant == "round":
+            prof.lineTo(o.x(), o.y() - cut)
+            prof.quadTo(o, QPointF(o.x() + cut, o.y()))
+        else:
+            prof.lineTo(o.x(), o.y() - cut)
+            prof.lineTo(o.x() + cut, o.y())
+        prof.lineTo(right)
+        # Faces turned inward: the corner reads as the outside of a solid.
+        _draw_path(p, prof)
+        p.setPen(_dotted(_faint(color, 0.7), w * 0.8))
+        p.drawLine(o, QPointF(o.x(), o.y() - cut))
+        p.drawLine(o, QPointF(o.x() + cut, o.y()))
+        if st.variant == "loops":
+            # Support loops: two lines close to the edge on each face.
+            p.setPen(_solid(color, w * 0.8))
+            for f in (1.35, 1.7):
+                d = cut * f
+                p.drawLine(QPointF(o.x() - 3 * w, o.y() - d), QPointF(o.x() + 3 * w, o.y() - d))
+                p.drawLine(QPointF(o.x() + d, o.y() - 3 * w), QPointF(o.x() + d, o.y() + 3 * w))
+
+    def labels(self, st):
+        r = self._box(st)
+        text = st.extra.get("text") or {"chamfer": "CHAMFER", "round": "ROUND", "loops": "SUPPORT LOOPS"}.get(
+            st.variant, "")
+        return [Label(QPointF(r.center().x(), r.bottom()), text, (0, 1), 5, "mark")]
+
+
+class Rhythm(Kind):
+    """Spacing and rhythm: marks on repeated features (windows, fingers,
+    spikes, panel lines) along a span. Each gap reads against the others:
+    Even shows how far each one is off the average, Grow the step from
+    one gap to the next. Every mark is its own handle."""
+    key, name, glyph = "rhythm", "Rhythm", "rhythm"
+    variants = ("even", "grow")
+    variant_labels = {"even": "Even", "grow": "Grow"}
+    text_field = True
+    hint = ("Rhythm: drag along a row of repeated features, then move each mark onto one. Double-click the line to "
+            "add a mark, a mark to remove it")
+
+    def divs(self, st):
+        d = st.extra.get("div")
+        if d is None:
+            d = even(5)
+        return tuple(sorted(float(t) for t in d if 0.0 < float(t) < 1.0))
+
+    def stops(self, st):
+        return (0.0,) + self.divs(st) + (1.0,)
+
+    def _span(self, st):
+        return Measure._span(self, st)
+
+    def _along(self, st, pos):
+        return Measure._along(self, st, pos)
+
+    def path(self, st):
+        path = QPainterPath(pt(st, 0))
+        path.lineTo(pt(st, 1))
+        return path
+
+    def pad(self, st):
+        return 14 * _w(st)
+
+    def handles(self, st):
+        a, b = pt(st, 0), pt(st, 1)
+        out = {"p0": QPointF(a), "p1": QPointF(b)}
+        for i, t in enumerate(self.divs(st)):
+            out[f"d{i}"] = _lerp(a, b, t)
+        return out
+
+    def move_handle(self, st, name, pos, constrain):
+        if name.startswith("d") and name[1:].isdigit():
+            a, b, u, n, L = self._span(st)
+            if L <= 1e-6:
+                return
+            cur = list(self.divs(st))
+            i = int(name[1:])
+            if i >= len(cur):
+                return
+            t = self._along(st, pos) / L
+            lo = (cur[i - 1] if i > 0 else 0.0) + Measure.GAP
+            hi = (cur[i + 1] if i + 1 < len(cur) else 1.0) - Measure.GAP
+            cur[i] = max(lo, min(hi, t))
+            st.extra = dict(st.extra, div=tuple(cur))
+            return
+        if name in ("p0", "p1"):
+            Kind.move_handle(self, st, name, pos, constrain)
+
+    def add_division(self, st, pos):
+        a, b, u, n, L = self._span(st)
+        if L <= 1e-6:
+            return None
+        t = self._along(st, pos) / L
+        cur = self.divs(st)
+        if not (Measure.GAP < t < 1 - Measure.GAP) or any(abs(t - c) < Measure.GAP for c in cur):
+            return None
+        new = tuple(sorted(cur + (t,)))
+        st.extra = dict(st.extra, div=new)
+        return f"d{new.index(t)}"
+
+    def remove_division(self, st, handle):
+        if not handle or handle[0] != "d" or not handle[1:].isdigit():
+            return False
+        cur = list(self.divs(st))
+        i = int(handle[1:])
+        if i >= len(cur):
+            return False
+        del cur[i]
+        st.extra = dict(st.extra, div=tuple(cur))
+        return True
+
+    def handle_division(self, handle):
+        return bool(handle) and handle[0] == "d" and handle[1:].isdigit()
+
+    def gaps(self, st):
+        s = self.stops(st)
+        return [s[i + 1] - s[i] for i in range(len(s) - 1)]
+
+    def paint(self, p, st, color):
+        w = _w(st)
+        a, b, u, n, L = self._span(st)
+        stops = self.stops(st)
+        gaps = self.gaps(st)
+        mean = sum(gaps) / len(gaps)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_dotted(_faint(color, 0.8), w * 0.8))
+        p.drawLine(a, b)
+        # A bar at every mark, an arc over every gap: the beat.
+        p.setPen(_solid(color, w * 1.3, flat=True))
+        for t in stops:
+            q = _lerp(a, b, t)
+            p.drawLine(QPointF(q.x() - n[0] * 5 * w, q.y() - n[1] * 5 * w), QPointF(q.x() + n[0] * 5 * w,
+                                                                                    q.y() + n[1] * 5 * w))
+        for i, g in enumerate(gaps):
+            q0, q1 = _lerp(a, b, stops[i]), _lerp(a, b, stops[i + 1])
+            m = _lerp(q0, q1, 0.5)
+            h = min(10 * w, 0.35 * g * L)
+            off = abs(g - mean) / max(mean, 1e-9) > 0.1 if st.variant == "even" else False
+            p.setPen(_solid(color, w * (1.4 if off else 0.9)) if off or st.variant == "grow" else _dotted(color, w))
+            c = QPointF(m.x() - n[0] * (5 * w + h), m.y() - n[1] * (5 * w + h))
+            _draw_path(p, _quad_through(QPointF(q0.x() - n[0] * 5 * w, q0.y() - n[1] * 5 * w), c,
+                                     QPointF(q1.x() - n[0] * 5 * w, q1.y() - n[1] * 5 * w)))
+
+    def labels(self, st):
+        a, b, u, n, L = self._span(st)
+        stops = self.stops(st)
+        gaps = self.gaps(st)
+        mean = sum(gaps) / len(gaps)
+        out = []
+        for i, g in enumerate(gaps):
+            m = _lerp(a, b, (stops[i] + stops[i + 1]) / 2)
+            at = QPointF(m.x() - n[0] * (5 * _w(st) + min(10 * _w(st), 0.35 * g * L)),
+                         m.y() - n[1] * (5 * _w(st) + min(10 * _w(st), 0.35 * g * L)))
+            if st.variant == "grow":
+                if i == 0:
+                    continue
+                txt = f"×{_fmt(g / max(gaps[i - 1], 1e-9))}"
+            else:
+                d = (g - mean) / max(mean, 1e-9) * 100
+                txt = "0" if abs(d) < 0.5 else f"{d:+.0f}%"
+            out.append(Label(at, txt, (-n[0], -n[1]), 4, "num"))
+        text = st.extra.get("text", "")
+        out.append(Label(a, (text + " · " if text else "") + f"{len(gaps)} GAPS", (-u[0], -u[1]), 10, "readout"))
+        return out
+
+
+class Shape(Kind):
+    """Freehand shapes for contour and silhouette critique: the negative
+    space between forms (hatched), a silhouette mass (filled), or a
+    corrected contour to compare with the drawing (a line)."""
+    key, name, glyph = "shape", "Shape", "shape"
+    variants = ("negative", "silhouette", "contour")
+    variant_labels = {"negative": "Negative", "silhouette": "Silhouette", "contour": "Contour"}
+    text_field = True
+    hint = "Shape: draw around the negative space, the silhouette, or the contour as it should be"
+
+    filled = True
+
+    def drag(self, st, end, constrain):
+        freehand_add(st, end, 2.5 * _w(st))
+
+    def degenerate(self, st, min_extent):
+        r = self.path(st).boundingRect()
+        return len(st.points) < 3 or max(r.width(), r.height()) < min_extent
+
+    def _smooth(self, st, closed):
+        return smooth_path([q for q, _pr in st.points], closed)
+
+    def path(self, st):
+        return self._smooth(st, st.variant != "contour")
+
+    def handles(self, st):
+        return {}
+
+    def move_handle(self, st, name, pos, constrain):
+        pass
+
+    def paint(self, p, st, color):
+        w = _w(st)
+        path = self.path(st)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if st.variant == "contour":
+            p.setPen(_solid(color, w * 1.4))
+            _draw_path(p, path)
+            return
+        if st.variant == "silhouette":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(_faint(color, 0.42))
+            _draw_path(p, path)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(_solid(color, w))
+            _draw_path(p, path)
+            return
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(hatch_brush(p, _faint(color, 0.55), 6 * w, w * 0.6))
+        _draw_path(p, path)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_dotted(color, w))
+        _draw_path(p, path)
+
+    def labels(self, st):
+        text = st.extra.get("text") or {"negative": "NEGATIVE SPACE", "silhouette": "", "contour": ""}.get(
+            st.variant, "")
+        if not text:
+            return []
+        r = self.path(st).boundingRect()
+        return [Label(QPointF(r.center().x(), r.top()), text, (0, -1), 6, "title")]
+
+
+KINDS = {k.key: k for k in (Measure(), Angle(), Rhythm(), Taper(), Shape(), Push(), Plane(), Bevel(),
+                                Flow(), Gradient(), Light(), Zone(), Align(), Tag())}
 ORDER = tuple(KINDS)
 
 
@@ -1164,13 +2310,17 @@ def preset_settings(entry):
     a proportion preset or a note (a tag that carries its explanation)."""
     kind = entry.get("kind")
     if kind == "proportion":
+        # Format 1's fixed proportions, as a live Proportion: the segments
+        # become independent divisions, the landmarks named stops.
         variant = "frame" if entry.get("layout") == "frame" else entry.get("variant", "caliper")
-        extra = {"seg": tuple(entry["segments"]), "marks": tuple((m["at"], m["label"]) for m in entry.get("marks", [])),
-                 "unit": entry.get("unit", ""), "title": entry.get("name", "")}
-        if entry.get("across"):
-            extra["across"] = tuple(entry["across"])
+        marks = tuple((m["at"], m["label"]) for m in entry.get("marks", []))
+        div, names = divisions_from(entry["segments"], () if variant == "frame" else marks)
+        extra = {"div": div, "names": names, "unit": entry.get("unit", ""), "title": entry.get("name", "")}
+        if variant == "frame":
+            extra["div_x"] = tuple(lib.boundaries(entry.get("across") or entry["segments"])[1:-1])
         if entry.get("unit") == "head":
             extra["heads"] = float(sum(entry["segments"]))   # the Heads mode reads the canon too
+            extra["marks"] = marks                           # in heads, for the Heads mode
         return "measure", variant, extra
     if kind == "note":
         return "tag", "leader", {"text": entry.get("name", ""), "code": entry.get("code", ""),
@@ -1187,7 +2337,12 @@ def preset_settings(entry):
 
 
 def preset_from_stroke(st, name):
-    """A library entry that recreates `st`'s settings (not its position)."""
+    """A library entry that recreates `st`'s settings (not its position).
+    A Proportion saves its divisions as they are now (div, names), so the
+    preset keeps a configuration fitted to a stylized character."""
+    if st.shape == "measure" and st.variant != "heads":
+        st = st.copy()
+        Measure()._freeze(st)
     params = {}
     for key, value in st.extra.items():
         if key in ("outline", "reach", "body", "code", "text", "discipline", "preset"):
@@ -1195,7 +2350,7 @@ def preset_from_stroke(st, name):
         params[key] = [list(v) if isinstance(v, tuple) else v for v in value] if isinstance(value, tuple) else value
     disc = st.extra.get("discipline", "general")
     entry = {"kind": "instrument", "tool": st.shape, "variant": st.variant, "name": name, "params": params,
-             "discipline": disc if disc in lib.DISCIPLINES else "general"}
+             "discipline": disc if lib.valid_id(disc) else "general"}
     for key in ("text", "code", "body"):
         if st.extra.get(key):
             entry[key] = st.extra[key]
@@ -1221,6 +2376,12 @@ def legend_entries(stroke_list):
         seen.add(key)
         out.append(st)
     return out
+
+
+def legend_key(entries):
+    """What the legend shows of these notes: equal keys draw the same."""
+    return tuple((st.extra.get("code", ""), st.extra.get("text", ""), st.extra.get("body", ""),
+                  st.extra.get("discipline", ""), QColor(st.color).rgba()) for st in entries)
 
 
 LEGEND_MIN_COLUMN = 230   # narrowest column a bottom legend uses

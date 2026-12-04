@@ -225,7 +225,7 @@ class CritiquePopup(PanelFrame):
 
         # -- spotlight ----------------------------------------------------------------------
         page, pv = _page(self)
-        row, self.spot_shape = _seg(page, (("ellipse", "Ellipse"), ("rect", "Rect")),
+        row, self.spot_shape = _seg(page, (("ellipse", "Ellipse"), ("rect", "Rect"), ("lasso", "Lasso")),
                                     lambda s: self._do(o._set_spot, shape=s))
         pv.addLayout(row)
         self.spot_dim = _track(dim_field(page))

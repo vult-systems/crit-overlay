@@ -60,7 +60,7 @@ def analysis_label(a):
 
 
 _SIDE_CAPTION = {"top": "Top", "right": "Right", "bottom": "Bottom", "left": "Left"}
-_BACKDROP_LABEL = {None: "Off", "white": "White", "black": "Black"}
+_BACKDROP_LABEL = {None: "Off", "white": "White", "black": "Black", "color": "Color"}
 ICON = theme.M.icon_hud
 _PAD = ChromeFrame.pads()
 _INNER = (12, 8, 12, 8)
@@ -380,12 +380,35 @@ class CanvasStrip(ChromeFrame):
         v.addSpacing(2)
         self.backdrop_btns = {}
         for value, label in _BACKDROP_LABEL.items():
+            if value == "color":
+                continue
             b = MenuRow(pop, o._backdrop_icon(value), label)
             b.setCheckable(True)
             b.clicked.connect(lambda checked=False, val=value: (o._set_backdrop(val), pop.close()))
             v.addWidget(b)
             self.backdrop_btns[value] = b
-        pop.setFixedWidth(150)
+        # The capture fading toward a color of your choosing instead of a
+        # white or black wash: presets, the margin's color, or any color.
+        cap = QLabel("FADE TOWARD", pop)
+        cap.setObjectName("MenuHeading")
+        v.addSpacing(4)
+        v.addWidget(cap)
+        self.backdrop_color_rows = []
+        for label, color in C.BACKDROP_PRESETS:
+            b = MenuRow(pop, swatch_icon(color, 16), label)
+            b.setCheckable(True)
+            b.clicked.connect(lambda checked=False, c=color: (o.set_backdrop_color(c), pop.close()))
+            v.addWidget(b)
+            self.backdrop_color_rows.append((color, b))
+        self.backdrop_margin_row = MenuRow(pop, None, "Margin color")
+        self.backdrop_margin_row.setCheckable(True)
+        self.backdrop_margin_row.clicked.connect(lambda: (o.set_backdrop_color(o.margin_color), pop.close()))
+        v.addWidget(self.backdrop_margin_row)
+        pick = MenuRow(pop, None, "Choose color\u2026")
+        pick.clicked.connect(lambda: (pop.close(), o._show_backdrop_color_popup(self.backdrop_btn)))
+        v.addWidget(pick)
+        self.backdrop_btns["color"] = self.backdrop_margin_row   # disabled with the others in pass-through
+        pop.setFixedWidth(170)
 
     def _show_guides(self):
         self.guides_btn.setChecked(self._overlay.guides.shown())
@@ -443,12 +466,19 @@ class CanvasStrip(ChromeFrame):
         self.color_btn.setIcon(swatch_icon(o.margin_color, 16))
         self.opacity_field.setValue(int(round(o.margin_opacity * 100)), emit=False)
         for value, b in self.backdrop_btns.items():
-            b.setChecked(value == o.backdrop)
+            if value != "color":
+                b.setChecked(value == o.backdrop)
+        is_color = o.backdrop == "color"
+        for color, b in self.backdrop_color_rows:
+            b.setChecked(is_color and o.backdrop_color == color)
+        self.backdrop_margin_row.setIcon(swatch_icon(o.margin_color, 16))
+        self.backdrop_margin_row.setChecked(is_color and o.backdrop_color == o.margin_color
+                                            and all(o.backdrop_color != c for c, _b in self.backdrop_color_rows))
         label = _BACKDROP_LABEL.get(o.backdrop, "Off")
         self.backdrop_btn.setIcon(o._backdrop_icon(o.backdrop))
         self.backdrop_btn.setChecked(o.backdrop is not None)
-        self.backdrop_btn.setToolTip(f"Backdrop: {label}. A wash over the image so notes stand out "
-                                     "(click to choose Off, White or Black)")
+        self.backdrop_btn.setToolTip(f"Backdrop: {label}. The capture fades toward white, black or a color "
+                                     "of your choosing, so notes stand out (click to choose)")
         self.backdrop_opacity_field.setValue(int(round(o.backdrop_opacity * 100)), emit=False)
         self.backdrop_opacity_field.setEnabled(o.backdrop is not None)
         # Strength only matters while a backdrop is on.

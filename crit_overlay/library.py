@@ -15,16 +15,22 @@ as a file. Entries come in collections:
 
 Collection file:
 
-    {"format": "crit-overlay-library", "version": 1, "name": "My library",
+    {"format": "crit-overlay-library", "version": 2, "name": "My library",
+     "disciplines": [{"id": "vfx", "label": "VFX", "code": "VX"}, ...],
      "entries": [ {entry}, ... ]}
+
+Format 2 adds the disciplines list and live Proportion presets (params
+div, names, labels). Format 1 files load unchanged: a "proportion" entry's
+segments and landmarks become divisions (crit_kinds.preset_settings).
 
 Entry fields (unknown fields are kept, so files written by a newer version
 survive a round trip through an older one):
 
     id           unique, letters, digits, - and _ ("tx-wear-reason")
-    kind         "proportion" or "note"
+    kind         "instrument", "note" or (format 1) "proportion"
     name         the title shown on the canvas and in the library
-    discipline   one of DISCIPLINES
+    discipline   a discipline id: a built-in (DISCIPLINES) or one a file
+                 defines in its own "disciplines" list
     code         optional short code, "TX-01"
     body         the full explanation (notes) or what it measures (instruments)
     tags         optional list of words, for search
@@ -51,26 +57,41 @@ import logging
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 FORMAT = "crit-overlay-library"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 USER_FILE = "My library.json"
 USER_NAME = "My library"
 
 KINDS = ("proportion", "note", "instrument")
 # The canvas instruments an "instrument" preset can configure (crit_kinds).
-TOOLS = ("measure", "angle", "flow", "gradient", "zone", "push", "align", "tag")
-DISCIPLINES = ("anatomy", "modeling", "texturing", "lighting", "composition", "general")
-DISCIPLINE_LABELS = {"anatomy": "Anatomy", "modeling": "Modeling", "texturing": "Texturing", "lighting": "Lighting",
-                     "composition": "Composition", "general": "General"}
+TOOLS = ("measure", "angle", "flow", "gradient", "zone", "push", "align", "tag",
+         "rhythm", "taper", "shape", "plane", "bevel", "light")
+# Built-in disciplines, in the order the library shows them. A collection
+# file can add its own ("disciplines": [{"id", "label", "code"}]); an entry
+# may name any discipline id, and one nobody defines shows under its id.
+BUILTIN_DISCIPLINES = (
+    ("anatomy", "Anatomy", "AN"),
+    ("character", "Character Design", "CH"),
+    ("modeling", "Box Modeling", "MD"),
+    ("sculpting", "Sculpting", "SC"),
+    ("texturing", "Texturing", "TX"),
+    ("materials", "Materials", "MT"),
+    ("lighting", "Lighting", "LT"),
+    ("composition", "Composition", "CP"),
+    ("general", "General", "GN"),
+)
+DISCIPLINES = tuple(d[0] for d in BUILTIN_DISCIPLINES)
+DISCIPLINE_LABELS = {d[0]: d[1] for d in BUILTIN_DISCIPLINES}
 # Two-letter codes, used when a new note is given its first code.
-DISCIPLINE_CODES = {"anatomy": "AN", "modeling": "MD", "texturing": "TX", "lighting": "LT", "composition": "CP",
-                    "general": "GN"}
+DISCIPLINE_CODES = {d[0]: d[2] for d in BUILTIN_DISCIPLINES}
+MAX_CUSTOM_DISCIPLINES = 32
 LAYOUTS = ("span", "frame")
-NOTE_GLYPHS = ("note", "anatomy", "modeling", "texturing", "lighting", "composition", "general")
+NOTE_GLYPHS = ("note",) + DISCIPLINES
 
 MAX_SEGMENTS = 64
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -79,6 +100,31 @@ _TEXT_LIMITS = {"name": 80, "code": 12, "body": 4000, "unit": 24, "text": 60}
 
 class EntryError(ValueError):
     pass
+
+
+def valid_id(value):
+    return isinstance(value, str) and bool(_ID.match(value))
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:40]
+
+
+def _disciplines(raw, where, problems):
+    """A collection file's own disciplines, checked."""
+    out = []
+    if raw is None:
+        return out
+    if not isinstance(raw, list):
+        problems.append((where, "disciplines must be a list"))
+        return out
+    for d in raw[:MAX_CUSTOM_DISCIPLINES]:
+        if not isinstance(d, dict) or not valid_id(d.get("id")) or not isinstance(d.get("label"), str)                 or not d["label"].strip():
+            problems.append((where, "a discipline needs an id and a label"))
+            continue
+        code = d.get("code") if isinstance(d.get("code"), str) else ""
+        out.append({"id": d["id"], "label": d["label"].strip()[:40], "code": code.strip().upper()[:4]})
+    return out
 
 
 def _text(entry, key, required=False):
@@ -124,7 +170,7 @@ def normalize(raw):
     e["code"] = _text(raw, "code")
     e["body"] = _text(raw, "body")
     disc = raw.get("discipline", "general")
-    e["discipline"] = disc if disc in DISCIPLINES else "general"
+    e["discipline"] = disc if valid_id(disc) else "general"   # custom disciplines are ids too
     tags = raw.get("tags", [])
     e["tags"] = [t.strip() for t in tags if isinstance(t, str) and t.strip()][:16] if isinstance(tags, list) else []
     rep = raw.get("replaces")
@@ -169,6 +215,11 @@ def normalize(raw):
     else:
         glyph = raw.get("glyph", e["discipline"])
         e["glyph"] = glyph if glyph in NOTE_GLYPHS else "note"
+    if kind == "instrument" and e.get("params", {}).get("div") is not None:
+        div = e["params"]["div"]
+        if not isinstance(div, list) or len(div) >= MAX_SEGMENTS or any(
+                isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 < t < 1 for t in div):
+            raise EntryError("div must be positions between 0 and 1")
     return e
 
 
@@ -216,6 +267,23 @@ def ratio(text):
     return out
 
 
+def _replace(src, dst, attempts=20, wait=0.05):
+    """os.replace, retried while Windows refuses it. Replacing a file fails
+    with "Access is denied" while another process has it open for a moment
+    (an antivirus scan of the file just written, the search indexer, a sync
+    client): measured at about 1 save in 130 on a development machine,
+    more where real-time scanning is heavier. A second or so of retries
+    rides it out; anything longer is a real error and is raised."""
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(wait * min(4, 1 + i // 4))
+
+
 class Collection:
     """One source of entries: built in, the user's file or a shared file."""
 
@@ -235,6 +303,8 @@ class Library:
         self.user = Collection(USER_NAME, [], self._user_path(), writable=self.folder is not None, source="user")
         self._user_extra = {}   # top-level fields of the user file to keep on save
         self.shared = []
+        self.not_writable = ""  # why saving is off, for the library panel
+        self._shared_disciplines = []
         self.reload()
 
     def _user_path(self):
@@ -276,7 +346,12 @@ class Library:
         """Read the user and shared files again."""
         self.problems = [p for p in self.problems if p[0] == "built in"]
         self.user.entries, self._user_extra, self.shared = [], {}, []
+        self._shared_disciplines = []
+        self.user.writable = self.folder is not None
+        self.not_writable = "" if self.folder is not None else "no library folder"
         if self.folder is None or not self.folder.is_dir():
+            logger.info("Crit Library: %d built-in entries; library folder %s (not created yet)",
+                        len(self.builtin.entries), self.folder)
             return
         user_path = self._user_path()
         if user_path.is_file():
@@ -284,21 +359,103 @@ class Library:
             if data is not None:
                 self.user.entries = self._checked(data.get("entries"), user_path.name)
                 self._user_extra = {k: v for k, v in data.items() if k not in ("entries",)}
+                self._user_extra["disciplines"] = _disciplines(data.get("disciplines"), user_path.name,
+                                                               self.problems)
             else:
-                # Never overwrite a file we couldn't read: saving goes
-                # elsewhere until it is fixed or removed.
+                # Never overwrite a file we couldn't read: saving stays off
+                # until it is fixed or removed.
                 self.user.writable = False
+                self.not_writable = f"{user_path.name} can't be read (see the log)"
         for path in sorted(self.folder.glob("*.json"), key=lambda p: p.name.lower()):
             if path.name == USER_FILE:
                 continue
             data = self._read(path)
             if data is None:
                 continue
+            self._shared_disciplines += _disciplines(data.get("disciplines"), path.name, self.problems)
             name = data.get("name") if isinstance(data.get("name"), str) else path.stem
             self.shared.append(Collection(name.strip() or path.stem, self._checked(data.get("entries"), path.name),
                                           path, source="shared"))
         for where, msg in self.problems:
             logger.warning("Crit Library: %s: %s", where, msg)
+        logger.info("Crit Library: %d built-in, %d own (%s), %d shared collection(s) in %s",
+                    len(self.builtin.entries), len(self.user.entries),
+                    "writable" if self.user.writable else "read only", len(self.shared), self.folder)
+
+    # -- disciplines ----------------------------------------------------------------------------
+
+    def disciplines(self):
+        """Every discipline as {id, label, code, source}: the built-ins,
+        the user's own, then shared ones, then any an entry names that
+        nobody defines. Ids unique (the first wins)."""
+        out, seen = [], set()
+        for did, label, code in BUILTIN_DISCIPLINES:
+            out.append({"id": did, "label": label, "code": code, "source": "builtin"})
+            seen.add(did)
+        for source, items in (("user", self._user_extra.get("disciplines") or []),
+                              ("shared", self._shared_disciplines)):
+            for d in items:
+                if d["id"] not in seen:
+                    seen.add(d["id"])
+                    out.append(dict(d, source=source))
+        for e in self.entries():
+            if e["discipline"] not in seen:
+                seen.add(e["discipline"])
+                out.append({"id": e["discipline"], "label": e["discipline"].replace("-", " ").title(),
+                            "code": e["discipline"][:2].upper(), "source": "entry"})
+        return out
+
+    def discipline(self, did):
+        return next((d for d in self.disciplines() if d["id"] == did), None)
+
+    def discipline_label(self, did):
+        d = self.discipline(did)
+        return d["label"] if d else str(did).replace("-", " ").title()
+
+    def add_discipline(self, label, code=""):
+        """A discipline of the user's own, saved in My library. Returns it."""
+        label = str(label).strip()[:40]
+        if not label:
+            raise EntryError("a discipline needs a name")
+        if any(d["label"].lower() == label.lower() for d in self.disciplines()):
+            raise EntryError(f"{label} is already a discipline")
+        did = slug(label) or "discipline"
+        existing = {d["id"] for d in self.disciplines()}
+        n = 2
+        base = did
+        while did in existing:
+            did = f"{base}-{n}"
+            n += 1
+        mine = list(self._user_extra.get("disciplines") or [])
+        if len(mine) >= MAX_CUSTOM_DISCIPLINES:
+            raise EntryError(f"at most {MAX_CUSTOM_DISCIPLINES} disciplines of your own")
+        codes = {d["code"] for d in self.disciplines()}
+        code = (code or "").strip().upper()[:4] or re.sub(r"[^A-Z]", "", label.upper())[:2] or "XX"
+        first, n = code, 2
+        while code in codes:
+            code = f"{first[:2]}{n}"
+            n += 1
+        d = {"id": did, "label": label, "code": code}
+        extra = dict(self._user_extra, disciplines=mine + [d])
+        self._write(self.user.entries, extra)
+        self._user_extra = extra
+        return dict(d, source="user")
+
+    def remove_discipline(self, did):
+        """Remove one of the user's own disciplines. Entries that use it
+        keep its id (and show under it)."""
+        mine = list(self._user_extra.get("disciplines") or [])
+        kept = [d for d in mine if d["id"] != did]
+        if len(kept) == len(mine):
+            return False
+        extra = dict(self._user_extra, disciplines=kept)
+        self._write(self.user.entries, extra)
+        self._user_extra = extra
+        return True
+
+    def code_for(self, discipline):
+        d = self.discipline(discipline)
+        return d["code"] if d and d.get("code") else DISCIPLINE_CODES.get(discipline, "GN")
 
     # -- what the app shows --------------------------------------------------------------------
 
@@ -347,17 +504,17 @@ class Library:
     # -- editing (the user's collection only) -------------------------------------------------
 
     def new_id(self, base):
-        slug = re.sub(r"[^a-z0-9]+", "-", str(base).lower()).strip("-")[:40] or "entry"
+        base = slug(base) or "entry"
         taken = {e["id"] for c in self.collections() for e in c.entries}
-        if slug not in taken:
-            return slug
+        if base not in taken:
+            return base
         n = 2
-        while f"{slug}-{n}" in taken:
+        while f"{base}-{n}" in taken:
             n += 1
-        return f"{slug}-{n}"
+        return f"{base}-{n}"
 
     def next_code(self, discipline):
-        prefix = DISCIPLINE_CODES.get(discipline, "GN")
+        prefix = self.code_for(discipline)
         used = set()
         for e in self.entries():
             m = re.match(rf"^{prefix}-(\d+)$", e.get("code", ""))
@@ -403,26 +560,34 @@ class Library:
             e["code"] = self.next_code(e["discipline"])
         return self.save_entry(e)
 
-    def _write(self, entries):
+    def _write(self, entries, extra=None):
         path = self._user_path()
         if path is None or not self.user.writable:
-            raise OSError("The library folder can't be written")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = dict(self._user_extra)
+            raise OSError(f"saving is off: {self.not_writable or 'the library folder cannot be written'}")
+        data = dict(self._user_extra if extra is None else extra)
+        if not data.get("disciplines"):
+            data.pop("disciplines", None)
         data.update({"format": FORMAT, "version": FORMAT_VERSION, "name": data.get("name") or USER_NAME,
                      "entries": entries})
-        fd, tmp = tempfile.mkstemp(prefix=".library-", suffix=".tmp", dir=str(path.parent))
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".library-", suffix=".tmp", dir=str(path.parent))
+        except OSError as err:
+            logger.warning("Crit Library: can't write in %s: %r", path.parent, err)
+            raise
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
                 f.write("\n")
-            os.replace(tmp, path)
-        except BaseException:
+            _replace(tmp, path)
+        except BaseException as err:
+            logger.warning("Crit Library: saving %s failed: %r", path, err)
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
             raise
+        logger.info("Crit Library: saved %d entries to %s", len(entries), path)
 
 
 def export_collection(entries, path, name):

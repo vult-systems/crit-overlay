@@ -59,7 +59,7 @@ Every shortcut is listed under [Controls](#controls).
 | Ctrl+0 / Ctrl+1 | Fit the capture to the screen / actual pixels |
 | Ctrl+= / Ctrl+- | Zoom in / out |
 | M | Margin on or off |
-| Shift+B | Backdrop: off, white, black |
+| Shift+B | Backdrop: off, white, black, color |
 | G | Show or hide composition guides |
 | Shift+G | Grayscale |
 | Shift+H | Mirror the view |
@@ -129,7 +129,11 @@ image analysis.
   dotted line's dots are exactly that wide, on screen and in the export.
   These defaults are saved; Reset to factory defaults brings back dotted
   1.5 px lines.
-- **Fills:** rectangles and ellipses can be filled. The fill swatch at the
+- **Lasso** (in Shapes, U cycles to it): draw a freehand outline. It closes
+  on its own and takes a fill and an outline like a rectangle or ellipse:
+  each with its own color and opacity, and the outline can be turned off.
+  It moves and resizes with Select, its whole outline scaling with it.
+- **Fills:** rectangles, ellipses and lassos can be filled. The fill swatch at the
   end of the properties row opens the Fill panel: Fill on or off, its own
   color and opacity, and Outline on or off for a fill-only shape. The
   outline keeps the row's color, opacity, width and line style. Fills are
@@ -156,7 +160,9 @@ image analysis.
   bundled) and every font installed on the computer, with a filter.
 - **Selecting several:** with Select, Shift+click adds or removes one, and
   dragging from empty canvas draws a marquee around what you want
-  (Shift+drag adds to the selection). Click empty canvas to clear it.
+  (Shift+drag adds to the selection). **Rect** or **Lasso** in the
+  properties row (with nothing selected) sets which; Alt+drag uses the
+  other one for that drag. A lasso catches what it crosses or surrounds. Click empty canvas to clear it.
   Drag any selected item, or use the arrow keys, to move them all; Delete,
   Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D work on all of them. The properties
   row shows what they have in common (line style, width, opacity, color,
@@ -186,7 +192,8 @@ for spotlights; Size, Next, Opacity and Color for markers.
   Markers work anywhere. They come as a dotted outline (the default), a
   solid outline or filled, in circles or squares. Auto numbers contrast
   with a filled marker and take an outlined marker's color.
-- **Spotlights** dim everything outside the shapes you draw. *Single* keeps
+- **Spotlights** dim everything outside the shapes you draw: an ellipse,
+  a rectangle, or a **Lasso** drawn freehand around an irregular form. *Single* keeps
   one spotlight; *Multiple* lets several share one dim. They can be moved,
   resized and rotated with Select.
 - **Detail callouts** magnify part of the image in a separate view, with
@@ -201,35 +208,72 @@ for spotlights; Size, Next, Opacity and Color for markers.
 
 A prototype on the `feat/crit-library` branch (#37), not in a release yet.
 The **Library** tool (**L**, after the critique tool) places critique
-instruments. Click it again to open the Crit Library panel. Its
-settings last for the session only.
+instruments. Click it again to open the Crit Library panel.
 
-**Instruments**
+**Proportion**
 
-- **Proportion** has four treatments:
-  - **Ticks:** a caliper beside the subject. This is the default.
-  - **Rod:** alternating units with lines across the subject.
-  - **Frame:** a box divided on both axes.
-  - **Heads:** a character's height in heads.
-- **Divisions:** any number of equal parts, a ratio, or a figure canon.
-- **Landmarks:** typed in the properties row as `1 Chin, 4 Crotch`.
-- **Heads mode:** drag from crown to soles, then move the chin handle to
-  the chin on the art. The head repeats down the body and the height
-  reads in heads, fractions included.
-  - The end handles change the height and keep the head unit.
-  - Shift on an end keeps the canon instead, to fit a saved character
-    over a sculpt at another scale.
+Proportion is a few live instruments rather than fixed canons. They adapt
+to the artwork, so a stylized character is measured as it is drawn.
+
+- **Ticks** (the default) and **Rod** measure along a span, **Frame**
+  divides a box both ways, and **Heads** measures a character's height in
+  heads.
+- **Every division is its own handle.** Drag one onto the art; the
+  others stay where they are. Shift snaps a part to quarter multiples of
+  the first part.
+- **Double-click** the span to add a division there, or a division to
+  remove it. On a frame, double-click a side to add a row, the top or
+  bottom to add a column.
+- **Parts** in the properties row adds a division in the longest part or
+  removes the one you moved last. **Even** spaces them evenly again.
+- The **ends** (a frame's corners) resize the whole instrument. The
+  divisions keep their relative places.
+- Parts are numbered while they are equal. Once they differ, each reads
+  in units of the first part (a head, a window), and so does the total.
+- **Landmark names** (Crown, Chin, Navel...) are typed in the properties
+  row, one per stop by commas. **Names** shows or hides them without
+  hiding the divisions or the measurements.
+- **Heads:** drag from crown to soles, then move the chin handle to the
+  chin on the art. The head repeats down the body and the height reads
+  in heads, fractions included.
+  - The end handles change the height and keep the head unit; Shift on an
+    end keeps the canon instead, to fit a saved character over a sculpt
+    at another scale.
+  - Landmarks are typed as `1 Chin, 4 Crotch` (positions in heads). Each
+    has its own handle; double-click the axis to add one.
   - The side handle sets the guide width.
+- Save any configuration as a preset: it keeps the divisions, names and
+  settings as fitted.
+
+**Other instruments**
+
 - **Angle** measures the angle between two arms or a tilt from level.
 - **Alignment** draws a line across the image through two points, or a
   measured segment.
-- **Flow** is a curve with chevrons, an arrow or dashes. Bend it with its
-  middle handle.
-- **Gradient** marks a value, temperature or focus ramp.
-- **Zone** marks an area with hatch, cross-hatch, wear stipple, material
-  breakup or edge wear.
+- **Rhythm** marks repeated features (windows, fingers, spikes). **Even**
+  shows how far each gap is off the average, **Grow** the step from one
+  gap to the next. Its marks move, add and remove like divisions.
+- **Taper** shows how a limb, horn or strap should narrow along its
+  spine, with the ratio: **Taper**, **Bulge** (a swell in the middle) or
+  **Even** thickness. The side handles set the widths.
+- **Shape** is drawn freehand: **Negative** space (hatched), a
+  **Silhouette** mass, or a **Contour** as it should be, to compare with
+  the drawing.
 - **Form** shows a correction: the current contour dotted, the corrected
   one drawn, with push arrows.
+- **Plane break** marks where one plane turns into the next, with
+  hachures down the plane that turns away: **Hard**, **Soft** or a
+  **Ridge**. The side handle sets which way and how far.
+- **Bevel** draws an edge's profile in a callout: **Chamfer**, **Round**
+  or support **Loops**. The corner handle sizes it.
+- **Flow** is a curve with chevrons, an arrow, dashes, or **Loops** (how
+  edge loops should run around the form).
+- **Gradient** marks a value, temperature, focus or **Falloff** ramp. Its
+  middle handle sets where the change is half way.
+- **Light** shows where a key, rim or fill light comes from and the side
+  of the form it lights. The handle at the form sizes it.
+- **Zone** marks an area with hatch, cross-hatch, wear stipple, material
+  breakup or edge wear.
 - **Tag** places shorthand on a leader. Tags with a code or an
   explanation are crit notes.
 
@@ -243,17 +287,30 @@ settings last for the session only.
   export. **Label plates** in the panel sets them on paper instead of a
   thin halo.
 
-**Presets and notes**
+**The library**
 
-- Select any instrument and use **Save preset** in the panel to keep its
-  kind, variant, divisions, landmarks and label in `My library.json`, in
-  the `Library` folder next to the settings file. Your presets sit with
-  the built-ins.
-- Other `*.json` library files in that folder load read-only.
+- Browse by kind (the glyph chips) and by discipline: Anatomy, Character
+  Design, Box Modeling, Sculpting, Texturing, Materials, Lighting,
+  Composition and General. **All areas** lists everything grouped by
+  discipline; click a heading to fold it.
+- **+ New** adds a discipline of your own, saved in `My library.json`. A
+  preset saved while a discipline is picked is filed under it. **Delete
+  this discipline** removes one of your own; entries filed under it keep
+  it.
+- Select any instrument and use **Save preset** to keep it in
+  `My library.json`, in the `Library` folder next to the settings file.
+  Your presets sit with the built-ins. The instrument selected when the
+  panel opened stays the one to save while you browse. If saving is off,
+  the panel says why.
+- Other `*.json` library files in that folder load read-only, with any
+  disciplines they define. Files from earlier builds load as they are:
+  fixed proportions become live ones.
 - A placed note can be rewritten on that note alone: use **Note** in the
   properties row or double-click it. You can change its code, title,
   discipline and explanation. The library entry is unchanged, and
   **Reset to library** brings its words back.
+- The preset each instrument uses, label plates and the legend settings
+  are saved between sessions.
 
 **Notes legend**
 
@@ -270,9 +327,10 @@ remove notes. In the panel, **Show in the margin**, the **Right** or
 
 **Known limitations**
 
-- Settings (plates, the legend, the presets in use) aren't saved between
-  sessions.
 - Instruments don't rotate, and the eraser removes them whole.
+- A freehand Shape moves as a whole; it has no handles.
+- In the compact toolbar, Proportion and Rhythm leave out the names
+  field and opacity.
 - Tag labels that run into a right margin can overlap the legend.
 - There is no editing of preset names, and no lab-wide library folder.
 - Untested with a pen and on real multi-monitor or mixed-DPI hardware.
@@ -311,9 +369,16 @@ does:
   the capture for handwritten notes. Drag its edge handles on the canvas,
   or open the ruler for exact widths, all sides linked or each on its own.
   Any color, with its own opacity. Adjusting it turns it on.
-- **Backdrop** (Shift+B): a white or black wash over the image, under your
-  annotations, so notes stand out on busy pages. Its strength is set in the
-  Canvas HUD.
+- **Backdrop** (Shift+B): the capture fades toward white, black or a
+  **color** of your choosing (Paper, Gray, Slate, the margin's color, or
+  any color), under your annotations, so notes stand out on busy pages.
+  Its strength (how far it fades) is set in the Canvas HUD. The color is
+  saved; the backdrop itself starts off.
+- **Your work is never discarded by a new capture.** R and Shift+R are
+  ignored while you are drawing a stroke. When a new capture (or a click
+  for full-monitor drawing) replaces a capture with annotations, it is
+  kept: Ctrl+Z, once the new canvas has nothing left to undo, brings it
+  back, and the new one is kept in its place if it has work.
 - **F9** saves the image, margin and annotations at the resolution the
   image was captured at. Nothing else goes in: no toolbar, cursor or
   desktop. The margin is saved solid in its color, even if it's translucent

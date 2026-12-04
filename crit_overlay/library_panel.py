@@ -5,7 +5,8 @@ drawn by the instrument's own code, as it will be placed.
     [library] Crit Library ··························· 003.1
     [ search ]
     All  Measure  Form  Surface  Tags  Notes
-    rows: glyph, name, code or source
+    disciplines: All areas, Anatomy, Character Design, ..., your own, + New
+    rows: glyph, name, code or source (grouped by discipline)
     specimen: the instrument drawn, its explanation, where it comes from
     Save the selected instrument as a preset · Delete
     Label plates · Include notes legend in export
@@ -16,10 +17,12 @@ selected on the canvas: its kind, variant, divisions and label, so any
 configuration becomes reusable shorthand.
 """
 
+import math
+
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QTransform
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QSizePolicy, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QScrollArea, QSizePolicy,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from . import crit_kinds
 from . import icons
@@ -29,6 +32,54 @@ from .models import Stroke
 from .ui_widgets import MenuRow, PanelHeader, place_popup, popup_frame
 
 PANEL_WIDTH = 344
+ALL_AREAS = ""   # the discipline filter: every discipline
+
+
+class DisciplineChips(QWidget):
+    """The disciplines as text chips in a grid, rebuilt when the library's
+    list changes (the user's own come and go). `extra`: chips before
+    ("All areas") and after ("+ New") the disciplines, as (key, label)."""
+
+    COLUMNS = 3
+
+    def __init__(self, parent, on_pick, before=(), after=()):
+        super().__init__(parent)
+        self._on_pick = on_pick
+        self._before, self._after = tuple(before), tuple(after)
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setHorizontalSpacing(3)
+        self._grid.setVerticalSpacing(3)
+        self._keys = None
+        self.buttons = {}
+
+    def rebuild(self, disciplines):
+        items = list(self._before) + [(d["id"], d["label"]) for d in disciplines] + list(self._after)
+        keys = tuple(items)
+        if keys == self._keys:
+            return
+        self._keys = keys
+        while self._grid.count():
+            w = self._grid.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        self.buttons = {}
+        for i, (key, label) in enumerate(items):
+            b = QToolButton(self)
+            b.setObjectName("Seg")
+            b.setText(label)
+            b.setToolTip(label)
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            b.setMinimumWidth(0)
+            b.clicked.connect(lambda checked=False, k=key: self._on_pick(k))
+            self._grid.addWidget(b, i // self.COLUMNS, i % self.COLUMNS)
+            self.buttons[key] = b
+
+    def set_current(self, key):
+        for k, b in self.buttons.items():
+            b.setChecked(k == key)
 CATEGORIES = ("All", "Measure", "Form", "Surface", "Tags", "Notes")
 CATEGORY_GLYPHS = {"Measure": "proportion", "Form": "push", "Surface": "texturing", "Tags": "note",
                    "Notes": "library"}
@@ -41,11 +92,11 @@ def category(entry):
     if kind == "note":
         return "Notes"
     tool = entry.get("tool")
-    if tool in ("measure", "angle", "align"):
+    if tool in ("measure", "angle", "align", "rhythm"):
         return "Measure"
-    if tool in ("flow", "push", "gradient"):
+    if tool in ("flow", "push", "gradient", "taper", "shape", "plane", "light"):
         return "Form"
-    if tool == "zone":
+    if tool in ("zone", "bevel"):
         return "Surface"
     return "Notes" if entry.get("body") and tool == "tag" and entry.get("code") else "Tags"
 
@@ -57,6 +108,9 @@ def _demo_points(tool, variant, r):
     if tool == "measure":
         return (at(0.3, 0.12), at(0.7, 0.88)) if variant == "frame" else (at(0.42, 0.1), at(0.42, 0.9))
     return {"angle": (at(0.3, 0.78), at(0.72, 0.28)), "flow": (at(0.12, 0.72), at(0.86, 0.42)),
+            "rhythm": (at(0.1, 0.62), at(0.9, 0.62)), "taper": (at(0.12, 0.5), at(0.88, 0.5)),
+            "plane": (at(0.12, 0.62), at(0.88, 0.5)), "bevel": (at(0.2, 0.75), at(0.62, 0.42)),
+            "light": (at(0.15, 0.2), at(0.7, 0.6)), "shape": (at(0.25, 0.25), at(0.75, 0.8)),
             "gradient": (at(0.22, 0.5), at(0.78, 0.5)), "zone": (at(0.25, 0.18), at(0.75, 0.84)),
             "push": (at(0.14, 0.7), at(0.86, 0.7)), "align": (at(0.25, 0.62), at(0.75, 0.42)),
             "tag": (at(0.12, 0.72), at(0.24, 0.3))}.get(tool, (at(0.2, 0.5), at(0.8, 0.5)))
@@ -95,7 +149,15 @@ class Specimen(QWidget):
             st.extra = dict(extra, outline=True)
             a, b = _demo_points(tool, variant, r.adjusted(20, 12, -20, -12))
             kind.create(st, a, {"reach": r})
-            kind.drag(st, b, False)
+            if tool == "shape":   # a freehand shape: an irregular loop to show it
+                c = QPointF((a.x() + b.x()) / 2, (a.y() + b.y()) / 2)
+                rx, ry = abs(b.x() - a.x()) / 2, abs(b.y() - a.y()) / 2
+                for k in range(1, 25):
+                    ang = k / 24 * 6.2832
+                    f = 1 + 0.18 * ((k * 7) % 5 - 2) / 2
+                    kind.drag(st, QPointF(c.x() + rx * f * math.cos(ang), c.y() + ry * f * math.sin(ang)), False)
+            else:
+                kind.drag(st, b, False)
             kind.paint(p, st, QColor(self._o.color))
             crit_kinds.paint_labels(p, crit_kinds.all_labels([st]), QTransform(), 1.0, self._o.kit_plates, bounds=r)
         p.setPen(QPen(QColor(P.border_strong), 1))
@@ -138,10 +200,36 @@ class LibraryPanel:
             chips.addWidget(b)
             self.chips[name] = b
         v.addLayout(chips)
+        # Disciplines: browse one, or make your own.
+        self.discipline = ALL_AREAS
+        self.disc_chips = DisciplineChips(pop, self._set_discipline, before=((ALL_AREAS, "All areas"),),
+                                          after=(("+new", "+ New"),))
+        v.addWidget(self.disc_chips)
+        new_row = QHBoxLayout()
+        new_row.setSpacing(4)
+        self.new_disc_field = QLineEdit(pop)
+        self.new_disc_field.setPlaceholderText("New discipline (VFX, Props, Hair...)")
+        self.new_disc_field.setMaxLength(40)
+        self.new_disc_field.returnPressed.connect(self._add_discipline)
+        new_row.addWidget(self.new_disc_field, 1)
+        self.new_disc_btn = QToolButton(pop)
+        self.new_disc_btn.setObjectName("Seg")
+        self.new_disc_btn.setText("Add")
+        self.new_disc_btn.clicked.connect(self._add_discipline)
+        new_row.addWidget(self.new_disc_btn)
+        self.new_disc_host = QWidget(pop)
+        self.new_disc_host.setLayout(new_row)
+        self.new_disc_host.setVisible(False)
+        v.addWidget(self.new_disc_host)
+        self.delete_disc_row = MenuRow(pop, None, "Delete this discipline")
+        self.delete_disc_row.setToolTip("Removes the discipline from My library. Entries filed under it keep it")
+        self.delete_disc_row.clicked.connect(self._delete_discipline)
+        v.addWidget(self.delete_disc_row)
+        self.collapsed = set()   # discipline headers folded in the list
         self.scroll = QScrollArea(pop)
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.scroll.setFixedHeight(232)
+        self.scroll.setFixedHeight(220)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_host = QWidget()
         self.list_layout = QVBoxLayout(self.list_host)
@@ -209,15 +297,65 @@ class LibraryPanel:
         v.addWidget(self.legend_row)
         self.status = QLabel("", pop)
         self.status.setObjectName("MenuHeading")
+        self.status.setWordWrap(True)   # a reason for not saving shows in full
+        self.status.setFixedWidth(PANEL_WIDTH - 16)
         v.addWidget(self.status)
         pop.setFixedWidth(PANEL_WIDTH)
         self.selected = None
         self.rows = []
+        self.target = None   # the instrument Save keeps: selected when the panel opened or since
 
     # -- contents ------------------------------------------------------------------------------
 
     def _set_category(self, name):
         self.category = name
+        self.refresh()
+
+    def _set_discipline(self, key):
+        if key == "+new":
+            self.new_disc_host.setVisible(not self.new_disc_host.isVisible())
+            if self.new_disc_host.isVisible():
+                self.new_disc_field.setFocus()
+            self.disc_chips.set_current(self.discipline)
+            self.sync()
+            return
+        self.discipline = key
+        self.refresh()
+
+    def _add_discipline(self):
+        name = self.new_disc_field.text().strip()
+        if not name:
+            return
+        try:
+            d = self._o.library().add_discipline(name)
+        except (OSError, library_mod.EntryError) as err:
+            self.status.setText(f"NOT ADDED: {err}")
+            return
+        self.new_disc_field.clear()
+        self.new_disc_host.setVisible(False)
+        self.status.setText(f"ADDED {d['label'].upper()}. SAVE A PRESET WHILE IT IS PICKED TO FILE IT THERE")
+        self.discipline = d["id"]
+        self.refresh()
+
+    def _delete_discipline(self):
+        lib = self._o.library()
+        d = lib.discipline(self.discipline)
+        if d is None or d.get("source") != "user":
+            return
+        try:
+            lib.remove_discipline(d["id"])
+        except OSError as err:
+            self.status.setText(f"NOT DELETED: {err}")
+            return
+        self.status.setText(f"DELETED {d['label'].upper()}")
+        self.discipline = ALL_AREAS
+        self.refresh()
+
+    def _toggle_group(self, did):
+        if did in self.collapsed:
+            self.collapsed.discard(did)
+        else:
+            self.collapsed.add(did)
         self.refresh()
 
     def _entries(self):
@@ -227,12 +365,17 @@ class LibraryPanel:
         for e in lib.entries():
             if self.category != "All" and category(e) != self.category:
                 continue
+            if self.discipline and e.get("discipline", "general") != self.discipline:
+                continue
             if needle:
                 hay = " ".join([e.get("name", ""), e.get("code", ""), e.get("text", ""), e.get("body", ""),
                                 e.get("tool", ""), " ".join(e.get("tags", []))]).lower()
                 if needle not in hay:
                     continue
             out.append(e)
+        # In discipline order (built-ins, then the user's own, then shared).
+        order = {d["id"]: i for i, d in enumerate(lib.disciplines())}
+        out.sort(key=lambda e: order.get(e.get("discipline", "general"), len(order)))
         return out
 
     def _source(self, e):
@@ -246,15 +389,34 @@ class LibraryPanel:
         return coll.name.upper()
 
     def refresh(self):
+        lib = self._o.library()
         for b_name, b in self.chips.items():
             b.setChecked(b_name == self.category)
+        self.disc_chips.rebuild(lib.disciplines())
+        if self.discipline and self.discipline not in self.disc_chips.buttons:
+            self.discipline = ALL_AREAS
+        self.disc_chips.set_current(self.discipline)
         while self.list_layout.count():
             item = self.list_layout.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
         self.rows = []
         entries = self._entries()
+        grouped = not self.discipline and not self.search.text().strip()
+        group = None
         for e in entries:
+            did = e.get("discipline", "general")
+            if grouped and did != group:
+                group = did
+                count = sum(1 for x in entries if x.get("discipline", "general") == did)
+                head = MenuRow(self.list_host, None, lib.discipline_label(did).upper(), f"{count:02d}")
+                head.setObjectName("MenuHeadingRow")
+                head.set_indicator("check", did not in self.collapsed)
+                head.setToolTip("Fold or unfold this discipline")
+                head.clicked.connect(lambda checked=False, d=did: self._toggle_group(d))
+                self.list_layout.addWidget(head)
+            if grouped and did in self.collapsed:
+                continue
             tool = crit_kinds.preset_settings(e)[0]
             meta = e.get("code") or self._source(e).replace("BUILT IN", "")
             row = MenuRow(self.list_host, icons.build_icon(crit_kinds.KINDS[tool].glyph, size=16), e.get("name", ""),
@@ -291,12 +453,23 @@ class LibraryPanel:
             self.meta.setText("PICK AN ENTRY TO PLACE IT")
             self.body.setText("Instruments measure and explain; shorthand tags say it in a word. Select anything you "
                               "placed and save it as your own preset.")
-        coll = o.library().source_of(e["id"]) if e is not None else None
+        lib = o.library()
+        coll = lib.source_of(e["id"]) if e is not None else None
         self.delete_row.setVisible(coll is not None and coll.source == "user")
-        sel = o.selection
-        can_save = sel is not None and sel.shape in crit_kinds.KINDS and o.library().user.writable
+        d = lib.discipline(self.discipline) if self.discipline else None
+        self.delete_disc_row.setVisible(d is not None and d.get("source") == "user")
+        target = self._save_target()
+        can_save = target is not None and lib.user.writable
         self.save_btn.setEnabled(can_save)
         self.name_field.setEnabled(can_save)
+        if target is not None:
+            kind = crit_kinds.KINDS[target.shape]
+            where = f" TO {lib.discipline_label(self.discipline).upper()}" if self.discipline else ""
+            self.name_field.setPlaceholderText(f"Name this {kind.name.lower()} preset{where.lower()}")
+        else:
+            self.name_field.setPlaceholderText("Select an instrument on the canvas to save it")
+        if not lib.user.writable and not self.status.text():
+            self.status.setText(f"SAVING IS OFF: {lib.not_writable}".upper())
         self.plates_row.set_indicator("check", o.kit_plates)
         self.legend_row.set_indicator("check", o.kit_legend)
         self.legend_shown_row.set_indicator("check", o.kit_legend_shown)
@@ -309,23 +482,40 @@ class LibraryPanel:
 
     # -- editing -------------------------------------------------------------------------------
 
-    def _save_selected(self):
+    def _save_target(self):
+        """The instrument Save saves: the one selected on the canvas, or
+        the one that was selected when the panel opened (picking an entry
+        to look at it clears the canvas selection)."""
         o = self._o
         sel = o.selection
-        if sel is None or sel.shape not in crit_kinds.KINDS:
+        if sel is not None and sel.shape in crit_kinds.KINDS and o.history.contains(sel):
+            self.target = sel
+        elif self.target is not None and not o.history.contains(self.target):
+            # Changed since (an edit replaces the stroke): follow it if it is
+            # still the one selected, else let it go.
+            self.target = None
+        return self.target
+
+    def _save_selected(self):
+        o = self._o
+        sel = self._save_target()
+        if sel is None:
+            self.status.setText("SELECT AN INSTRUMENT ON THE CANVAS TO SAVE IT")
             return
         kind = crit_kinds.KINDS[sel.shape]
         name = self.name_field.text().strip() or (sel.extra.get("text") or kind.name)
         entry = crit_kinds.preset_from_stroke(sel, name[:80])
+        if self.discipline:   # filed under the discipline being browsed
+            entry["discipline"] = self.discipline
         lib = o.library()
         entry["id"] = lib.new_id(name)
         try:
             saved = lib.save_entry(entry)
         except (OSError, library_mod.EntryError) as err:
-            self.status.setText(f"NOT SAVED: {err}".upper()[:60])
+            self.status.setText(f"NOT SAVED: {err}".upper())
             return
         self.name_field.clear()
-        self.status.setText(f"SAVED TO MY LIBRARY: {saved['name']}".upper()[:60])
+        self.status.setText(f"SAVED TO MY LIBRARY: {saved['name']}".upper())
         self.selected = saved
         o.kit_presets[saved["tool"]] = saved
         self.refresh()
@@ -337,7 +527,7 @@ class LibraryPanel:
         try:
             self._o.library().delete_entry(e["id"])
         except OSError as err:
-            self.status.setText(f"NOT DELETED: {err}".upper()[:60])
+            self.status.setText(f"NOT DELETED: {err}".upper())
             return
         self.status.setText("DELETED")
         self.selected = None
@@ -346,6 +536,8 @@ class LibraryPanel:
     def show_at(self, anchor):
         o = self._o
         self.status.setText("")
+        self.target = None
+        self._save_target()
         if self.selected is None and o.mode in crit_kinds.KINDS and "id" in o.kit_preset(o.mode):
             self.selected = o.kit_preset(o.mode)
         self.refresh()
@@ -415,23 +607,9 @@ class NoteEditor:
         self.title.setMaxLength(60)
         self.title.textEdited.connect(lambda t: self._edit(text=t))
         v.addLayout(self._row("Title", self.title))
-        chips = QHBoxLayout()
-        chips.setSpacing(3)
-        self.areas = {}
-        for disc in library_mod.DISCIPLINES:
-            b = QToolButton(pop)
-            b.setObjectName("Seg")
-            b.setIcon(icons.build_icon(disc, active_color="active_ink"))
-            b.setIconSize(QSize(16, 16))
-            b.setToolTip(library_mod.DISCIPLINE_LABELS[disc])
-            b.setCheckable(True)
-            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            b.setMinimumWidth(0)
-            b.clicked.connect(lambda checked=False, d=disc: self._edit(discipline=d))
-            chips.addWidget(b)
-            self.areas[disc] = b
-        v.addLayout(self._row("Area", chips))
+        self.area_chips = DisciplineChips(pop, lambda d: self._edit(discipline=d))
+        self.area_chips.rebuild(o.library().disciplines())
+        v.addLayout(self._row("Area", self.area_chips, top=True))
         self.body = QPlainTextEdit(pop)
         self.body.setPlaceholderText("The full explanation, for the legend and the export")
         self.body.setFixedHeight(120)
@@ -503,16 +681,17 @@ class NoteEditor:
         try:
             saved = lib.save_entry(entry)
         except (OSError, library_mod.EntryError) as err:
-            self.status.setText(f"NOT SAVED: {err}".upper()[:60])
+            self.status.setText(f"NOT SAVED: {err}".upper())
             return
-        self.status.setText(f"SAVED TO MY LIBRARY: {saved['name']}".upper()[:60])
+        self.status.setText(f"SAVED TO MY LIBRARY: {saved['name']}".upper())
 
     def sync(self, keep_fields=False):
         st = self._target()
         self._syncing = True
         try:
             on = st is not None
-            for w in (self.code, self.title, self.body, self.reset_btn, self.save_btn, *self.areas.values()):
+            self.area_chips.rebuild(self._o.library().disciplines())
+            for w in (self.code, self.title, self.body, self.reset_btn, self.save_btn, self.area_chips):
                 w.setEnabled(on)
             if not on:
                 self.meta.setText("SELECT A PLACED TAG")
@@ -534,8 +713,7 @@ class NoteEditor:
             if not keep_fields or not self.body.hasFocus():
                 if self.body.toPlainText() != extra.get("body", ""):
                     self.body.setPlainText(extra.get("body", ""))
-            for disc, b in self.areas.items():
-                b.setChecked(disc == extra.get("discipline", "general"))
+            self.area_chips.set_current(extra.get("discipline", "general"))
         finally:
             self._syncing = False
             self.preview.update()

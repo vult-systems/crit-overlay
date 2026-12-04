@@ -46,7 +46,7 @@ class ChromeTests(CaptureCase):
             "rect": {"shape_type", "line_style", "outline", "opacity", "color", "fill"},
             "line": {"shape_type", "line_style", "outline", "opacity", "color"},
             "text": {"text", "text_size", "opacity", "color"},
-            "select": {"hint"},
+            "select": {"select_shape", "hint"},
         }
         for mode, sections in cases.items():
             o._set_mode(mode)

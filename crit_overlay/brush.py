@@ -119,6 +119,8 @@ def shape_path(stroke):
             path.addPath(_region_path(stroke.variant, stroke.extra["dest"]))
         path.addPath(_region_path(stroke.variant, callout_source_rect(stroke)))
         return path
+    if is_lasso(stroke):   # freehand, closed: the freehand instrument's smoothing
+        return crit_kinds.smooth_path([p for p, _pr in stroke.points], True)
     if stroke.shape in ("marker", "spotlight"):
         (a, _), (b, _) = stroke.points[0], stroke.points[-1]
         kind = "ellipse" if stroke.variant in ("circle", "ellipse") else "rect"
@@ -155,6 +157,8 @@ def local_rect(stroke):
         return text_rect(stroke)
     if stroke.shape in ("line", "arrow") or crit_kinds.get(stroke.shape) is not None:
         return shape_path(stroke).boundingRect()
+    if is_lasso(stroke):   # its points' box: the curve stays inside it
+        return points_rect(stroke)
     if stroke.shape == "callout":
         return callout_bounds(stroke)
     return QRectF(stroke.points[0][0], stroke.points[-1][0]).normalized()
@@ -203,6 +207,9 @@ def shape_is_degenerate(stroke, min_extent):
     kind = crit_kinds.get(stroke.shape)
     if kind is not None:
         return len(stroke.points) < kind.npoints or kind.degenerate(stroke, min_extent)
+    if is_lasso(stroke):   # ends where it began: its size, not its ends
+        r = points_rect(stroke)
+        return len(stroke.points) < 3 or max(r.width(), r.height()) < min_extent
     (a, _), (b, _) = stroke.points[0], stroke.points[-1]
     return max(abs(b.x() - a.x()), abs(b.y() - a.y())) < min_extent
 
@@ -232,7 +239,7 @@ def render_shape_layer(stroke, dpr=1.0):
             if stroke.extra.get("edge", True):
                 painter.setPen(stroke_pen(stroke, color))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(shape_path(stroke))
+                strokes.draw_path(painter, shape_path(stroke))
         elif stroke.shape == "callout":
             paint_callout(painter, stroke, color)
         elif crit_kinds.get(stroke.shape) is not None:
@@ -516,7 +523,18 @@ def stroke_pen(stroke, color, style=None, width=None):
                       line_style(stroke) if style is None else style, dot_weight(stroke))
 
 
-FILLABLE = ("rect", "ellipse")
+FILLABLE = ("rect", "ellipse", "lasso")
+
+
+def is_lasso(stroke):
+    """A freehand region: the Lasso shape, or a spotlight drawn as one."""
+    return stroke.shape == "lasso" or (stroke.shape == "spotlight" and stroke.variant == "lasso")
+
+
+def points_rect(stroke):
+    xs = [p.x() for p, _ in stroke.points]
+    ys = [p.y() for p, _ in stroke.points]
+    return QRectF(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
 
 
 def fill_color(stroke):
@@ -558,7 +576,7 @@ def paint_styled_shape(painter, stroke, color):
         color.setAlphaF(max(0.01, min(1.0, stroke.opacity)))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(stroke_pen(stroke, color))
-        painter.drawPath(path)
+        strokes.draw_path(painter, path)
         return
     painter.setBrush(Qt.BrushStyle.NoBrush)
     if stroke.shape == "arrow" and style != "solid":
@@ -569,7 +587,7 @@ def paint_styled_shape(painter, stroke, color):
         painter.drawPath(_arrow_head(stroke))
         return
     painter.setPen(stroke_pen(stroke, color))
-    painter.drawPath(shape_path(stroke))
+    strokes.draw_path(painter, shape_path(stroke))
 
 
 def _arrow_head(stroke):
@@ -596,7 +614,7 @@ def paint_callout(painter, stroke, color):
     painter.setBrush(Qt.BrushStyle.NoBrush)
     if dest is None:  # being drawn: the source region only
         painter.setPen(pen)
-        painter.drawPath(_region_path(kind, src))
+        strokes.draw_path(painter, _region_path(kind, src))
         return
     if stroke.extra.get("lines", True):
         # Outlined callouts join with the outline's own dots; older ones
@@ -607,7 +625,7 @@ def paint_callout(painter, stroke, color):
         for a, b in callout_lines(stroke):
             painter.drawLine(a, b)
     painter.setPen(pen)
-    painter.drawPath(_region_path(kind, src))
+    strokes.draw_path(painter, _region_path(kind, src))
     image = _callout_source
     painter.save()
     painter.setClipPath(_region_path(kind, dest), Qt.ClipOperation.IntersectClip)
@@ -618,7 +636,7 @@ def paint_callout(painter, stroke, color):
         painter.drawImage(dest, image, QRectF(src.x() * d, src.y() * d, src.width() * d, src.height() * d))
     painter.restore()
     painter.setPen(pen)
-    painter.drawPath(_region_path(kind, dest))
+    strokes.draw_path(painter, _region_path(kind, dest))
 
 
 MARKER_LOOKS = ("dotted", "solid", "filled")   # outline dotted (the default), outline solid, filled
@@ -665,11 +683,13 @@ def paint_marker(painter, stroke, color):
         painter.setPen(stroke_pen(stroke, color, look))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         shape = marker_outline_rect(stroke)
+    outline = QPainterPath()
     if stroke.variant == "square":
         r = shape.height() * 0.2
-        painter.drawRoundedRect(shape, r, r)
+        outline.addRoundedRect(shape, r, r)
     else:
-        painter.drawEllipse(shape)
+        outline.addEllipse(shape)
+    strokes.draw_path(painter, outline)
     text = stroke.text or ""
     if not text:
         return

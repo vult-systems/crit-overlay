@@ -8,33 +8,39 @@
   learning first, each in light and dark, on the README and at the top
   of the usage guide.
 - Crit Library (experimental prototype, #37). The Library tool (L)
-  places critique instruments:
-  - proportion (caliper, rod or frame, by any divisions or a figure canon);
-  - angle and tilt;
-  - flow;
-  - value, temperature and focus gradients;
-  - zones (hatch, cross-hatch, wear, material breakup, edge wear);
-  - form correction and alignment;
-  - shorthand tags.
+  places critique instruments, browsed by kind and by discipline.
 
-  Drag to place one. While its tool is active, adjust it by its handles.
-  Any instrument on the canvas can be saved as your own preset.
+  Proportion is a few live instruments (Ticks, Rod, Frame and Heads)
+  instead of fixed canons, so it adapts to stylized art:
+  - every division is its own handle; double-click the span to add one,
+    a division to remove it; Parts adds or removes without moving the
+    others, Even spaces them again;
+  - the ends resize the whole instrument and keep the divisions in place;
+  - parts read in units of the first part once they differ;
+  - landmark names are optional (Names shows or hides them, never the
+    measurements);
+  - Heads mode keeps the head from the concept art, repeated down the
+    body, with a handle on every landmark; Shift on an end fits a saved
+    canon over a sculpt at another scale.
 
-  Labels stay upright and readable in a mirrored view.
+  More instruments: Rhythm (spacing against the average or a
+  progression), Taper (taper, swell or even thickness), Shape (negative
+  space, silhouette mass or a contour drawn freehand), Plane break (hard,
+  soft or ridge), Bevel (chamfer, round or support loops), Light (key,
+  rim or fill, with the shadow side), Flow's edge Loops and a Gradient
+  falloff with its half-way handle. Also angle and tilt, alignment, flow,
+  value, temperature and focus gradients, zones, form correction and
+  shorthand tags.
 
-  Proportion has a Heads mode for character canons:
-  - Set the head on the concept art (crown to chin) and the body's height
-    separately, by handles.
-  - The head repeats down the body, and the height reads in heads,
-    fractions included.
-  - Landmarks and guide width are adjustable.
-  - Save a character's canon as a preset and fit it over the sculpt at
-    another scale (Shift keeps the canon).
+  Any instrument on the canvas can be saved as your own preset. Labels
+  stay upright and readable in a mirrored view.
 
-  A placed note's code, title, discipline and explanation can be
-  rewritten on that note alone (double-click it or use Note). The
-  library entry stays as it was, and Reset to library brings its words
-  back.
+  Notes are organized by discipline: Anatomy, Character Design, Box
+  Modeling, Sculpting, Texturing, Materials, Lighting and Composition,
+  plus disciplines of your own (saved in My library). A placed note's
+  code, title, discipline and explanation can be rewritten on that note
+  alone (double-click it or use Note). The library entry stays as it
+  was, and Reset to library brings its words back.
 
   The notes legend (codes, discipline glyphs, titles and explanations)
   is drawn live in the right or bottom margin and follows the notes as
@@ -43,6 +49,50 @@
   margin's maximum the legend extends it on screen and in exports.
   Showing it and including it in exports are separate settings. It's
   never part of the drawing.
+
+  The preset each instrument uses, label plates and the legend settings
+  are saved between sessions.
+
+  Library files from earlier builds still load: fixed proportions become
+  live ones. Files are now written as format 2.
+
+- Lasso selection: Rect or Lasso in the Select tool's properties row (Alt
+  for the other one while dragging).
+- Lasso shapes: a freehand outline in Shapes, with a fill and outline of
+  its own like rectangles and ellipses.
+- Lasso spotlights: dim everything outside a freehand region.
+- Color backdrop: the capture fades toward a color of your choosing
+  (Paper, Gray, Slate, the margin's color or any color) instead of only a
+  white or black wash. The color is saved.
+- UI Lab: Crit Library organization studies (three ways to separate
+  instruments, notes and presets).
+
+**Fixed**
+
+- A capture with annotations is never discarded by accident. R and
+  Shift+R are ignored mid-stroke (they cleared the canvas while painting),
+  and a new capture, or a tap after R, keeps the previous one: Ctrl+Z
+  brings it back. Replacements are logged with their annotation count.
+- Drawing and adjusting feel much faster:
+  - Dotted lines are drawn as placed dots: about 4x faster on long
+    curves, where Qt's dasher took around 40 ms per freehand outline.
+  - Hatched fills use a texture: a negative-space shape took 670 ms per
+    pen event, now about 1 ms.
+  - Instruments render once per frame instead of per pen event, and
+    repaint only the area they and their labels cover.
+  - Rendered instruments are reused when the canvas is rebuilt, so
+    letting go of a drag no longer pauses.
+- Crit Library: saving a preset no longer fails now and then on Windows
+  with "Access is denied". Windows refuses to replace a file while another
+  process has it open for a moment, such as an antivirus scan of the file
+  just written. Saving now retries for about a second. It failed about one
+  save in 130 on a development machine.
+- Crit Library: Save preset stays available after opening the library
+  from the Select tool (L) or picking an entry to look at it. When saving
+  is off, the panel says why.
+- Crit Library: instruments and the notes legend redraw about three times
+  faster. Labels and the legend are drawn once and reused instead of
+  being laid out on every repaint.
 
 **Build**
 

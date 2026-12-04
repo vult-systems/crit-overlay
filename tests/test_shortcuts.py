@@ -68,10 +68,10 @@ class ShortcutTests(CaptureCase):
         o = self.o
         o._set_backdrop_opacity(35)
         seen = []
-        for _ in range(3):
+        for _ in range(4):
             self.action("Shift+B").trigger()
             seen.append(o.backdrop)
-        self.assertEqual(seen, ["white", "black", None])
+        self.assertEqual(seen, ["white", "black", "color", None], "the Color backdrop in its saved color too")
         self.assertAlmostEqual(o.backdrop_opacity, 0.35)
 
     def test_shortcuts_stay_out_of_text_and_number_entry(self):

@@ -91,7 +91,7 @@ def _ht(p, rect, pitch, ink):
 
 
 def _entry(eid):
-    return next(e for e in library_builtin.ENTRIES if e["id"] == eid)
+    return next(e for e in library_builtin.ENTRIES + library_builtin.LEGACY_PROPORTIONS if e["id"] == eid)
 
 
 def _fm(font):

@@ -3,7 +3,9 @@
 What is saved: preferences (drawing color, brush, eraser, text style,
 margin size, color and opacity, backdrop strength, recent and favorite
 colors, toolbar positions, cursor, appearance, and the geometric defaults:
-line styles, outline widths and the markers' appearance). Not saved, so
+line styles, outline widths and the markers' appearance, and the Crit
+Library's: the preset each instrument uses, label plates and the notes
+legend). Not saved, so
 every start is the same: the active tool, whether the margin and backdrop
 are on, composition guides, view mode, the critique tools' other settings
 (zoom, dim, marker size and numbering), shape fills, zoom and the capture
@@ -55,7 +57,12 @@ _LEGACY_DEFAULT_MARGIN_COLOR = "#ffffff"
 
 # The groups reset_preferences() clears. [compat] (input and monitor
 # workarounds read before Qt starts) and [meta] stay.
-PREFERENCE_GROUPS = ("brush", "margin", "text", "ui", "geometry")
+PREFERENCE_GROUPS = ("brush", "margin", "text", "ui", "geometry", "library")
+
+# The Crit Library (experimental, #37): new keys, so older files start
+# from these. library/presets is JSON {instrument tool: library entry id}.
+LIBRARY_DEFAULTS = {"kit_presets": {}, "kit_plates": False, "kit_legend_shown": False, "kit_legend_side": "right",
+                    "kit_legend": False}
 
 # Geometric defaults: dotted lines at 1.5 px. Line styles for shapes
 # (rectangles, ellipses, lines, arrows), callouts and spotlight edges;
@@ -186,10 +193,36 @@ class AppConfig:
             "backdrop_opacity": _clamp(
                 self._value("brush/backdrop_opacity", C.DEFAULT_BACKDROP_OPACITY, float), 0.1, 1.0
             ),
+            "backdrop_color": self._color_value("brush/backdrop_color", C.DEFAULT_BACKDROP_COLOR),
             **self._load_margin(),
             **self._load_text(),
             **self._load_brush(),
             **self._load_geometry(),
+            "library": self._load_library(),
+        }
+
+    def _color_value(self, key, default):
+        c = QColor(str(self._value(key, default, str)).strip())
+        return c.name() if c.isValid() else default
+
+    def _flag(self, key, default):
+        raw = str(self._value(key, "true" if default else "false", str)).strip().lower()
+        return raw in ("1", "true", "yes", "on")
+
+    def _load_library(self):
+        import json
+        try:
+            raw = json.loads(self._value("library/presets", "{}", str))
+            presets = {str(k): str(v) for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
+        except (ValueError, TypeError, AttributeError):
+            presets = {}
+        d = LIBRARY_DEFAULTS
+        return {
+            "kit_presets": presets,
+            "kit_plates": self._flag("library/plates", d["kit_plates"]),
+            "kit_legend_shown": self._flag("library/legend_shown", d["kit_legend_shown"]),
+            "kit_legend_side": self._pick("library/legend_side", d["kit_legend_side"], ("right", "bottom")),
+            "kit_legend": self._flag("library/legend_export", d["kit_legend"]),
         }
 
     def _load_geometry(self):
@@ -291,7 +324,7 @@ class AppConfig:
              eraser_size=None, brush_preset=None, brush_pressure=None, pressure_curve=None,
              eraser_style=None, eraser_opacity=None, recent_colors=None, favorite_colors=None,
              toolbar_positions=None, brush_cursor=None, appearance=None, line_styles=None, outlines=None,
-             marker_look=None):
+             marker_look=None, library=None, backdrop_color=None):
         self._settings.setValue("brush/color", QColor(color).name())
         self._settings.setValue("brush/size", round(float(size), 2))
         if eraser_size is not None:
@@ -322,11 +355,21 @@ class AppConfig:
             self._settings.setValue(f"geometry/outline_{family}", round(float(width), 2))
         if marker_look:
             self._settings.setValue("geometry/marker_look", marker_look)
+        if library is not None:
+            import json
+            self._settings.setValue("library/presets", json.dumps(dict(library.get("kit_presets") or {})))
+            for key, name in (("kit_plates", "plates"), ("kit_legend_shown", "legend_shown"),
+                              ("kit_legend", "legend_export")):
+                self._settings.setValue(f"library/{name}", "true" if library.get(key) else "false")
+            if library.get("kit_legend_side") in ("right", "bottom"):
+                self._settings.setValue("library/legend_side", library["kit_legend_side"])
         for key, (size_p, opacity_p) in (brush_pressure or {}).items():
             self._settings.setValue(f"brush/{key}_pressure", f"{int(bool(size_p))},{int(bool(opacity_p))}")
         self._settings.setValue("brush/opacity", float(opacity))
         self._settings.setValue("brush/smoothing", float(smoothing))
         self._settings.setValue("brush/backdrop_opacity", float(backdrop_opacity))
+        if backdrop_color:
+            self._settings.setValue("brush/backdrop_color", QColor(backdrop_color).name())
         self._settings.setValue("margin/width", int(margin_width))
         for side, value in zip(C.MARGIN_SIDES, margin_sides):
             self._settings.setValue(f"margin/{side}", int(value))

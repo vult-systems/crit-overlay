@@ -2,9 +2,15 @@
 library file (see library.py). Users can duplicate and edit any of them;
 an edited built-in is saved to the user's own file and stands in for it.
 
-Proportion presets measure a span the user fits to the work (top of the
-head to the soles, a face, a prop against a known size) or a frame around
-it. Landmarks are positions in units from the start of the span.
+Proportion is a few live instruments rather than many fixed canons: a
+span (ticks or a rod), a frame and heads tall, each with divisions the
+user drags onto the art, adds and removes, and optional landmark names.
+The starting points below are just that; a configuration fitted to a
+character is saved as the user's own preset.
+
+LEGACY_PROPORTIONS keeps format 1's fixed proportions: not offered any
+more, but still read from older library files (converted to divisions on
+load; the tests and the UI Lab studies use them).
 
 Notes are the feedback that comes up in critique again and again, written
 so the reasoning travels with the note: in the margin legend of an export,
@@ -12,6 +18,10 @@ the explanation is all the artist has.
 """
 
 from .library import equal
+
+
+def _even(n):
+    return [i / n for i in range(1, n)]
 
 
 def _canon(eid, name, heads, marks, body, tags=()):
@@ -33,7 +43,7 @@ def _frame(eid, name, segments, across, body, discipline="composition", tags=())
             "segments": list(segments), "across": list(across), "body": body, "tags": list(tags)}
 
 
-PROPORTIONS = [
+LEGACY_PROPORTIONS = [
     _canon("figure-8", "Idealized figure, 8 heads", 8,
            ((1, "Chin"), (2, "Nipples"), (3, "Navel"), (4, "Crotch"), (5, "Mid-thigh"), (6, "Knee"),
             (7, "Mid-calf"), (8, "Soles")),
@@ -108,7 +118,23 @@ NOTES = [
     _note("an-overlap", "AN-06", "anatomy", "Use overlap for depth",
           "Where one form passes in front of another, let its contour overlap and cut into the one behind. "
           "Continuous outlines flatten the figure.", ("form", "depth")),
-    # Modeling
+    # Character design
+    _note("ch-shape-language", "CH-01", "character", "Shape language",
+          "Round shapes read friendly, squares sturdy, triangles dangerous. Pick the one this character is and "
+          "let it lead the silhouette, the costume and the props.", ("shapes", "appeal")),
+    _note("ch-contrast", "CH-02", "character", "Big against small",
+          "Every part is about the same size. Contrast a big mass with small details (a large torso, small "
+          "hands; a big hat, a narrow face) so the design has rhythm and appeal.", ("proportion", "appeal")),
+    _note("ch-read", "CH-03", "character", "Who is this?",
+          "The design should say who they are, what they do and where they come from before anything is "
+          "explained. Choose two or three details that tell it and drop the rest.", ("story",)),
+    _note("ch-value-groups", "CH-04", "character", "Group the values",
+          "Costume, skin and hair all sit at similar values, so the character reads as one mass. Group them "
+          "into two or three clear value areas.", ("value",)),
+    _note("ch-exaggerate", "CH-05", "character", "Push it further",
+          "The stylization is halfway: too far from life to be real, not far enough to be a choice. Exaggerate "
+          "the defining features and commit.", ("stylization", "exaggeration")),
+    # Box modeling
     _note("md-silhouette", "MD-01", "modeling", "Silhouette reads weak",
           "Fill the model in solid black. If you can't tell what it is or what it does at thumbnail size, push "
           "the big shapes before adding any more detail.", ("silhouette", "shape")),
@@ -128,6 +154,31 @@ NOTES = [
     _note("md-topology", "MD-06", "modeling", "Topology follows form",
           "Edge flow should follow the form and the way it deforms: loops around the eyes, mouth and joints, "
           "even quads where it bends, density where the silhouette curves.", ("topology", "deformation")),
+    _note("md-blockout", "MD-07", "modeling", "Block out first",
+          "Settle the big shapes with simple primitives at low resolution, check them from every angle and "
+          "against the concept, and only then add edges.", ("blockout",)),
+    _note("md-quads", "MD-08", "modeling", "Even quads on curved surfaces",
+          "N-gons and long thin faces pinch and shade badly where the surface curves or subdivides. Keep quads "
+          "even there; triangles and n-gons are fine on flat areas.", ("topology", "subdivision")),
+    _note("md-poles", "MD-09", "modeling", "Place the poles",
+          "Poles (vertices with three or five edges) disturb shading and deformation. Move them to flat areas "
+          "away from joints and highlights.", ("topology",)),
+    # Sculpting
+    _note("sc-big-forms", "SC-01", "sculpting", "Big forms before detail",
+          "Detail is going in before the primary forms are right. Stay at low subdivision until the masses, "
+          "proportions and gesture hold up from every angle.", ("forms", "blockout")),
+    _note("sc-planes", "SC-02", "sculpting", "Find the planes",
+          "The forms read soft and blobby. Find where the planes change (front, side, top) and sharpen those "
+          "turns before smoothing them back.", ("planes",)),
+    _note("sc-tissue", "SC-03", "sculpting", "Bone, muscle and fat",
+          "Hard, firm and soft tissue all read the same. Keep bone sharp and close to the surface, muscle "
+          "firm and directional, fat soft and heavy with gravity.", ("anatomy", "surface")),
+    _note("sc-gesture", "SC-04", "sculpting", "Keep the gesture",
+          "The sculpt has gone symmetrical and stiff. Turn off symmetry once the forms are blocked in and "
+          "push the gesture through the whole body.", ("gesture", "symmetry")),
+    _note("sc-angles", "SC-05", "sculpting", "Turn it around",
+          "It works from the front only. Check the silhouette from the side, the top and three-quarters, and "
+          "under a single strong light.", ("silhouette", "lighting")),
     # Texturing
     _note("tx-wear-reason", "TX-01", "texturing", "Wear with a reason",
           "Wear goes where hands, feet, tools and weather touch the object. Picture how it is used and put the "
@@ -151,6 +202,22 @@ NOTES = [
     _note("tx-tiling", "TX-07", "texturing", "Break up the tiling",
           "The repeat shows from a distance. Vary it with large-scale value shifts, masks and decals so the "
           "surface stops reading as a pattern.", ("tiling", "environment")),
+    # Materials
+    _note("mt-roughness", "MT-01", "materials", "Roughness tells the material",
+          "Most of what makes a material read is its roughness. Give each material its own roughness and break "
+          "it up where it is handled, worn or dirty.", ("roughness",)),
+    _note("mt-metal", "MT-02", "materials", "Metal or not",
+          "Metalness is a yes or no for clean materials: in-between values only belong where paint, dirt or "
+          "oxide covers the metal.", ("metalness", "PBR")),
+    _note("mt-albedo", "MT-03", "materials", "Albedo in range",
+          "Base colors are too dark or too bright for real materials. Keep them within plausible values "
+          "(charcoal and fresh snow are the ends) and let lighting do the rest.", ("albedo", "PBR")),
+    _note("mt-layers", "MT-04", "materials", "Build it in layers",
+          "Think in the layers a real object has: base material, coating, wear through the coating, dirt on "
+          "top. Each layer has its own roughness and color.", ("layers",)),
+    _note("mt-spec-breakup", "MT-05", "materials", "Break up the highlights",
+          "The reflections are perfectly even, so the surface looks like plastic. Add subtle roughness "
+          "variation: smudges, polishing, fine scratches.", ("roughness", "reflections")),
     # Lighting
     _note("lt-key", "LT-01", "lighting", "One clear key light",
           "Establish one dominant light direction. Several lights of similar strength flatten the form and "
@@ -198,11 +265,35 @@ def _inst(eid, name, tool, variant, body="", text="", discipline="general", para
 
 # Visual shorthand: instruments set up for what they say. Users add their own
 # from anything on the canvas (Library > Save selected).
-INSTRUMENTS = [
+# Proportion: a few live instruments. Every division moves on its own.
+MEASURES = [
+    _inst("proportion", "Proportion", "measure", "caliper",
+          "Fit the span to what you measure, then drag each division onto the art: parts read against the "
+          "first one (a head, a window). Double-click the span to add a division, a division to remove it; the "
+          "ends resize it and keep the divisions in place.", params={"div": _even(4)}, tags=("ticks", "divide")),
+    _inst("measuring-rod", "Measuring rod", "measure", "rod",
+          "The same live divisions as a banded rod, with guides reaching across the work.",
+          params={"div": _even(4)}, tags=("rod", "divide")),
+    _inst("proportion-frame", "Proportion frame", "measure", "frame",
+          "A box fitted around a subject. Drag any row or column line; double-click a side to add a row, the "
+          "top or bottom to add a column.", discipline="composition", params={"div": _even(3), "div_x": _even(3)},
+          tags=("grid", "frame")),
     _inst("heads-tall", "Heads tall, from the art", "measure", "heads",
           "Set the head on the concept (crown to chin) and the body's height; the head repeats down the body and "
           "the height reads in heads, fractions included. Save it as the character's canon and fit it over the "
           "sculpt.", discipline="anatomy", params={"heads": 8, "marks": [[1, "Chin"]]}),
+    _inst("figure-8", "Figure landmarks, heads tall", "measure", "heads",
+          "Heads tall with the usual landmarks to start from. Move the chin and each landmark to the character; "
+          "hide the names when they get in the way.", discipline="anatomy",
+          params={"heads": 8, "marks": [[1, "Chin"], [2, "Nipples"], [3, "Navel"], [4, "Crotch"], [6, "Knee"]]},
+          tags=("figure", "canon")),
+    _inst("face-thirds", "Face", "measure", "caliper",
+          "Hairline, brow, nose and chin. Move each division to the face: stylized faces rarely split in equal "
+          "thirds, and the parts read against the first.", discipline="anatomy",
+          params={"div": _even(3), "names": ["Hairline", "Brow", "Nose", "Chin"]}, tags=("head", "face")),
+]
+
+INSTRUMENTS = [
     _inst("angle", "Angle", "angle", "angle", "The angle between two edges or limbs. Move either arm."),
     _inst("tilt", "Tilt from level", "angle", "tilt", "How far a line leaves level: shoulders, hips, a horizon, a "
           "tabletop.", discipline="anatomy"),
@@ -212,7 +303,8 @@ INSTRUMENTS = [
     _inst("flow-chevrons", "Flow", "flow", "chevrons", "The direction the form or the eye should travel.",
           discipline="composition"),
     _inst("flow-arrow", "Lead the eye", "flow", "arrow", "Where the eye should go next.", discipline="composition"),
-    _inst("flow-dashes", "Rhythm", "flow", "dashes", "A rhythm or a line of action to follow.", discipline="anatomy"),
+    _inst("flow-dashes", "Line of action", "flow", "dashes", "The line of action through the pose, to follow.",
+          discipline="anatomy"),
     _inst("push-form", "Push the form", "push", "push", "The contour as it is (dotted) and where it should go, with "
           "arrows for the direction.", discipline="modeling"),
     _inst("redraw-contour", "Redraw contour", "push", "redraw", "The contour as it is and as it should be.",
@@ -239,6 +331,47 @@ INSTRUMENTS = [
           discipline="texturing"),
     _inst("zone-rest", "Rest area", "zone", "hatch", "Keep this area quiet so the detail elsewhere reads.",
           text="REST", discipline="composition", params={"form": "rect"}),
+    _inst("falloff", "Gradient falloff", "gradient", "falloff", "How fast it falls off: move the middle handle to "
+          "where it should be half way.", discipline="lighting", tags=("falloff", "light", "wear")),
+    # Contour and silhouette
+    _inst("negative-space", "Negative space", "shape", "negative", "Draw around the space between forms: the "
+          "shapes it makes should be as designed as the forms.", discipline="composition", tags=("silhouette",)),
+    _inst("silhouette-mass", "Silhouette mass", "shape", "silhouette", "Mass in the silhouette as it should read: "
+          "compare it with the drawing's.", discipline="character", tags=("silhouette", "contour")),
+    _inst("contour-compare", "Contour as it should be", "shape", "contour", "Draw the contour as it should be over "
+          "the one there now.", discipline="character", tags=("contour", "silhouette")),
+    # Form
+    _inst("taper", "Taper", "taper", "taper", "How a limb, horn, strap or tentacle should narrow along its spine; "
+          "the readout gives the ratio.", discipline="sculpting", tags=("thickness",)),
+    _inst("taper-bulge", "Swell", "taper", "bulge", "A form that swells and narrows again: a muscle belly, a "
+          "calf, a handle.", discipline="anatomy", tags=("thickness", "muscle")),
+    _inst("thickness-even", "Even thickness", "taper", "even", "A panel, strap or shell that should keep one "
+          "thickness all the way.", discipline="modeling", tags=("thickness", "hard surface")),
+    _inst("plane-hard", "Plane break, hard", "plane", "hard", "Where one plane turns sharply into the next; the "
+          "hachures run down the plane that turns away.", discipline="sculpting", tags=("planes",)),
+    _inst("plane-soft", "Plane change, soft", "plane", "soft", "A gradual turn of the form.",
+          discipline="sculpting", tags=("planes",)),
+    _inst("plane-ridge", "Ridge", "plane", "ridge", "A ridge that turns away on both sides: a brow, a shin, a "
+          "crease.", discipline="sculpting", tags=("planes",)),
+    _inst("bevel-chamfer", "Chamfer", "bevel", "chamfer", "The edge's profile as a flat bevel. Size it with the "
+          "corner handle.", discipline="modeling", tags=("bevel", "hard surface")),
+    _inst("bevel-round", "Rounded edge", "bevel", "round", "The edge's profile as a round.",
+          discipline="modeling", tags=("bevel", "hard surface")),
+    _inst("bevel-loops", "Support loops", "bevel", "loops", "Hold a tight edge with support loops before "
+          "subdividing.", discipline="modeling", tags=("bevel", "subdivision", "topology")),
+    _inst("edge-loops", "Edge loops", "flow", "loops", "How the edge loops should run around the form: the eyes, "
+          "the mouth, a joint.", discipline="modeling", tags=("topology", "edge flow")),
+    # Spacing and light
+    _inst("rhythm-even", "Even spacing", "rhythm", "even", "Marks on repeated features; each gap reads against "
+          "the average.", discipline="composition", tags=("spacing", "rhythm")),
+    _inst("rhythm-grow", "Progression", "rhythm", "grow", "Gaps that should grow or shrink steadily (perspective, "
+          "spikes, scales): each reads against the one before.", discipline="character", tags=("spacing", "rhythm")),
+    _inst("light-key", "Key light", "light", "key", "Where the key light comes from and the side of the form it "
+          "leaves in shadow.", discipline="lighting", tags=("light", "direction")),
+    _inst("light-rim", "Rim light", "light", "rim", "A light from behind that rims the form.",
+          discipline="lighting", tags=("light", "rim")),
+    _inst("light-fill", "Fill light", "light", "fill", "A soft fill from the other side.", discipline="lighting",
+          tags=("light",)),
 ]
 
 _SHORTHAND = (
@@ -252,4 +385,4 @@ _SHORTHAND = (
 TAGS = [_inst("tag-" + key, name, "tag", "leader", text=text, discipline=disc, tags=("shorthand",))
         for key, name, text, disc in _SHORTHAND]
 
-ENTRIES = PROPORTIONS + INSTRUMENTS + TAGS + NOTES
+ENTRIES = MEASURES + INSTRUMENTS + TAGS + NOTES

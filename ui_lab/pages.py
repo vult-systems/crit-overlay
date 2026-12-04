@@ -26,7 +26,7 @@ from crit_overlay.ui_widgets import (ChipButton, Collapsible, HatchRule, HexVali
                                      size_field)
 
 from .layout import FlowLayout, LabCombo, Plate, card, row, specimen
-from . import applied, library_studies, margin_studies, micrographics, studies
+from . import applied, library_studies, margin_studies, micrographics, organize_studies, studies
 from .sandbox import MODES, embed, fresh, sample_image
 
 
@@ -945,6 +945,15 @@ class LibraryStudiesPage(Page):
         library_studies.build(self)
 
 
+class LibraryOrganizationPage(Page):
+    title, group = "Crit Library organization", "Studies in progress"
+    blurb = ("Separating adjustable instruments, crit notes by discipline and your own presets (issue #37): three "
+             "interaction models and how each reaches the properties row. Lab only until one is chosen.")
+
+    def build(self):
+        organize_studies.build(self)
+
+
 PAGES = (TokensPage, PaletteStudiesPage, TypePage, IconsPage, HeadersPage, ControlsPage, ToolbarPage, HudPage,
-         PanelsPage, LayoutPage, LibraryStudiesPage, MarginStudiesPage, MicrographicsPage,
+         PanelsPage, LayoutPage, LibraryStudiesPage, LibraryOrganizationPage, MarginStudiesPage, MicrographicsPage,
          AppliedPage)

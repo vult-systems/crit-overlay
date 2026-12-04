@@ -43,6 +43,8 @@ class ShapeOverlayTests(CaptureCase):
                 self.mouse("move", *b)
         else:
             self.mouse("move", *b)
+        if o._live_shape_stale:   # a freehand shape renders its preview when the next frame paints
+            o._render_live_shape()
         self.assertIsNotNone(o._live_layer, "live preview while dragging")
         self.mouse("release", *b)
 
@@ -106,9 +108,9 @@ class ShapeOverlayTests(CaptureCase):
         self.assertGreater(self.ink(300, 200)[0], 200)
         self.assertNotEqual(self.ink(300, 250)[:3], (255, 0, 0))
         o.undo()
-        self.assertEqual(len(o.history), 3)
+        self.assertEqual(len(o.history), len(SHAPES) - 1)
         o.redo()
-        self.assertEqual(len(o.history), 4)
+        self.assertEqual(len(o.history), len(SHAPES))
 
     def test_click_without_drag_commits_nothing(self):
         o = self.o
