@@ -82,6 +82,14 @@
 
 **Fixed**
 
+- Long critiques stay responsive. On a canvas of 300 annotations, a brush
+  stroke costs about 1.2 ms per pen event (was 3.1), moving a selection
+  2.1 ms (was 5.5), and undo or the end of a drag about 35 ms (was 115 to
+  140): every annotation's rendered layer is kept while it is unchanged,
+  instrument labels are worked out once instead of on every frame and only
+  those near the repaint are drawn, and a freehand outline is smoothed once
+  per frame. Replaced captures no longer stay in memory (about 30 MB kept
+  over eight captures, was 67 MB: the one kept for Ctrl+Z).
 - Crit Library panel: the list of entries was unreadable with the dark
   appearance (a light background behind light text).
 - A capture with annotations is never discarded by accident. R and

@@ -3,6 +3,7 @@ import math
 import os
 import subprocess
 import time
+import weakref
 from collections import deque
 from datetime import datetime
 
@@ -247,6 +248,7 @@ class Overlay(QWidget):
         # drawing) replaced: kept so Ctrl+Z can bring it back. Critique work
         # is never discarded silently (accidental R, a stray tap after it).
         self._previous_session = None
+        self._kit_label_memo = {}     # id(instrument) -> (weakref, its labels): _kit_label_items
         # Whether a backdrop is on is session state: each start has none.
         self.backdrop = C.DEFAULT_BACKDROP
         self.pass_through = False
@@ -3755,14 +3757,36 @@ class Overlay(QWidget):
                 out.append(st)
         return out
 
-    def _paint_kit_labels(self, painter):
-        items = crit_kinds.all_labels(self._kit_strokes())
+    def _kit_label_items(self):
+        """Every instrument label on screen. A committed instrument's labels
+        are worked out once (it never changes; an edit replaces it), not on
+        every frame: with a page of instruments that was most of each
+        repaint while drawing. The ones being drawn or dragged are fresh."""
+        live = {id(s) for s in (self.current, self._floating, *self._floating_group) if s is not None}
+        cache = self._kit_label_memo
+        items = []
+        for st in self._kit_strokes():
+            if id(st) in live:
+                items.extend(crit_kinds.all_labels([st]))
+                continue
+            hit = cache.get(id(st))
+            if hit is None or hit[0]() is not st:
+                hit = (weakref.ref(st, lambda _r, k=id(st): cache.pop(k, None)), crit_kinds.all_labels([st]))
+                cache[id(st)] = hit
+            items.extend(hit[1])
+        return items
+
+    def _paint_kit_labels(self, painter, clip=None):
+        """clip: the window area being repainted (labels clear of it are
+        skipped)."""
+        items = self._kit_label_items()
         if not items:
             return
         transform = self.capture.transform() if self.capture is not None else QTransform()
         if getattr(self, "_label_cache", None) is None:
             self._label_cache = crit_kinds.LabelCache()
-        crit_kinds.paint_labels(painter, items, transform, 1.0, self.kit_plates, cache=self._label_cache)
+        crit_kinds.paint_labels(painter, items, transform, 1.0, self.kit_plates, cache=self._label_cache,
+                                clip=clip)
 
     def _export_kit_labels(self, out, shown):
         """Instrument labels on an export, after its mirroring (so they read
@@ -6522,27 +6546,27 @@ class Overlay(QWidget):
         )
         self.update(rect)
 
-    def _kit_layer(self, stroke):
-        """An instrument's rendered layer, kept while it is unchanged: the
-        canvas is rebuilt after every edit, and re-rendering every
-        instrument on it was most of the pause when a drag ends."""
-        cache = self.__dict__.setdefault("_kit_layers", {})
+    def _shape_layer(self, stroke, committed):
+        """An annotation's rendered layer. A committed one comes from the
+        shared layer cache (brushes.layer_cache, byte-bounded, weakly held):
+        edits replace an annotation rather than change it, so its layer
+        stays right, and a canvas rebuild (undo, the end of a drag) reuses
+        it instead of re-rendering everything. Callouts magnify the capture
+        as shown, so they are drawn fresh."""
         dpr = self._canvas_dpr()
-        sig = (dpr, stroke.variant, QColor(stroke.color).rgba(), stroke.size, stroke.opacity,
-               tuple((p.x(), p.y()) for p, _pr in stroke.points), repr(sorted(stroke.extra.items())))
-        hit = cache.get(id(stroke))
-        if hit is not None and hit[0] is stroke and hit[1] == sig:
-            return hit[2]
-        if len(cache) > 400:
-            cache.clear()
-        layer = brush.render_shape_layer(stroke, dpr)
-        cache[id(stroke)] = (stroke, sig, layer)
+        if not committed or stroke.shape == "callout":
+            return brush.render_shape_layer(stroke, dpr)
+        layer = brushes.layer_cache.get(stroke, dpr)
+        if layer is None:
+            layer = brush.render_shape_layer(stroke, dpr)
+            if layer is not None:
+                brushes.layer_cache.put(stroke, dpr, layer)
         return layer
 
-    def _draw_stroke(self, painter, stroke):
+    def _draw_stroke(self, painter, stroke, committed=False):
+        """committed: `stroke` is in the history (its layer can be cached)."""
         if stroke.shape is not None:
-            layer = (self._kit_layer(stroke) if stroke.shape in crit_kinds.KINDS
-                     else brush.render_shape_layer(stroke, self._canvas_dpr()))
+            layer = self._shape_layer(stroke, committed)
             if layer is not None:
                 pixmap, origin = layer
                 painter.save()
@@ -6670,7 +6694,7 @@ class Overlay(QWidget):
         painter = QPainter(self._canvas)
         try:
             painter.translate(-self._canvas_origin)
-            self._draw_stroke(painter, stroke)
+            self._draw_stroke(painter, stroke, committed=True)
         finally:
             painter.end()
 
@@ -6724,7 +6748,7 @@ class Overlay(QWidget):
             for stroke in self.history:
                 if stroke is hidden or id(stroke) in self._hidden_ids:
                     continue
-                self._draw_stroke(painter, stroke)
+                self._draw_stroke(painter, stroke, committed=True)
                 drawn.add(id(stroke))
                 if stroke.eraser and id(stroke) in absorbers:
                     below = [a for a in absorbers[id(stroke)] if id(a) in drawn]
@@ -6750,7 +6774,7 @@ class Overlay(QWidget):
         try:
             p.translate(-QPointF(bounds.topLeft()))
             for stroke in annotations:
-                self._draw_stroke(p, stroke)
+                self._draw_stroke(p, stroke, committed=True)
             p.resetTransform()
             p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
             p.setOpacity(max(0.01, min(1.0, eraser.opacity)))
@@ -6870,7 +6894,7 @@ class Overlay(QWidget):
                 # upright and readable in any view, so separate passes in
                 # window coordinates (crit_kinds). Neither is in the canvas.
                 self._paint_margin_legend(painter)
-                self._paint_kit_labels(painter)
+                self._paint_kit_labels(painter, QRectF(event.rect()))
             if (self.selection is not None and self._text_edit is None and not self._capturing
                     and not self.pass_through and not self._peek and not self._floating_group):
                 self._paint_selection(painter)

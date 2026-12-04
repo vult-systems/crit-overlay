@@ -120,7 +120,7 @@ def shape_path(stroke):
         path.addPath(_region_path(stroke.variant, callout_source_rect(stroke)))
         return path
     if is_lasso(stroke):   # freehand, closed: the freehand instrument's smoothing
-        return crit_kinds.smooth_path([p for p, _pr in stroke.points], True)
+        return crit_kinds.stroke_smooth_path(stroke, True)
     if stroke.shape in ("marker", "spotlight"):
         (a, _), (b, _) = stroke.points[0], stroke.points[-1]
         kind = "ellipse" if stroke.variant in ("circle", "ellipse") else "rect"

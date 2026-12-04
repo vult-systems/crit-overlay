@@ -212,9 +212,13 @@ python -m tests.perf_bench --profile shape_negative   # cProfile one scenario
 
 Times what one pen event costs while drawing (brush, lasso, freehand
 instruments), placing instruments and dragging, plus a full repaint, on a
-1920x1200 capture. Events arrive at pen rate with a repaint every second
-event; above about 4.2 ms per event a 240 Hz pen outruns the overlay. It
-exits 1 when a scenario is both 1.5x and 1 ms slower than the baseline.
+1920x1200 capture. The `full_*` scenarios repeat drawing and moving on a
+canvas already holding a long critique (300 mixed annotations) and time
+undo, the canvas rebuild after a drag and export there; `sessions_mb` is
+the memory still held after eight more captures with 40 annotations each.
+Events arrive at pen rate with a repaint every second event; above about
+4.2 ms per event a 240 Hz pen outruns the overlay. It exits 1 when a
+scenario is both 1.5x and 1 ms (memory: 25 MB) worse than the baseline.
 Run it before and after rendering or input work and before a release;
 record a new baseline with `--save` when a change is meant to alter the
 numbers, and say why in the commit.

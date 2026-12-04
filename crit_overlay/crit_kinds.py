@@ -318,14 +318,15 @@ def labels_rect(items, transform, cache, plates=False, dpr=1.0):
     return out
 
 
-def paint_labels(painter, items, transform, scale=1.0, plates=False, bounds=None, cache=None):
+def paint_labels(painter, items, transform, scale=1.0, plates=False, bounds=None, cache=None, clip=None):
     """Draw labels: items are (Label, QColor, opacity). `transform` maps
     stroke coordinates to the painter's; `scale` is the size of one screen
     px in the painter's units (1 on screen; image px per screen px in an
     export). Never mirrored: a flipped transform only changes which side a
     label sits on. With `bounds`, labels are nudged inside it (an export's
     edges). With a LabelCache (the screen), labels are drawn from rendered
-    pixmaps; without one (exports), as vectors at the export's size."""
+    pixmaps; without one (exports), as vectors at the export's size.
+    With `clip` (the area being repainted), labels clear of it are skipped."""
     painter.save()
     painter.setRenderHint(painter.RenderHint.Antialiasing, True)
     painter.setRenderHint(painter.RenderHint.TextAntialiasing, True)
@@ -336,6 +337,13 @@ def paint_labels(painter, items, transform, scale=1.0, plates=False, bounds=None
         painter.setOpacity(max(0.05, min(1.0, opacity)))
         if cache is not None:
             look, pm, m = cache.get(label, color, scale, plates, dpr)
+            if clip is not None and bounds is None:
+                # The box lies within its size plus its distance of the
+                # anchor: skip it without placing it when that is clear.
+                v = transform.map(label.at)
+                reach = look.w + look.h + label.dist * scale + 2 * m
+                if not clip.intersects(QRectF(v.x() - reach, v.y() - reach, 2 * reach, 2 * reach)):
+                    continue
             box = _label_box(label, transform, scale, look.w, look.h, bounds)
             # Whole device pixels: the sprite lands crisp, as drawn.
             x = round((box.left() - m) * dpr) / dpr
@@ -1631,6 +1639,27 @@ def smooth_path(points, closed):
     return path
 
 
+_SMOOTH_MEMO = {}
+
+
+def stroke_smooth_path(st, closed):
+    """smooth_path of a freehand stroke's points, remembered: a frame asks
+    for the same outline several times (its path, bounds, dirty area,
+    hit test), and a long one costs milliseconds to smooth. Keyed on the
+    point list and its ends and middle, so a point added or moved while
+    drawing, or a moved or resized copy, smooths afresh."""
+    pts = st.points
+    n = len(pts)
+    a, m, b = pts[0][0], pts[n // 2][0], pts[-1][0]
+    key = (id(pts), n, a.x(), a.y(), m.x(), m.y(), b.x(), b.y(), closed)
+    path = _SMOOTH_MEMO.get(key)
+    if path is None:
+        if len(_SMOOTH_MEMO) >= 64:
+            _SMOOTH_MEMO.pop(next(iter(_SMOOTH_MEMO)))
+        path = _SMOOTH_MEMO[key] = smooth_path([q for q, _pr in pts], closed)
+    return QPainterPath(path)   # a copy (implicitly shared) callers may change
+
+
 def freehand_add(st, end, min_step):
     """Grow a freehand stroke by a drag point: a new point once it is
     min_step from the last, else the last follows the pointer."""
@@ -2209,7 +2238,7 @@ class Shape(Kind):
         return len(st.points) < 3 or max(r.width(), r.height()) < min_extent
 
     def _smooth(self, st, closed):
-        return smooth_path([q for q, _pr in st.points], closed)
+        return stroke_smooth_path(st, closed)
 
     def path(self, st):
         return self._smooth(st, st.variant != "contour")
